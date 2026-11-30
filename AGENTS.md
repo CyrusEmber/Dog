@@ -116,3 +116,143 @@ sheepdog-3d/
 - 小群：12 只分 6 簇（3+3+2+2+1+1），单组上限 3 只
 - 局部跟走传播延迟 0.22–0.44 s；对顶社交冷却 17–25 s
 - 每帧更新顺序：犬/吠叫 → 犬压/惊逃 → 跟走 → 小群/对顶 → 移动 → 过门
+
+---
+
+## 材质系统架构（Phase 7+）
+
+### 核心理念
+
+**所有材质必须响应天气和时间**：草地、羊毛、犬毛、地形、道具、建筑。
+
+### 统一母材质（`render/base-material.js`）
+
+**天气响应 uniform**（所有材质继承）：
+
+```javascript
+{
+  // 天气状态（0–1）
+  uWetness:    { value: 0 },  // 雨天湿润度（高光 + 暗化）
+  uSnowCover:  { value: 0 },  // 雪覆盖度（白化 + AO 减弱）
+  uFrostLevel: { value: 0 },  // 霜冻程度（边缘白色晶体）
+  
+  // 时间状态
+  uTimeOfDay:  { value: 0.5 }, // 0–1（早/午/昏）
+  uAmbient:    { value: 0.6 }, // 环境光强度
+  
+  // 光照（动态）
+  uSunDir:     { value: Vector3 },
+  uSunColor:   { value: Color },
+  uSunIntensity: { value: 1.0 }
+}
+```
+
+### 材质变体生成器
+
+**函数**：`createWeatherMaterial(baseType, options)`
+
+```javascript
+// 示例：草地
+const grassMat = createWeatherMaterial('grass', {
+  baseColor: 0x3a8c24,
+  roughness: 0.9,
+  wetSpecular: 0.4,    // 雨天高光强度
+  snowAccumulation: 0.7 // 雪堆积系数（竖直表面少）
+});
+
+// 示例：羊毛
+const woolMat = createWeatherMaterial('fabric', {
+  baseColor: 0xf5f0e8,
+  roughness: 0.85,
+  wetDarkening: 0.3,   // 湿润暗化 30%
+  snowOnTop: true      // 只在上表面积雪
+});
+
+// 示例：木头
+const woodMat = createWeatherMaterial('wood', {
+  baseColor: 0x8b6f47,
+  roughness: 0.7,
+  wetDarkening: 0.4,   // 木头湿透更暗
+  snowAccumulation: 0.5
+});
+```
+
+### 天气管理器接口
+
+**`weather.js` 新增方法**：
+
+```javascript
+weather.updateMaterials(dt) {
+  // 插值到目标状态（0.5–2 s 过渡）
+  const target = {
+    clear: { wetness: 0, snow: 0, frost: 0 },
+    rain:  { wetness: 0.8, snow: 0, frost: 0 },
+    snow:  { wetness: 0.2, snow: 0.7, frost: 0.3 },
+    fog:   { wetness: 0.4, snow: 0, frost: 0.1 }
+  }[currentWeather];
+  
+  // 更新所有注册材质
+  for (const mat of registeredMaterials) {
+    mat.uniforms.uWetness.value = lerp(mat.uniforms.uWetness.value, target.wetness, 0.3 * dt);
+    mat.uniforms.uSnowCover.value = lerp(mat.uniforms.uSnowCover.value, target.snow, 0.15 * dt);
+    mat.uniforms.uFrostLevel.value = lerp(mat.uniforms.uFrostLevel.value, target.frost, 0.2 * dt);
+  }
+}
+```
+
+### Shader 片段（`render/weather-material-chunk.glsl`）
+
+**雨天湿润**：
+```glsl
+// 高光（水膜）
+vec3 R = reflect(-vViewDir, vNormal);
+float spec = pow(max(dot(R, uSunDir), 0.0), 16.0 + roughness * 32.0);
+color += uSunColor * spec * uWetness * wetSpecular;
+
+// 暗化（水吸收）
+color *= 1.0 - uWetness * wetDarkening * (0.8 + 0.2 * roughness);
+```
+
+**雪覆盖**：
+```glsl
+// 朝上表面积雪（世界空间法线）
+float upness = max(vWorldNormal.y, 0.0);
+float snowMask = pow(upness, 2.0) * uSnowCover * snowAccumulation;
+
+// 边缘霜冻（Fresnel）
+float frost = pow(1.0 - abs(dot(vNormal, vViewDir)), 3.0) * uFrostLevel * 0.5;
+
+vec3 snowColor = vec3(0.95, 0.96, 0.98);
+color = mix(color, snowColor, snowMask + frost);
+
+// 雪覆盖减少粗糙度
+roughness = mix(roughness, 0.3, snowMask);
+```
+
+### 新建材质规范
+
+**所有新材质必须**：
+1. 继承 `createWeatherMaterial()`
+2. 实现 `wetSpecular` / `wetDarkening` / `snowAccumulation` 参数
+3. 在 `weather.js` 注册：`weather.registerMaterial(material)`
+4. Shader 包含 `#include <weather_material_pars>`
+
+### 材质分类参数建议
+
+| 类型 | wetDarkening | wetSpecular | snowAccumulation |
+|------|--------------|-------------|------------------|
+| 草地 | 0.25 | 0.4 | 0.7 |
+| 布料（羊毛） | 0.3 | 0.15 | 0.6（上表面） |
+| 木头 | 0.4 | 0.2 | 0.5 |
+| 石头 | 0.35 | 0.5 | 0.3 |
+| 金属 | 0.1 | 0.8 | 0.2 |
+| 土地 | 0.5 | 0.3 | 0.8 |
+
+### 目录新增
+
+```
+src/render/
+├─ base-material.js           统一母材质工厂
+├─ weather-material-chunk.glsl 天气响应 shader 片段
+└─ material-presets.js        各类型材质预设参数
+```
