@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
-export function createRainParticles(context) {
-	const { scene, rng, terrain, quality } = context;
+export function createRainParticles(context, rng) {
+	const { scene, terrain, quality } = context;
 	const count = quality.name === 'low' ? 1200 : 2000;
 	
 	// 雨线几何（线段）

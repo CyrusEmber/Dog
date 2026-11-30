@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createRainParticles } from './rain.js';
 import { createSnowParticles } from './snow.js';
 import { lerp } from '../core/math.js';
+import { createRandom } from '../core/random.js';
 
 const registeredMaterials = [];
 
@@ -20,6 +21,8 @@ export function registerMaterial(material) {
 
 export function createWeatherSystem(context) {
 	const { scene } = context;
+	// 粒子数量、画质与天气切换都不应改变关卡随机序列。
+	const particleRng = createRandom(context.params.seed ^ 0x9e3779b9);
 
 	let currentWeather = 'clear';
 	let particles = null;
@@ -38,11 +41,11 @@ export function createWeatherSystem(context) {
 					break;
 				case 'rain':
 					scene.fog = new THREE.Fog(0x607080, 20, 120);
-					particles = createRainParticles(context);
+				particles = createRainParticles(context, particleRng);
 					break;
 				case 'snow':
 					scene.fog = new THREE.Fog(0xc0d0e0, 20, 140);
-					particles = createSnowParticles(context);
+				particles = createSnowParticles(context, particleRng);
 					break;
 		}
 	}
@@ -59,8 +62,6 @@ export function createWeatherSystem(context) {
 			}
 		}
 	}
-
-	setWeather(context.params.weather || 'clear');
 
 	return {
 		setWeather,

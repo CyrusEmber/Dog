@@ -101,6 +101,7 @@ window.addEventListener('resize', () => context.render.resize());
 
 initializeSystem('input',   () => createInput(context));
 initializeSystem('terrain', () => createTerrain(context), true);
+initializeSystem('weather', () => createWeatherSystem(context));
 
 initializeSystem('dog', () => {
   const dog = createDog(context);
@@ -119,7 +120,7 @@ initializeSystem('sheep', () => {
 
 initializeSystem('pen',         () => createPen(context, levelData.pen));
 initializeSystem('props',       () => createProps(context, levelData));
-initializeSystem('weather',     () => createWeatherSystem(context));
+try { context.weather.setWeather(params.weather); } catch (err) { console.error('[boot] weather:', err); }
 initializeSystem('timeOfDay',   () => createTimeSystem(context));
 initializeSystem('grass',       () => createGrass(context));
 try { 

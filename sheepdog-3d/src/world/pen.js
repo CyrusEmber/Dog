@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createToonMaterial } from '../render/toon-material.js';
+import { createWeatherMaterial } from '../render/base-material.js';
 import { getTextureSet } from '../render/textures.js';
 import { gatePosts } from './field.js';
 
@@ -24,7 +24,8 @@ export function createPen(context, config = {}) {
 
   // gate posts
   const wood = getTextureSet('wood', 512, context.renderer.capabilities.getMaxAnisotropy());
-  const postMat = createToonMaterial(0xffffff, { map: wood.albedo, normalMap: wood.normal });
+  const postMat = createWeatherMaterial('wood', { map: wood.albedo, normalMap: wood.normal, normalScale: 0.6 });
+  context.weather.registerMaterial(postMat);
   const postGeo = new THREE.CylinderGeometry(0.1, 0.1, 2.0, 8);
   for (const [x, z] of gatePosts({ pos: [px, py, pz], width, rotation: config.rotation ?? 90 })) {
     const post = new THREE.Mesh(postGeo, postMat);

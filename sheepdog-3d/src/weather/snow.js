@@ -45,8 +45,8 @@ function createSnowflakeTexture() {
 	return texture;
 }
 
-export function createSnowParticles(context) {
-	const { scene, rng, terrain, quality } = context;
+export function createSnowParticles(context, rng) {
+	const { scene, terrain, quality } = context;
 	const count = quality.name === 'low' ? 500 : 800;
 	
 	const positions = new Float32Array(count * 3);

@@ -19,6 +19,7 @@ const VERTEX_INPUTS = `
   uniform vec4 uGrassRanges;
   varying vec4 vBlade;
   varying vec3 vBladeTint;
+  varying float vFilmPhase;
   varying vec2 vCoverUv;
 `;
 
@@ -81,6 +82,7 @@ const BEND_BLADE = `
   float rootOcclusion = uRootShade * growth * (1.0 - smoothstep(0.0, 0.80, t)) * (0.67 + aHabitat.y * 0.43);
   vBladeTint = aTint * (1.0 - rootOcclusion) * mix(vec3(0.72, 0.93, 0.82), vec3(1.0), growth);
   vBlade = vec4(t, edge, aLeaf.z * growth, aDetail);
+  vFilmPhase = aLeaf.w;
 `;
 
 const PIGMENT = `
@@ -96,6 +98,25 @@ const PIGMENT = `
   vec3 pigment = vBladeTint * (0.95 + leafT * 0.22 + vein * 0.24 + pleat * fineDetail * vBlade.w * 0.044);
   float dryTip = smoothstep(0.87, 0.99, age) * smoothstep(0.66, 1.0, leafT);
   diffuseColor.rgb *= mix(pigment, pigment * vec3(1.49, 0.97, 0.55), dryTip);
+
+  // 霜雪覆盖由叶面朝向和叶片位置决定，避免视线掠过时突然出现一圈白边。
+  float up = abs(normalize(vWorldNormal).y);
+  float snow = uSnowCover * uSnowAccum * (0.28 + 0.72 * up * up);
+  float frost = uFrostLevel * (0.19 + 0.36 * leafT);
+  float coat = clamp(snow + frost, 0.0, 1.0);
+  float leafWetness = uWetness * (1.0 - coat);
+  float wetFilm = 0.0;
+  if (uWetness > 0.001 && uSnowCover < 0.45) {
+    float streakStart = mix(0.15, 0.48, vFilmPhase);
+    float wetStreak = smoothstep(streakStart, streakStart + 0.12, leafT)
+      * (1.0 - smoothstep(streakStart + 0.22, streakStart + 0.39, leafT));
+    float streakWidth = 0.30 + 0.32 * vFilmPhase;
+    float streakAcross = 1.0 - smoothstep(streakWidth, streakWidth + max(0.18, veinAA), edgeDist);
+    wetFilm = leafWetness * (0.025 + 2.75 * wetStreak * mix(0.48, streakAcross, vBlade.w))
+      * mix(1.0, 0.66, age);
+  }
+  vec3 bareLeafColor = diffuseColor.rgb * mix(vec3(1.0), vec3(0.72, 0.86, 0.75), leafWetness);
+  diffuseColor.rgb = mix(bareLeafColor, vec3(0.64, 0.70, 0.75), coat * uSnowWhiteness);
 `;
 
 function foliageLighting() {
@@ -110,8 +131,9 @@ function foliageLighting() {
       float thickness = mix(0.35, 0.82, vBlade.z) * (1.16 - vBlade.x * 0.58);
       vec3 absorption = mix(vec3(2.25, 0.59, 3.05), vec3(1.60, 0.98, 2.75), vBlade.z);
       vec3 transmitted = exp(-absorption * thickness / max(0.27, fromBack));
-      reflectedLight.directDiffuse += directLight.color * diffuseColor.rgb * transmitted
-        * pow(fromBack, 0.67) * (0.53 + scatter * 0.74);
+      float leafTransmission = (1.0 - smoothstep(0.0, 0.52, coat)) * (1.0 - 0.68 * leafWetness);
+      reflectedLight.directDiffuse += directLight.color * bareLeafColor * transmitted
+        * pow(fromBack, 0.67) * (0.53 + scatter * 0.74) * leafTransmission;
     }
   ` + lights.slice(direct);
 }
@@ -121,11 +143,13 @@ export function createGrassMaterial(trail, grazing, cover, windHeading, meadowRa
   const wind = { value: 1 };
   const heights = { value: new Vector2(0.18, 0.76) };
   const rootShade = { value: 0.46 };
+  const snowWhiteness = { value: 0.65 };
   const ranges = new Vector4(...meadowRange, ...detailRange);
   const material = createWeatherMaterial('grass', {
     roughness: 0.80,
-    wetSpecular: 0.17,
-    snowAccumulation: 0.55
+    customWetness: true,
+    snowAccumulation: 0.55,
+    customSnow: true
   });
   material.side = DoubleSide;
   const applyWeather = material.onBeforeCompile;
@@ -138,6 +162,7 @@ export function createGrassMaterial(trail, grazing, cover, windHeading, meadowRa
       uWind: wind,
       uGrassHeights: heights,
       uRootShade: rootShade,
+      uSnowWhiteness: snowWhiteness,
       uWindHeading: { value: windHeading },
       uTrail: { value: trail.texture },
       uGrazing: { value: grazing.texture },
@@ -148,13 +173,14 @@ export function createGrassMaterial(trail, grazing, cover, windHeading, meadowRa
     });
     shader.vertexShader = (VERTEX_INPUTS + shader.vertexShader)
       .replace('#include <beginnormal_vertex>', BEND_BLADE)
-      .replace('#include <begin_vertex>', 'vec3 transformed = bladePosition;')
-      .replace('vec4(normal, 0.0)', 'vec4(objectNormal.y < 0.0 ? -objectNormal : objectNormal, 0.0)');
+      .replace('#include <begin_vertex>', 'vec3 transformed = bladePosition;');
     shader.fragmentShader = `
       uniform float uMeadowOutlineMask;
+      uniform float uSnowWhiteness;
       uniform sampler2D uStaticCover;
       varying vec4 vBlade;
       varying vec3 vBladeTint;
+      varying float vFilmPhase;
       varying vec2 vCoverUv;
       ${shader.fragmentShader}
     `
@@ -164,9 +190,13 @@ export function createGrassMaterial(trail, grazing, cover, windHeading, meadowRa
         if (texture2D(uStaticCover, vCoverUv).r >= 0.5) discard;
       `)
       .replace('#include <color_fragment>', PIGMENT)
+      .replace('#include <roughnessmap_fragment>', `
+        #include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.43, leafWetness);
+      `)
       .replace('#include <lights_fragment_begin>', lighting)
       // HDR alpha 仅标记描边类别，保留草叶正常的深度遮挡。
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a = 1.0 - uMeadowOutlineMask;');
   };
-  return { material, time, wind, heights, rootShade };
+  return { material, time, wind, heights, rootShade, snowWhiteness, ranges };
 }
