@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createSheepModel, generateVariant } from './sheep-model.js';
 import { updateSheepAI } from './sheep-ai.js';
+import { updateSheepAnimation } from './sheep-animation.js';
 
 const DEFAULT_SPAWN = [
   { pos: [10, 10], personality: 'normal' },
@@ -60,16 +61,17 @@ export function createSheepManager(context, spawnList) {
 
     update(dt) {
       for (const sheep of list) {
-        if (sheep.state === 'penned') continue;
+        if (sheep.state !== 'penned') {
+          sheep.prevPosition.copy(sheep.position);
+          updateSheepAI(sheep, context, dt);
 
-        sheep.prevPosition.copy(sheep.position);
-        updateSheepAI(sheep, context, dt);
-
-        if (context.pen && context.pen.hasCrossed(sheep.position, sheep.prevPosition)) {
-          sheep.state = 'penned';
-          sheep.velocity.set(0, 0, 0);
-          context.events.emit('sheep:penned', { id: sheep.id });
+          if (context.pen && context.pen.hasCrossed(sheep.position, sheep.prevPosition)) {
+            sheep.state = 'penned';
+            sheep.velocity.set(0, 0, 0);
+            context.events.emit('sheep:penned', { id: sheep.id });
+          }
         }
+        updateSheepAnimation(sheep, context.terrain, dt);
       }
     }
   };
