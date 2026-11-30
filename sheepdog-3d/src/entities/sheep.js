@@ -1,0 +1,70 @@
+import * as THREE from 'three';
+import { createSheepModel, generateVariant } from './sheep-model.js';
+import { updateSheepAI } from './sheep-ai.js';
+
+const DEFAULT_SPAWN = [
+  { pos: [10, 10], personality: 'normal' },
+  { pos: [12, 10], personality: 'normal' },
+  { pos: [14, 10], personality: 'normal' },
+  { pos: [10, 15], personality: 'normal' },
+  { pos: [12, 15], personality: 'normal' },
+  { pos: [14, 15], personality: 'normal' },
+  { pos: [20, 10], personality: 'normal' },
+  { pos: [22, 10], personality: 'normal' },
+  { pos: [20, 15], personality: 'normal' },
+  { pos: [22, 15], personality: 'normal' },
+  { pos: [30, 10], personality: 'normal' },
+  { pos: [30, 15], personality: 'normal' }
+];
+
+export function createSheepManager(context, spawnList) {
+  const { scene } = context;
+  const list = [];
+
+  function spawn(pos, personality = 'normal') {
+    const rng     = context.rng.fork();
+    const variant = generateVariant(rng);
+    const model   = createSheepModel(variant);
+
+    const initY = context.terrain
+      ? context.terrain.getHeightAt(pos[0], pos[1])
+      : 0;
+    model.position.set(pos[0], initY, pos[1]);
+    scene.add(model);
+
+    const sheep = {
+      id:           list.length,
+      model,
+      position:     model.position,
+      velocity:     new THREE.Vector3(),
+      state:        'graze',
+      personality,
+      fleeTimer:    0,
+      prevPosition: model.position.clone()
+    };
+    list.push(sheep);
+    return sheep;
+  }
+
+  for (const { pos, personality } of (spawnList || DEFAULT_SPAWN)) spawn(pos, personality);
+
+  return {
+    list,
+    spawn,
+
+    update(dt) {
+      for (const sheep of list) {
+        if (sheep.state === 'penned') continue;
+
+        sheep.prevPosition.copy(sheep.position);
+        updateSheepAI(sheep, context, dt);
+
+        if (context.pen && context.pen.hasCrossed(sheep.position, sheep.prevPosition)) {
+          sheep.state = 'penned';
+          sheep.velocity.set(0, 0, 0);
+          context.events.emit('sheep:penned', { id: sheep.id });
+        }
+      }
+    }
+  };
+}
