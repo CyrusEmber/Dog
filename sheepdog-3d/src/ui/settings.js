@@ -1,4 +1,6 @@
 export function createSettings(context) {
+  const grass = context.grass;
+  const appearance = grass?.appearance;
   const panel = document.createElement('div');
   panel.style.cssText =
     'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);' +
@@ -33,6 +35,23 @@ export function createSettings(context) {
         <option value="night">🌙 Night</option>
       </select>
     </label>
+    ${appearance ? `
+      <fieldset style="margin:0 0 16px;padding:8px 12px">
+        <legend>草地</legend>
+        <label style="display:flex;gap:8px;align-items:center">最矮草叶
+          <input type="range" id="set-grass-min" min="8" max="115" value="${Math.round(appearance.minHeight * 100)}">
+          <output id="grass-min-val" for="set-grass-min"></output>
+        </label>
+        <label style="display:flex;gap:8px;align-items:center">最高草叶
+          <input type="range" id="set-grass-max" min="8" max="115" value="${Math.round(appearance.maxHeight * 100)}">
+          <output id="grass-max-val" for="set-grass-max"></output>
+        </label>
+        <label style="display:flex;gap:8px;align-items:center">草根阴影
+          <input type="range" id="set-grass-shade" min="0" max="80" value="${Math.round(appearance.rootShade * 100)}">
+          <output id="grass-shade-val" for="set-grass-shade"></output>
+        </label>
+      </fieldset>
+    ` : ''}
     <button id="btn-settings-close"
       style="padding:8px 24px;font-size:15px;cursor:pointer;border-radius:4px">Close</button>
   `;
@@ -61,6 +80,36 @@ export function createSettings(context) {
   timeSel.onchange = (e) => {
     if (context.render) context.render.setTimeOfDay(e.target.value);
   };
+
+  if (appearance) {
+    const minHeight = panel.querySelector('#set-grass-min');
+    const maxHeight = panel.querySelector('#set-grass-max');
+    const rootShade = panel.querySelector('#set-grass-shade');
+    const minLabel = panel.querySelector('#grass-min-val');
+    const maxLabel = panel.querySelector('#grass-max-val');
+    const shadeLabel = panel.querySelector('#grass-shade-val');
+
+    function updateGrassAppearance() {
+      grass.setAppearance({
+        minHeight: minHeight.valueAsNumber / 100,
+        maxHeight: maxHeight.valueAsNumber / 100,
+        rootShade: rootShade.valueAsNumber / 100
+      });
+      minLabel.value = `${minHeight.value} cm`;
+      maxLabel.value = `${maxHeight.value} cm`;
+      shadeLabel.value = `${rootShade.value}%`;
+    }
+    minHeight.oninput = () => {
+      if (minHeight.valueAsNumber > maxHeight.valueAsNumber) maxHeight.value = minHeight.value;
+      updateGrassAppearance();
+    };
+    maxHeight.oninput = () => {
+      if (maxHeight.valueAsNumber < minHeight.valueAsNumber) minHeight.value = maxHeight.value;
+      updateGrassAppearance();
+    };
+    rootShade.oninput = updateGrassAppearance;
+    updateGrassAppearance();
+  }
 
   document.getElementById('btn-settings-close').onclick = () => {
     panel.style.display = 'none';

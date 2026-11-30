@@ -21,6 +21,7 @@ const DEFAULT_SPAWN = [
 export function createSheepManager(context, spawnList) {
   const { scene, weather } = context;
   const list = [];
+  const mouthPosition = new THREE.Vector3();
 
   function spawn(pos, personality = 'normal') {
     const rng     = context.rng.fork();
@@ -60,6 +61,10 @@ export function createSheepManager(context, spawnList) {
     spawn,
 
     update(dt) {
+      const terrain = context.terrain;
+      const grazing = terrain?.grazing;
+      const state = context.flow?.state ?? 'playing';
+      const canGraze = state === 'playing' && !context.levelSelect?.overlay.isConnected;
       for (const sheep of list) {
         if (sheep.state !== 'penned') {
           sheep.prevPosition.copy(sheep.position);
@@ -71,8 +76,13 @@ export function createSheepManager(context, spawnList) {
             context.events.emit('sheep:penned', { id: sheep.id });
           }
         }
-        updateSheepAnimation(sheep, context.terrain, dt);
+        const bite = updateSheepAnimation(sheep, terrain, dt);
+        if (bite && grazing && canGraze) {
+          sheep.model.userData.mouth.getWorldPosition(mouthPosition);
+          grazing.bite(mouthPosition.x, mouthPosition.z);
+        }
       }
+      grazing?.flush();
     }
   };
 }

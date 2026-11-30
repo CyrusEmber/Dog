@@ -180,11 +180,15 @@ export function createSheepModel(variant) {
   add(geos.head.white, mats.white, head);
   add(geos.head.pupil, mats.pupil, head);
   add(geos.head.dark, mats.dark, head);
+  const mouth = new THREE.Object3D();
+  mouth.position.set(-HEAD_ORIGIN[0], 0.41 - HEAD_ORIGIN[1], 0.755 - HEAD_ORIGIN[2]);
+  head.add(mouth);
 
   group.scale.setScalar(variant.scale);
   group.userData.materials = [woolMat, mats.skin, mats.white, mats.pupil, mats.dark];
   group.userData.legs = legs;
   group.userData.head = head;
+  group.userData.mouth = mouth;
   group.userData.body = body;
   group.userData.torso = torso;
   return group;

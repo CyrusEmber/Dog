@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createToonMaterial } from '../render/toon-material.js';
 import { getTextureSet } from '../render/textures.js';
+import { gatePosts } from './field.js';
 
 export function createPen(context, config = {}) {
   const { scene, params } = context;
@@ -25,14 +26,13 @@ export function createPen(context, config = {}) {
   const wood = getTextureSet('wood', 512, context.renderer.capabilities.getMaxAnisotropy());
   const postMat = createToonMaterial(0xffffff, { map: wood.albedo, normalMap: wood.normal });
   const postGeo = new THREE.CylinderGeometry(0.1, 0.1, 2.0, 8);
-  for (const side of [-1, 1]) {
+  for (const [x, z] of gatePosts({ pos: [px, py, pz], width, rotation: config.rotation ?? 90 })) {
     const post = new THREE.Mesh(postGeo, postMat);
-    const offset = new THREE.Vector3(side * width / 2, 1, 0)
-      .applyAxisAngle(new THREE.Vector3(0, 1, 0), rotation);
-    post.position.set(px + offset.x, py + 1, pz + offset.z);
+    post.position.set(x, py + 1, z);
     post.castShadow = true;
     post.receiveShadow = true;
     scene.add(post);
+    context.terrain.cover.stamp(postGeo, post.position.x, post.position.z);
   }
 
   const penPos    = new THREE.Vector3(px, py, pz);

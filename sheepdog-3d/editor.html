@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>牧羊犬 — 关卡编辑器</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -46,13 +47,13 @@
     canvas {
       border: 1px solid #0f3460;
       cursor: crosshair;
-      image-rendering: pixelated;
+      touch-action: none;
       max-width: 100%;
       max-height: 100%;
     }
 
     #hint {
-      font-size: 10px; color: #555; line-height: 1.5;
+      font-size: 11px; color: #a9adb9; line-height: 1.5;
       border-top: 1px solid #0f3460; padding-top: 6px; margin-top: 4px;
     }
 
@@ -69,97 +70,149 @@
 
   <div class="section-title">放置模式</div>
   <div class="btn-group">
-    <button id="btn-sheep" class="active" onclick="setMode('sheep')">🐑 放置羊（左键加 / 右键删）</button>
-    <button id="btn-pen"   onclick="setMode('pen')">🚪 移动圈门</button>
-    <button id="btn-dog"   onclick="setMode('dog')">🐕 设置犬起点</button>
+    <button data-mode="sheep" class="active" aria-pressed="true">放置羊</button>
+    <button data-mode="pen" aria-pressed="false">移动圈门</button>
+    <button data-mode="dog" aria-pressed="false">设置犬起点</button>
+    <button data-mode="rock" aria-pressed="false">放置石头</button>
+    <button data-mode="tree" aria-pressed="false">放置树</button>
+    <button data-mode="hay" aria-pressed="false">放置草捆</button>
+    <button data-mode="soil" aria-pressed="false">裸土画笔</button>
+  </div>
+
+  <div id="prop-controls" hidden>
+    <label for="prop-size">尺寸（石头半径 / 树和草捆倍率）</label>
+    <input type="number" id="prop-size" min="0.05" max="12" step="0.1" value="1">
+    <label for="prop-yaw">朝向（°）</label>
+    <input type="number" id="prop-yaw" step="15" value="0">
+  </div>
+
+  <div id="brush-controls" hidden>
+    <label for="brush-radius">笔刷半径（米）</label>
+    <input type="number" id="brush-radius" min="0.25" max="12" step="0.25" value="1.2">
   </div>
 
   <div class="section-title">圈门属性</div>
   <div>
-    <label>宽度（m）</label>
-    <input type="number" id="pen-width" value="3.0" step="0.5" min="1" max="10"
-           oninput="editor.setPenProp('width', this.value)">
+    <label for="pen-width">宽度（m）</label>
+    <input type="number" id="pen-width" value="3.0" step="0.5" min="1" max="10">
   </div>
   <div>
-    <label>旋转（°）</label>
-    <input type="number" id="pen-rotation" value="90" step="15" min="0" max="360"
-           oninput="editor.setPenProp('rotation', this.value)">
+    <label for="pen-rotation">旋转（°）</label>
+    <input type="number" id="pen-rotation" value="90" step="15">
   </div>
 
   <div class="section-title">关卡操作</div>
   <div>
-    <label>关卡名称</label>
+    <label for="level-name">关卡名称</label>
     <input type="text" id="level-name" value="myLevel" placeholder="关卡名">
   </div>
   <div class="btn-group">
-    <button onclick="doSave()">💾 保存</button>
-    <button onclick="doClear()">🗑 清空羊</button>
+    <button id="preview-level">在游戏中预览</button>
+    <button id="save-level">保存关卡</button>
+    <button id="clear-sheep">清空羊</button>
+    <button id="clear-props">清空道具</button>
+    <button id="clear-paint">清空手绘裸土</button>
   </div>
+  <div id="editor-status" role="status"></div>
 
-  <div class="section-title">预设关卡</div>
-  <select id="preset-select">
-    <option value="default">default</option>
-    <option value="test">test</option>
-  </select>
-  <button onclick="doLoadPreset()">📂 载入预设</button>
+  <label for="preset-select" class="section-title">载入关卡</label>
+  <select id="preset-select"></select>
+  <button id="load-level">载入所选关卡</button>
 
-  <div class="section-title">导出 JSON</div>
+  <label for="json-out" class="section-title">导出 JSON</label>
   <textarea id="json-out" readonly></textarea>
 
-  <div class="section-title">导入 JSON</div>
-  <textarea id="json-in" placeholder="粘贴 JSON..."></textarea>
-  <button onclick="doImport()">⬆ 导入</button>
+  <label for="json-in" class="section-title">导入 JSON</label>
+  <textarea id="json-in" placeholder="粘贴 JSON"></textarea>
+  <button id="import-level">导入 JSON</button>
 
   <div id="hint">
-    左键：放置 / 移动<br>
-    右键：删除（羊模式）<br>
-    最多 12 只羊<br>
-    坐标系：X 右 / Z 下
+    左键放置或绘制，右键删除或擦除。<br>
+    棕色为无草区。X 向右，Z 向下。
   </div>
 </div>
 
 <div id="canvas-wrap">
-  <canvas id="editor-canvas"></canvas>
+  <canvas id="editor-canvas" aria-label="关卡俯视编辑画布"></canvas>
 </div>
 
 <script type="module">
   import { createEditor } from '/src/editor.js';
+  import { isPreset } from '/src/game/level-loader.js';
 
-  const canvas = document.getElementById('editor-canvas');
-  const output = document.getElementById('json-out');
+  const byId = id => document.getElementById(id);
+  const editor = createEditor(byId('editor-canvas'), byId('json-out'));
+  window.editor = editor;
+  const status = byId('editor-status');
+  const modes = document.querySelectorAll('[data-mode]');
+  const presets = byId('preset-select');
+  const nameInput = byId('level-name');
 
-  window.editor = createEditor(canvas, output);
-
-  const modeButtons = {
-    sheep: document.getElementById('btn-sheep'),
-    pen:   document.getElementById('btn-pen'),
-    dog:   document.getElementById('btn-dog')
-  };
-
-  window.setMode = (m) => {
-    for (const [k, btn] of Object.entries(modeButtons)) {
-      btn.classList.toggle('active', k === m);
+  function run(action, success) {
+    try {
+      action();
+      status.textContent = success;
+    } catch (err) {
+      status.textContent = err.message;
     }
-    editor.setMode(m);
-  };
+  }
 
-  window.doClear = () => editor.clear();
+  function updatePresets() {
+    const name = presets.value;
+    const names = editor.getLevelNames();
+    presets.replaceChildren(...names.map(value => new Option(value, value)));
+    if (names.includes(name)) presets.value = name;
+  }
 
-  window.doSave = () => {
-    const name = document.getElementById('level-name').value.trim();
+  function syncPen() {
+    const { pen } = editor.getLevelData();
+    byId('pen-width').value = pen.width;
+    byId('pen-rotation').value = pen.rotation;
+  }
+
+  for (const button of modes) {
+    button.addEventListener('click', () => {
+      const mode = button.dataset.mode;
+      const size = editor.setMode(mode);
+      for (const item of modes) {
+        const active = item === button;
+        item.classList.toggle('active', active);
+        item.setAttribute('aria-pressed', String(active));
+      }
+      byId('prop-controls').hidden = !['rock', 'tree', 'hay'].includes(mode);
+      byId('brush-controls').hidden = mode !== 'soil';
+      byId('prop-size').value = size;
+    });
+  }
+
+  byId('prop-size').oninput = event => editor.setPropSize(event.target.valueAsNumber);
+  byId('prop-yaw').oninput = event => editor.setPropYaw(event.target.valueAsNumber);
+  byId('brush-radius').oninput = event => editor.setBrushRadius(event.target.valueAsNumber);
+  byId('pen-width').oninput = event => editor.setPenProp('width', event.target.valueAsNumber);
+  byId('pen-rotation').oninput = event => editor.setPenProp('rotation', event.target.valueAsNumber);
+  byId('clear-sheep').onclick = () => run(editor.clear, '已清空羊群');
+  byId('clear-props').onclick = () => run(editor.clearProps, '已清空可编辑道具');
+  byId('clear-paint').onclick = () => run(editor.clearPaint, '已清空手绘裸土');
+  byId('preview-level').onclick = () => run(editor.preview, '已打开游戏预览');
+  byId('save-level').onclick = () => run(() => {
+    const name = nameInput.value.trim();
+    if (!name) throw new Error('请输入关卡名称');
     editor.saveAs(name);
-    output.value = JSON.stringify(editor.getLevelData(), null, 2);
-  };
+    updatePresets();
+    presets.value = name;
+  }, '已保存到本浏览器');
+  byId('load-level').onclick = () => run(() => {
+    editor.loadFrom(presets.value);
+    nameInput.value = isPreset(presets.value) ? presets.value + '-copy' : presets.value;
+    syncPen();
+  }, '已载入关卡');
+  byId('import-level').onclick = () => run(() => {
+    editor.importFromJson(byId('json-in').value.trim());
+    syncPen();
+  }, '已导入 JSON');
 
-  window.doLoadPreset = () => {
-    const name = document.getElementById('preset-select').value;
-    editor.loadFrom(name);
-  };
-
-  window.doImport = () => {
-    const json = document.getElementById('json-in').value.trim();
-    if (json) editor.importFromJson(json);
-  };
+  updatePresets();
+  syncPen();
 </script>
 </body>
 </html>

@@ -24,21 +24,26 @@ export function createLevelSelect(context) {
       'background:#fff;border-radius:10px;padding:20px 28px;cursor:pointer;' +
       'min-width:160px;text-align:center;transition:transform 0.15s;' +
       'box-shadow:0 4px 16px rgba(0,0,0,0.4)';
-    card.innerHTML =
-      `<div style="font-size:18px;font-weight:bold;margin-bottom:8px">${name}</div>` +
-      `<div style="color:#555;font-size:14px">🐑 ${data.sheep.length} 只羊</div>`;
+    const caption = document.createElement('div');
+    caption.style.cssText = 'font-size:18px;font-weight:bold;margin-bottom:8px';
+    caption.textContent = name;
+    const detail = document.createElement('div');
+    detail.style.cssText = 'font-size:14px;color:#555';
+    detail.textContent = data.sheep.length + ' 只羊';
+    card.append(caption, detail);
 
     card.onmouseenter = () => { card.style.transform = 'scale(1.06)'; };
     card.onmouseleave = () => { card.style.transform = 'scale(1)'; };
 
     card.onclick = () => {
-      overlay.remove();
-      // apply level data: reposition dog, respawn sheep, reposition pen
-      if (data.dogStart) {
-        const [dx, dz] = data.dogStart;
-        const dy = context.terrain.getHeightAt(dx, dz);
-        context.dog.group.position.set(dx, dy + 0.7, dz);
+      if (name !== context.params.level) {
+        const url = new URL(location.href);
+        url.searchParams.delete('preview');
+        url.searchParams.set('level', name);
+        location.assign(url);
+        return;
       }
+      overlay.remove();
       context.events.emit('game:start', { level: name });
     };
 

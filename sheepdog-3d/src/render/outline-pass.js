@@ -10,6 +10,7 @@ void main() {
 
 const outlineFrag = `
 uniform sampler2D tDepth;
+uniform sampler2D tScene;
 uniform vec2 uTexelSize;
 uniform float uDepthThreshold;
 uniform float uNearEdgeWidth;
@@ -34,8 +35,8 @@ void main() {
   // Sobel 深度边缘检测
   float d0 = getDepth(vUv);
   
-  // 跳过天空
-  if (d0 > 0.9999) {
+  // 草叶和地表不用描边，在场景颜色的 alpha 通道中标为 0。
+  if (d0 > 0.9999 || texture2D(tScene, vUv).a < 0.5) {
     gl_FragColor = vec4(0.0);
     return;
   }
@@ -64,12 +65,13 @@ void main() {
 }
 `;
 
-export function createOutlinePass(renderer, depthTexture) {
+export function createOutlinePass(renderer, depthTexture, sceneTexture) {
   const outlineMaterial = new THREE.ShaderMaterial({
     vertexShader: outlineVert,
     fragmentShader: outlineFrag,
     uniforms: {
       tDepth: { value: depthTexture },
+      tScene: { value: sceneTexture },
       uTexelSize: { value: new THREE.Vector2(1 / window.innerWidth, 1 / window.innerHeight) },
       uDepthThreshold: { value: 0.015 },
       uNearEdgeWidth: { value: 1.5 },

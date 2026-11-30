@@ -4,6 +4,7 @@ import { updateFootstep } from './footstep.js';
 import { HOOF_HEIGHT, UPPER_LEG_LENGTH, LOWER_LEG_LENGTH } from './sheep-model.js';
 
 const BARK_JUMP_DURATION = 0.15;
+const GRAZE_PERIOD = 0.88;
 const DOWN = new Vector3(0, -1, 0);
 const X_AXIS = new Vector3(1, 0, 0);
 const rest = new Vector3();
@@ -30,11 +31,11 @@ export function updateSheepAnimation(sheep, terrain, dt) {
   }
   head.rotation.y = damp(head.rotation.y, headYaw, 14, dt);
   
-  let headPitch = 0;
-  if (sheep.state === 'graze') {
-    sheep.grazeTime = (sheep.grazeTime ?? 0) + dt;
-    headPitch = 0.92 + Math.sin(sheep.grazeTime * 2.5) * 0.12;
-  }
+  const grazing = sheep.state === 'graze' && !moving;
+  const previousGrazeTime = sheep.grazeTime ?? 0;
+  sheep.grazeTime = grazing ? previousGrazeTime + dt : 0;
+  const cycle = sheep.grazeTime / GRAZE_PERIOD;
+  const headPitch = grazing ? 0.97 - 0.13 * Math.cos(cycle * Math.PI * 2) : 0;
   head.rotation.x = damp(head.rotation.x, headPitch, 8, dt);
 
   const crouchTarget = sheep.state === 'flee' ? -0.08 : 0;
@@ -78,6 +79,8 @@ export function updateSheepAnimation(sheep, terrain, dt) {
       .multiply(hipBend.setFromAxisAngle(X_AXIS, -bend * angleAtHip));
     knee.rotation.x = bend * (Math.PI - angleAtKnee);
   }
+  // 每个低头周期最深处咬一次，离开吃草状态立即取消下一口。
+  return grazing && Math.floor(cycle + 0.5) > Math.floor(previousGrazeTime / GRAZE_PERIOD + 0.5);
 }
 
 export function triggerBarkJump(sheep) {

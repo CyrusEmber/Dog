@@ -7,6 +7,10 @@
 - 编写代码、实现功能、修复缺陷、重构或选择依赖时，读取 [ponytail](.codemaker/skills/coding/ponytail/SKILL.md)。
 - 审查代码改动、模块设计或过度设计时，读取 [lean-review](.codemaker/skills/tool/lean-review/SKILL.md)。
 
+## 实现前先看方案
+
+每次实现之前，先查阅与需求相关的已有方案，再把本次拟采用的方案和验收方式发给用户先看。用户确认可以开始后，再修改实现代码。
+
 ## 提交前检查
 
 1. 每项需求完成后，提交前必须按 `lean-review` 对本次拟提交的全部改动做一次 AI review。
