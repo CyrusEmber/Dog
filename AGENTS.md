@@ -40,12 +40,74 @@
 | Phase | 内容 | 状态 |
 |-------|------|------|
 | 0 | Vite 初始化 + Three.js 渲染验证 + 共享接口 | ✅ 完成 |
-| 1 | URL 参数 + 确定性 RNG + 事件总线 + 简单地形 | 待开始 |
-| 2 | 犬实体（WASD）+ 弹簧相机 | 待开始 |
-| 3 | 羊群 AI（5 状态机 + 小群机制） | 待开始 |
-| 4 | 定格动画风格（toon 光照 + 轮廓线） | 待开始 |
-| 5 | 天气系统（晴/雨/雪/雾） | 待开始 |
-| 6 | 关卡编辑器（独立 HTML） | 待开始 |
+| 1 | URL 参数 + 确定性 RNG + 事件总线 + 简单地形 | ✅ 完成 |
+| 2 | 犬实体（WASD）+ 弹簧相机 | ✅ 完成 |
+| 3 | 羊群 AI（5 状态机 + 小群机制）+ 圈门胜负 | ✅ 完成 |
+| 4 | 定格动画风格（toon 光照 + 轮廓线） | ✅ 完成 |
+| 5 | 天气系统（晴/雨/雪/雾） | ✅ 完成 |
+| 6 | 关卡编辑器（独立 HTML） | 进行中 |
+
+## 目录结构
+
+```
+sheepdog-3d/
+├─ index.html
+├─ editor.html
+├─ package.json
+└─ src/
+   ├─ game.js                 游戏入口
+   ├─ editor.js               编辑器入口
+   ├─ app/
+   │  ├─ diagnostics.js       错误捕获 + window.__G 注入
+   │  └─ performance.js       FPS / Draw / Tris 面板
+   ├─ core/
+   │  ├─ config.js            URL 参数解析
+   │  ├─ events.js            事件总线（Saltline 复用）
+   │  ├─ math.js              clamp/damp/lerp 等工具
+   │  ├─ quality.js           画质预设
+   │  ├─ random.js            sfc32 确定性 RNG（Saltline 复用）
+   │  └─ saltline-config.js   光照 / 世界边界 / 画质常量
+   ├─ render/
+   │  ├─ renderer.js          WebGL 渲染器 + 后处理管线入口
+   │  ├─ saltline-post.js     完整后处理 shader（AO/Bloom/Tonemapping）
+   │  ├─ shadows.js           软阴影安装
+   │  ├─ sky.js               程序化天空 + 环境贴图
+   │  ├─ textures.js          噪声纹理工具
+   │  ├─ toon-material.js     MeshToonMaterial 封装
+   │  ├─ stopmotion-material.js  定格动画 shader
+   │  └─ postprocessing.js    轻量后处理（grain 等）
+   ├─ entities/
+   │  ├─ dog.js               犬控制 + 程序化动画
+   │  ├─ sheep.js             羊管理器（spawn/update）
+   │  ├─ sheep-model.js       羊 3D 模型（Shaun 风格）
+   │  └─ sheep-ai.js          羊状态机（roam/graze/yield/flee/penned）
+   ├─ camera/
+   │  └─ camera.js            弹簧阻尼跟随相机
+   ├─ input/
+   │  └─ input.js             键盘输入（WASD/Shift/Space/E）
+   ├─ weather/
+   │  ├─ weather.js           天气管理器
+   │  ├─ rain.js              雨粒子
+   │  └─ snow.js              雪粒子
+   ├─ world/
+   │  ├─ terrain.js           地形生成
+   │  ├─ pen.js               圈门 + 过门检测
+   │  ├─ grass.js             草地实例化渲染
+   │  ├─ grass-trail.js       犬行走草地压痕
+   │  └─ props.js             场景道具
+   ├─ game/
+   │  ├─ flow.js              游戏状态机（start/play/over）
+   │  └─ level-loader.js      关卡 JSON 加载
+   ├─ ui/
+   │  ├─ hud.js               计时器 + 羊计数
+   │  ├─ settings.js          设置面板
+   │  ├─ level-select.js      关卡选择
+   │  └─ game-over.js         胜负结算界面
+   ├─ debug/
+   │  └─ visualizers.js       吠叫范围圈可视化
+   └─ test/
+      └─ deterministic.js     确定性 RNG 验证
+```
 
 ## 羊群 AI 要点（Phase 3 参考）
 
