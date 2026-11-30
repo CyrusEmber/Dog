@@ -29,8 +29,7 @@ function chooseQuality(i) {
     }
   } catch {}
   return {
-    ...(/SwiftShader|llvmpipe|Software|Mali|Adreno|PowerVR/i.test(t) ||
-    (/Intel/i.test(t) && !/Arc/i.test(t))
+    ...(/SwiftShader|llvmpipe|Software|Mali|Adreno|PowerVR/i.test(t)
       ? QUALITY_PRESETS.medium
       : QUALITY_PRESETS.high),
   };

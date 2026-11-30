@@ -15,7 +15,7 @@ import {
   Vector3,
   WebGLRenderTarget,
   WebGLRenderer,
-} from '../vendor/three-r180.js';
+} from 'three';
 import { SUN_LIGHT } from '../core/saltline-config.js';
 import { createNoiseTexture, Hy, Vy } from './sky.js';
 import { Gy, installSoftShadows } from './shadows.js';
@@ -61,7 +61,7 @@ export function createRenderer(context) {
 
   // --- sun + soft shadows ---
   // HemisphereLight补偿 toon 材质无法接收 IBL 的问题（MeshToonMaterial 忽略 scene.environment）
-  const hemi = new HemisphereLight(0x88aadd, 0x4a7c35, 1.4);
+  const hemi = new HemisphereLight(0x88aadd, 0x4a7c35, 0.6);
   hemi.name = 'hemi';
   scene.add(hemi);
 
@@ -198,14 +198,23 @@ export function createRenderer(context) {
       // 半球光：天空色 = 天顶，地面色 = 偏绿草地，强度随时段亮度缩放
       hemi.color.setRGB(p.zenR, p.zenG, p.zenB);
       hemi.groundColor.setRGB(0.18 * p.bright, 0.28 * p.bright, 0.12 * p.bright);
-      hemi.intensity = 1.4 * p.bright;
+      hemi.intensity = 0.6 * p.bright;
       const u = sky.material.uniforms;
       u.uSunDir.value.copy(p.dir);
       u.uSunCol.value.setRGB(p.sunR, p.sunG, p.sunB);
       u.uZen.value.setRGB(p.zenR, p.zenG, p.zenB);
       u.uHor.value.setRGB(p.horR, p.horG, p.horB);
       u.uHorAway.value.setRGB(p.horAR, p.horAG, p.horAB);
-      if (context.grass) context.grass.setBrightness(p.bright);
+      if (context.grass) {
+        context.grass.setBrightness(p.bright);
+        context.grass.setLighting({
+          sunDir: p.dir,
+          sunColor: sun.color,
+          sunIntensity: p.intensity * 0.25,
+          hemiSky: hemi.color,
+          hemiGround: hemi.groundColor,
+        });
+      }
     },
 
     setQuality(q) {

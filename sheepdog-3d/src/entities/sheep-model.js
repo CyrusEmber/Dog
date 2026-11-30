@@ -1,90 +1,125 @@
 import * as THREE from 'three';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createToonMaterial } from '../render/toon-material.js';
 
-export function createSheepModel(variant) {
-  const group = new THREE.Group();
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _p = new THREE.Vector3();
+const _s = new THREE.Vector3();
 
-  const wool  = createToonMaterial(variant.woolColor);
-  const skin  = createToonMaterial(0x2d1f18);
-  const black = createToonMaterial(0x181818);
-  const white = createToonMaterial(0xffffff);
-  const ink   = createToonMaterial(0x0d0d0d);
+function placed(geo, [x, y, z], [sx, sy, sz] = [1, 1, 1], [rx, ry, rz] = [0, 0, 0]) {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  g.deleteAttribute('uv');
+  g.applyMatrix4(_m.compose(_p.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), _s.set(sx, sy, sz)));
+  return g;
+}
 
-  function part(parent, geo, mat, x = 0, y = 0, z = 0) {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    m.castShadow = true;
-    parent.add(m);
-    return m;
+function sph(r, w = 20, h = 14) {
+  return new THREE.SphereGeometry(r, w, h);
+}
+
+// 蓬松毛团：细分二十面体 + 按位置确定的噪声位移（同位置同位移，无裂缝）
+function fluff(radius, detail, amp) {
+  let g = new THREE.IcosahedronGeometry(radius, detail);
+  g.deleteAttribute('normal');
+  g.deleteAttribute('uv');
+  g = mergeVertices(g);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i) / radius, y = p.getY(i) / radius, z = p.getZ(i) / radius;
+    const n = Math.sin(x * 7.1 + y * 3.7) * Math.sin(z * 6.3 + x * 4.1) + 0.5 * Math.sin(y * 11.3 + z * 9.7);
+    const k = 1 + amp * n;
+    p.setXYZ(i, p.getX(i) * k, p.getY(i) * k, p.getZ(i) * k);
   }
+  g.computeVertexNormals();
+  return g;
+}
 
-  // ── 羊毛基球（稍压扁、纵向拉长）──
-  const body = part(group, new THREE.SphereGeometry(0.32, 14, 12), wool, 0, 0.46, 0);
-  body.scale.set(1.0, 0.86, 1.12);
+const LEGS = [[-0.16, 0.18], [0.16, 0.18], [-0.16, -0.17], [0.16, -0.17]];
 
-  // ── 多圈小毛簇覆盖整个球体，制造蓬松感 ──
-  // 每圈参数：数量 / 高度 / 径向距离 / 毛簇半径 / 起始角偏移
-  const rings = [
-    { n: 1,  y: 0.80, r: 0.00, br: 0.145, off: 0.00 },   // 顶部
-    { n: 5,  y: 0.69, r: 0.21, br: 0.130, off: 0.00 },   // 第 1 圈
-    { n: 7,  y: 0.56, r: 0.31, br: 0.125, off: 0.45 },   // 第 2 圈
-    { n: 8,  y: 0.44, r: 0.33, br: 0.118, off: 0.20 },   // 第 3 圈（腰）
-    { n: 6,  y: 0.32, r: 0.26, br: 0.108, off: 0.55 },   // 第 4 圈（下腹）
+function buildGeometries() {
+  const body = fluff(0.34, 4, 0.1);
+  const puff = fluff(0.14, 2, 0.15);
+
+  const wool = [placed(body, [0, 0.5, 0], [1, 0.88, 1.15])];
+  const N = 20;
+  for (let i = 0; i < N; i++) {
+    const y = 1 - ((i + 0.5) / N) * 2;
+    const r = Math.sqrt(1 - y * y);
+    const t = i * 2.399963;
+    const px = Math.cos(t) * r * 0.33;
+    const py = 0.5 + y * 0.3;
+    const pz = Math.sin(t) * r * 0.38;
+    if (pz > 0.22 && py < 0.64) continue;
+    const s = 0.9 + 0.3 * Math.abs(Math.sin(i * 1.7));
+    wool.push(placed(puff, [px, py, pz], [s, s, s], [i, i * 0.7, 0]));
+  }
+  wool.push(placed(fluff(0.16, 3, 0.15), [0, 0.74, 0.4], [1, 0.8, 1]));
+  wool.push(placed(puff, [0, 0.48, -0.46], [0.7, 0.7, 0.7]));
+
+  const skin = [
+    placed(sph(0.19, 24, 18), [0, 0.5, 0.52], [0.9, 0.95, 1.05]),
+    placed(sph(0.1, 18, 12), [0, 0.45, 0.66], [1, 0.8, 1.1]),
   ];
-  for (const { n, y, r, br, off } of rings) {
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2 + off;
-      part(group, new THREE.SphereGeometry(br, 9, 8), wool,
-        Math.sin(a) * r, y, Math.cos(a) * r);
-    }
-  }
+  const white = [];
+  const pupil = [];
+  const dark = [placed(sph(0.045, 12, 8), [0, 0.47, 0.765], [1.3, 0.75, 0.9])];
 
-  // ── 脸部：在羊毛正前方、略偏下 ──
-  const head = new THREE.Group();
-  group.add(head);
-  head.position.set(0, 0.50, 0.52);
-
-  // 脸球（深色皮肤）
-  const faceMesh = new THREE.Mesh(new THREE.SphereGeometry(0.185, 12, 10), skin);
-  faceMesh.scale.set(0.84, 0.88, 1.0);
-  faceMesh.castShadow = true;
-  head.add(faceMesh);
-
-  // 眼白 + 瞳孔（大眼睛，Shaun 风格）
+  const lid = new THREE.SphereGeometry(0.078, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.36);
   for (const sx of [-1, 1]) {
-    part(head, new THREE.SphereGeometry(0.072, 9, 9), white, sx * 0.090, 0.068,  0.158);
-    part(head, new THREE.SphereGeometry(0.042, 8, 8), ink,   sx * 0.090, 0.068,  0.188);
-    // 高光点
-    part(head, new THREE.SphereGeometry(0.014, 6, 6), white, sx * 0.080, 0.085,  0.198);
+    skin.push(placed(sph(0.12, 16, 12), [sx * 0.27, 0.56, 0.5], [1.5, 0.35, 0.7], [0, 0, -sx * 0.35]));
+    skin.push(placed(lid, [sx * 0.09, 0.56, 0.65], [1, 1, 1], [0.45, 0, 0]));
+    white.push(placed(sph(0.07, 16, 12), [sx * 0.09, 0.56, 0.65]));
+    white.push(placed(sph(0.012, 6, 6), [sx * 0.075, 0.585, 0.74]));
+    pupil.push(placed(sph(0.038, 12, 10), [sx * 0.088, 0.555, 0.7]));
   }
 
-  // 鼻子（扁椭圆黑鼻）
-  const nose = part(head, new THREE.SphereGeometry(0.055, 8, 7), ink, 0, -0.055, 0.175);
-  nose.scale.set(1.2, 0.55, 0.9);
-
-  // 鼻孔
-  for (const sx of [-1, 1]) {
-    part(head, new THREE.SphereGeometry(0.018, 5, 5), skin, sx * 0.028, -0.052, 0.195);
+  const leg = new THREE.CylinderGeometry(0.05, 0.045, 0.34, 10);
+  const hoof = sph(0.062, 12, 8);
+  for (const [lx, lz] of LEGS) {
+    skin.push(placed(leg, [lx, 0.17, lz]));
+    dark.push(placed(hoof, [lx, 0.025, lz], [1.05, 0.55, 1.15]));
   }
 
-  // ── 耳朵（扁平横拉，贴脸侧面）──
-  for (const sx of [-1, 1]) {
-    const ear = part(group, new THREE.SphereGeometry(0.115, 10, 8), skin,
-      sx * 0.42, 0.62, 0.30);
-    ear.scale.set(0.28, 1.0, 0.62);
-    ear.rotation.z = sx * 0.52;
-    ear.rotation.y = -sx * 0.25;
-  }
+  return {
+    wool: mergeGeometries(wool),
+    skin: mergeGeometries(skin),
+    white: mergeGeometries(white),
+    pupil: mergeGeometries(pupil),
+    dark: mergeGeometries(dark),
+  };
+}
 
-  // ── 短粗黑腿 + 蹄子 ──
-  for (const [lx, lz] of [[-0.16, 0.18], [0.16, 0.18], [-0.16, -0.17], [0.16, -0.17]]) {
-    part(group, new THREE.CylinderGeometry(0.055, 0.058, 0.32, 7), black, lx, 0.16, lz);
-    const hoof = part(group, new THREE.SphereGeometry(0.068, 8, 7), black, lx, 0.00, lz);
-    hoof.scale.set(1.05, 0.52, 1.12);
-  }
+let geos = null;
+let mats = null;
 
-  // ── 尾巴小毛球 ──
-  part(group, new THREE.SphereGeometry(0.100, 8, 7), wool, 0, 0.46, -0.44);
+function glossy(color, roughness) {
+  const m = createToonMaterial(color);
+  m.roughness = roughness;
+  return m;
+}
+
+export function createSheepModel(variant) {
+  geos ??= buildGeometries();
+  mats ??= {
+    skin: createToonMaterial(0xe6cfa8),
+    white: glossy(0xffffff, 0.2),
+    pupil: glossy(0x0d0d0d, 0.15),
+    dark: createToonMaterial(0x2a2018),
+  };
+
+  const group = new THREE.Group();
+  const add = (geo, mat) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = true;
+    group.add(mesh);
+  };
+  add(geos.wool, createToonMaterial(variant.woolColor));
+  add(geos.skin, mats.skin);
+  add(geos.white, mats.white);
+  add(geos.pupil, mats.pupil);
+  add(geos.dark, mats.dark);
 
   group.scale.setScalar(variant.scale);
   return group;

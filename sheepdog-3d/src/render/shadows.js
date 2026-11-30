@@ -1,4 +1,4 @@
-import { Matrix4, ShaderChunk, Vector3 } from "../vendor/three-r180.js";
+import { Matrix4, ShaderChunk, Vector3 } from "three";
 import { SUN_LIGHT } from "../core/saltline-config.js";
 
 var SHADOW_SHADER_MARKER = "// SALTLINE_SHADOW";

@@ -7,7 +7,7 @@ import {
   RepeatWrapping,
   SRGBColorSpace,
   UnsignedByteType
-} from '../vendor/three-r180.js';
+} from 'three';
 import { clamp, lerp, smoothstep } from '../core/math.js';
 
 function hash(x, y, s) {

@@ -84,6 +84,11 @@ uniform vec3 uBase;
 uniform vec3 uTip;
 uniform vec3 uAlt;
 uniform float uBright;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform float uSunIntensity;
+uniform vec3 uHemiSky;
+uniform vec3 uHemiGround;
 varying float vH;
 varying float vHue;
 varying float vPush;
@@ -93,11 +98,15 @@ void main() {
   vec3 col = mix(uBase, uTip, t);
   col = mix(col, uAlt, vHue * 0.28 * sqrt(vH));
   // 根部环境光遮蔽：草根暗、叶尖亮
-  float ao = 0.3 + 0.7 * vH;
-  col *= ao * uBright * (1.0 - vPush * 0.3);
+  float ao = 0.5 + 0.5 * vH;
+  col *= ao * (1.0 - vPush * 0.3);
+  // 半球光 + 方向光：草面法线近似朝上
+  float NdotL = max(uSunDir.y, 0.0);
+  vec3 hemi = mix(uHemiGround, uHemiSky, vH * 0.5 + 0.5);
+  vec3 lit = col * (hemi + uSunColor * uSunIntensity * NdotL * 0.6) * uBright;
   // 叶尖微亮高光
-  col += uTip * pow(vH, 5.0) * 0.1 * uBright;
-  gl_FragColor = vec4(col, 1.0);
+  lit += uTip * pow(vH, 5.0) * 0.1 * uBright;
+  gl_FragColor = vec4(lit, 1.0);
 }`;
 
 export function createGrass(context) {
@@ -142,7 +151,12 @@ export function createGrass(context) {
       uBase:     { value: new THREE.Color('#3a8c24') },
       uTip:      { value: new THREE.Color('#aade4e') },
       uAlt:      { value: new THREE.Color('#d4cc55') },
-      uBright:   { value: 1.25 }
+      uBright:   { value: 1.25 },
+      uSunDir:       { value: new THREE.Vector3(0.5, 0.95, 0.35).normalize() },
+      uSunColor:     { value: new THREE.Color(1, 0.95, 0.82) },
+      uSunIntensity: { value: 1.0 },
+      uHemiSky:      { value: new THREE.Color(0.53, 0.67, 0.87) },
+      uHemiGround:   { value: new THREE.Color(0.29, 0.49, 0.21) }
     }
   });
 
@@ -159,6 +173,15 @@ export function createGrass(context) {
 
     setWindStrength(v) { material.uniforms.uWindStr.value = v; },
     setBrightness(v)   { material.uniforms.uBright.value = v; },
+
+    setLighting({ sunDir, sunColor, sunIntensity, hemiSky, hemiGround }) {
+      const u = material.uniforms;
+      u.uSunDir.value.copy(sunDir).normalize();
+      u.uSunColor.value.copy(sunColor);
+      u.uSunIntensity.value = sunIntensity;
+      u.uHemiSky.value.copy(hemiSky);
+      u.uHemiGround.value.copy(hemiGround);
+    },
 
     update(dt) {
       material.uniforms.uTime.value += dt;

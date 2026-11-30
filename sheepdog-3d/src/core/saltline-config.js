@@ -1,5 +1,5 @@
 // World dimensions, lighting, player dimensions and quality presets.
-import { Color, Vector3 } from "../vendor/three-r180.js";
+import { Color, Vector3 } from "three";
 
 var WORLD_BOUNDS = {
   min: new Vector3(-40, 0, -30),
@@ -85,7 +85,7 @@ var QUALITY_PRESETS = {
     ao: !0,
     planar: 0.5,
     bloom: !0,
-    motionBlur: !0,
+    motionBlur: !1,
     rain: 1,
   },
   ultra: {

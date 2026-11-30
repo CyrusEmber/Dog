@@ -15,9 +15,11 @@ import { createHUD } from './ui/hud.js';
 import { createDebugVisualizers } from './debug/visualizers.js';
 import { createDogCamera } from './camera/camera.js';
 import { chooseQuality } from './core/quality.js';
+import { QUALITY_PRESETS } from './core/saltline-config.js';
 import { createRenderer } from './render/renderer.js';
 import { createWeatherSystem } from './weather/weather.js';
 import { createGrass } from './world/grass.js';
+import { createProps } from './world/props.js';
 import { createPerfMonitor } from './app/performance.js';
 import { loadLevel } from './game/level-loader.js';
 import { runTestsAndLog } from './test/deterministic.js';
@@ -112,6 +114,7 @@ initializeSystem('sheep', () => {
 });
 
 initializeSystem('pen',         () => createPen(context, levelData.pen));
+initializeSystem('props',       () => createProps(context));
 initializeSystem('grass',       () => createGrass(context));
 try { context.render.setTimeOfDay(params.time || 'noon'); } catch (err) { console.error('[boot] timeOfDay:', err); }
 initializeSystem('flow',        () => createGameFlow(context));
@@ -142,11 +145,17 @@ window.__stats = () => ({
 let prevTime = performance.now();
 let ema = 0;
 
+setTimeout(() => {
+  const fps = time.ema > 0 ? 1 / time.ema : 60;
+  if (fps < 40 && context.quality.name === 'high') context.render.setQuality({ ...QUALITY_PRESETS.medium });
+}, 500);
+
 context.renderer.setAnimationLoop(() => {
   const now = performance.now();
   const raw = (now - prevTime) / 1000;
   prevTime  = now;
   ema = ema ? ema * 0.95 + raw * 0.05 : raw;
+  time.ema = ema;
 
   const dt = params.dt !== undefined ? +params.dt : Math.min(raw, 0.05);
   time.dt   = dt;

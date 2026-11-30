@@ -31,6 +31,7 @@ export function createPen(context, config = {}) {
       .applyAxisAngle(new THREE.Vector3(0, 1, 0), rotation);
     post.position.set(px + offset.x, py + 1, pz + offset.z);
     post.castShadow = true;
+    post.receiveShadow = true;
     scene.add(post);
   }
 

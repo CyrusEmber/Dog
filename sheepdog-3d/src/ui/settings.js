@@ -1,5 +1,3 @@
-import { setStopMotionEnabled } from '../render/stopmotion-material.js';
-
 export function createSettings(context) {
   const panel = document.createElement('div');
   panel.style.cssText =
@@ -10,10 +8,7 @@ export function createSettings(context) {
   panel.innerHTML = `
     <h2 style="margin:0 0 20px;font-size:20px">⚙️ Settings</h2>
     <label style="display:block;margin-bottom:12px">
-      <input type="checkbox" id="set-grain" checked> Grain effect
-    </label>
-    <label style="display:block;margin-bottom:12px">
-      <input type="checkbox" id="set-stopmotion" checked> Stop-motion jitter
+      <input type="checkbox" id="set-grain" checked> 后期特效
     </label>
     <label style="display:block;margin-bottom:16px">
       FOV: <input type="range" id="set-fov" min="50" max="90" value="${context.params.fov}" style="vertical-align:middle">
@@ -46,10 +41,6 @@ export function createSettings(context) {
 
   document.getElementById('set-grain').onchange = (e) => {
     context.render.setPostEnabled(e.target.checked);
-  };
-
-  document.getElementById('set-stopmotion').onchange = (e) => {
-    setStopMotionEnabled(!!e.target.checked);
   };
 
   document.getElementById('set-fov').oninput = (e) => {

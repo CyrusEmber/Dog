@@ -12,7 +12,7 @@ import {
   ShaderMaterial,
   UnsignedByteType,
   Vector3,
-} from "../vendor/three-r180.js";
+} from "three";
 import { SKY_COLORS, SUN_LIGHT } from "../core/saltline-config.js";
 
 var SKY_NOISE_GLSL = `

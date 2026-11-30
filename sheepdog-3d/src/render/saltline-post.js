@@ -21,7 +21,7 @@ import {
   Vector2,
   Vector3,
   WebGLRenderTarget,
-} from "../vendor/three-r180.js";
+} from "three";
 import { SKY_COLORS, SUN_LIGHT } from "../core/saltline-config.js";
 import { SKY_COLOR_GLSL, SKY_NOISE_GLSL } from "./sky.js";
 
@@ -405,13 +405,13 @@ void main(){
 
   // ---- grade (display-linear) ----
   float l = luma(col);
-  // split tone: teal shadows, warm highlights
-  vec3 sh = vec3(0.80, 1.01, 1.13), hi = vec3(1.07, 1.0, 0.90);
+  // split tone: near-neutral, faint warm highlights
+  vec3 sh = vec3(1.0, 1.0, 1.02), hi = vec3(1.03, 1.0, 0.96);
   col *= mix(sh, hi, smoothstep(0.03, 0.55, l));
   // gentle S-curve
   col = mix(col, col * col * (3.0 - 2.0 * col), 0.22);
-  // lifted, slightly teal blacks
-  col = col * 0.988 + vec3(0.006, 0.0085, 0.011);
+  // lifted neutral blacks
+  col = col * 0.99 + vec3(0.008);
   // saturation (gameplay driven)
   float sat = uSaturation * (1.0 - 0.65 * uLowHealth) * (1.0 - 0.5 * uDamage);
   l = luma(col);
@@ -528,7 +528,7 @@ ${fe}`,
       },
     }),
     g = {
-      volSunScale: 0.85,
+      volSunScale: 0.4,
       volAmbient: 0.2,
       volSigma: 0.0034,
       volMaxDist: 170,
@@ -536,24 +536,24 @@ ${fe}`,
       volInteriorDust: 6,
       aoRadius: 0.9,
       aoIntensity: 1.6,
-      aoStrength: 0.95,
+      aoStrength: 0.6,
       bloom: 0.065,
       bloomMix: 0.62,
-      dirt: 0.1,
-      streak: 0.03,
+      dirt: 0,
+      streak: 0,
       streakThreshold: 2.2,
-      flare: 0.16,
+      flare: 0,
       key: 0.12,
       minExposure: 0.6,
       maxExposure: 2,
       adaptTau: 1.5,
-      agxMix: 0.25,
-      ca: 0.0013,
-      vignette: 0.3,
-      grain: 0.02,
-      sharpen: 0.3,
-      lookPower: 1.18,
-      lookSat: 1.22,
+      agxMix: 0.6,
+      ca: 0,
+      vignette: 0.15,
+      grain: 0,
+      sharpen: 0.1,
+      lookPower: 1.0,
+      lookSat: 1.1,
     },
     x = !1;
   try {

@@ -1,6 +1,27 @@
 import * as THREE from 'three';
 import { createToonMaterial } from '../render/toon-material.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
+
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _p = new THREE.Vector3();
+const _s = new THREE.Vector3();
+
+function placed(geo, [x, y, z] = [0, 0, 0], [sx, sy, sz] = [1, 1, 1], [rx, ry, rz] = [0, 0, 0]) {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  g.deleteAttribute('uv');
+  g.applyMatrix4(_m.compose(_p.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), _s.set(sx, sy, sz)));
+  return g;
+}
+
+function bake(parent, parts, mat) {
+  const mesh = new THREE.Mesh(mergeGeometries(parts), mat);
+  mesh.castShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
 
 const MOVE = {
   walk: 5,
@@ -34,11 +55,13 @@ export function createDog(context) {
   const root = new THREE.Group();
   group.add(root);
 
-  const fur = createToonMaterial(0xcf9a30);
-  const furDark = createToonMaterial(0x7a5018);
-  const cream = createToonMaterial(0xf5e8c8);
+  // 黑白边牧配色
+  const black = createToonMaterial(0x1d1d20);
+  const white = createToonMaterial(0xf7f4ee);
   const ink = createToonMaterial(0x111111);
+  ink.roughness = 0.2;
   const eyeWhite = createToonMaterial(0xffffff);
+  eyeWhite.roughness = 0.2;
 
   function pivot(parent, x, y, z) {
     const g = new THREE.Group();
@@ -47,45 +70,53 @@ export function createDog(context) {
     return g;
   }
 
-  function part(parent, geo, mat, x = 0, y = 0, z = 0) {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    m.castShadow = true;
-    parent.add(m);
-    return m;
-  }
+  const sph = (r, w = 24, h = 16) => new THREE.SphereGeometry(r, w, h);
 
   // 模型朝 +z
-  const torso = part(root, new THREE.CapsuleGeometry(0.28, 0.6, 8, 16), fur);
-  torso.rotation.x = Math.PI / 2;
-  part(root, new THREE.SphereGeometry(0.27, 14, 12), cream, 0, -0.08, 0.3).scale.set(1, 0.9, 1);
+  bake(root, [placed(new THREE.CapsuleGeometry(0.28, 0.6, 16, 32), [0, 0, 0], [1, 1, 1], [Math.PI / 2, 0, 0])], black);
+  bake(root, [
+    placed(sph(0.27, 28, 20), [0, -0.08, 0.3], [1, 0.9, 1]),
+    placed(sph(0.13), [-0.11, -0.04, 0.44]),
+    placed(sph(0.13), [0.11, -0.04, 0.44]),
+    placed(sph(0.14), [0, -0.12, 0.4]),
+  ], white);
 
   const head = pivot(root, 0, 0.2, HEAD_Z);
-  // 头颅主球
-  part(head, new THREE.SphereGeometry(0.24, 16, 14), fur);
-  // 口鼻部：向前凸出，z 拉伸加大
-  part(head, new THREE.SphereGeometry(0.14, 12, 10), cream, 0, -0.09, 0.22).scale.set(0.90, 0.72, 1.40);
-  // 鼻子贴在口鼻顶端
-  part(head, new THREE.SphereGeometry(0.052, 8, 8), ink, 0, -0.02, 0.355);
+  bake(head, [placed(sph(0.24, 32, 24))], black);
+  bake(head, [
+    placed(sph(0.14, 24, 18), [0, -0.09, 0.22], [0.9, 0.72, 1.4]),
+    placed(sph(0.05, 16, 12), [0, 0.16, 0.18], [0.6, 0.5, 2.2]),
+  ], white);
 
   const ears = [];
+  const eyes = [];
+  const inks = [placed(sph(0.058, 16, 12), [0, -0.02, 0.355], [1.2, 0.85, 1])];
   for (const side of [-1, 1]) {
-    // 眼睛：高于口鼻、偏后，尺寸适中
-    part(head, new THREE.SphereGeometry(0.050, 10, 9), eyeWhite, side * 0.095, 0.10, 0.165);
-    part(head, new THREE.SphereGeometry(0.028, 8, 8),  ink,      side * 0.095, 0.10, 0.192);
+    eyes.push(placed(sph(0.058, 20, 14), [side * 0.095, 0.10, 0.165]));
+    eyes.push(placed(sph(0.011, 8, 6), [side * 0.083, 0.125, 0.215]));
+    inks.push(placed(sph(0.034, 16, 12), [side * 0.095, 0.10, 0.198]));
     const ear = pivot(head, side * 0.18, 0.18, -0.04);
-    part(ear, new THREE.SphereGeometry(0.1, 10, 8), furDark, 0, -0.07, 0).scale.set(0.42, 1.05, 0.75);
+    bake(ear, [placed(sph(0.1, 20, 14), [0, -0.07, 0], [0.42, 1.05, 0.75])], black);
     ears.push({ pivot: ear, side });
   }
+  bake(head, eyes, eyeWhite);
+  bake(head, inks, ink);
 
   const tail = pivot(root, 0, 0.1, -0.56);
-  part(tail, new THREE.CapsuleGeometry(0.05, 0.28, 6, 10), furDark, 0, 0, -0.2).rotation.x = Math.PI / 2;
+  bake(tail, [placed(new THREE.CapsuleGeometry(0.05, 0.28, 8, 16), [0, 0, -0.2], [1, 1, 1], [Math.PI / 2, 0, 0])], black);
+  bake(tail, [placed(sph(0.056, 16, 12), [0, 0, -0.4])], white);
 
+  const legGeo = new THREE.CylinderGeometry(0.07, 0.06, LEG_LENGTH, 16);
+  const sockGeo = new THREE.CylinderGeometry(0.066, 0.063, 0.2, 16);
+  const pawGeo = sph(0.085, 16, 12);
   const legs = [];
   for (const [sx, sz] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
     const pv = pivot(root, sx * 0.16, -0.12, sz * 0.3);
-    part(pv, new THREE.CylinderGeometry(0.07, 0.06, LEG_LENGTH, 8), fur, 0, -LEG_LENGTH / 2, 0);
-    part(pv, new THREE.SphereGeometry(0.085, 10, 8), cream, 0, -LEG_LENGTH, 0).scale.set(1, 0.8, 1.25);
+    bake(pv, [placed(legGeo, [0, -LEG_LENGTH / 2, 0])], black);
+    bake(pv, [
+      placed(sockGeo, [0, -LEG_LENGTH + 0.1, 0]),
+      placed(pawGeo, [0, -LEG_LENGTH, 0], [1, 0.8, 1.25]),
+    ], white);
     // 对角步态：左前与右后同相
     legs.push({ pivot: pv, front: sz > 0, sign: -sx * sz });
   }
