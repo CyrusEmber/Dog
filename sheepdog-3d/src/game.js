@@ -1,0 +1,183 @@
+import * as THREE from 'three';
+import { showFatalError } from './app/diagnostics.js';
+import { parseParams } from './core/config.js';
+import { createRandom } from './core/random.js';
+import { createEventBus } from './core/events.js';
+import { createInput } from './input/input.js';
+import { createTerrain } from './world/terrain.js';
+import { createDog } from './entities/dog.js';
+import { createSheepManager } from './entities/sheep.js';
+import { initSheepBarkListener } from './entities/sheep-ai.js';
+import { createPen } from './world/pen.js';
+import { createGameFlow } from './game/flow.js';
+import { createGameOverUI } from './ui/game-over.js';
+import { createHUD } from './ui/hud.js';
+import { createDebugVisualizers } from './debug/visualizers.js';
+import { createDogCamera } from './camera/camera.js';
+import { chooseQuality } from './core/quality.js';
+import { createRenderer } from './render/renderer.js';
+import { createWeatherSystem } from './weather/weather.js';
+import { createGrass } from './world/grass.js';
+import { createPerfMonitor } from './app/performance.js';
+import { loadLevel } from './game/level-loader.js';
+import { runTestsAndLog } from './test/deterministic.js';
+import { createSettings } from './ui/settings.js';
+import { createLevelSelect } from './ui/level-select.js';
+
+// --- FALLBACKS: noop stubs so single-system failures don't cascade ---
+const FALLBACKS = {
+  input:       () => ({ state: {}, move: { x: 0, y: 0 }, look: { dx: 0, dy: 0 }, sprint: false, locked: false, pressed: () => false, down: () => false, update() {}, endFrame() {}, requestLock() {}, destroy() {} }),
+  terrain:     () => ({ getHeightAt: () => 0, bounds: { minX: -48, maxX: 48, minZ: -31, maxZ: 31 }, rebuild() {}, mesh: null, width: 96, depth: 62 }),
+  dog:         () => ({ update() {}, position: new THREE.Vector3(), rotation: new THREE.Euler(), group: { position: new THREE.Vector3() }, yaw: 0, speed: 0, onGround: true }),
+  sheep:       () => ({ list: [], update() {}, spawn() {} }),
+  pen:         () => ({ position: new THREE.Vector3(), hasCrossed: () => false }),
+  grass:       () => ({ update() {} }),
+  dogCamera:   () => ({ update() {}, yaw: 0 }),
+  weather:     () => ({ update() {}, setWeather() {} }),
+  flow:        () => ({ update() {}, getState: () => ({ timeLeft: 180, sheepInPen: 0, totalSheep: 12, state: 'playing' }) }),
+  perfMonitor: () => ({ update() {} }),
+  visualizers: () => ({ update() {} }),
+  hud:         () => ({ update() {} }),
+};
+
+// --- params ---
+const params = parseParams();
+console.log('Params:', params);
+
+// --- context (render needs scene+camera before it can init) ---
+const scene  = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(params.fov, window.innerWidth / window.innerHeight, 0.1, 1000);
+camera.position.set(0, 20, 20);
+camera.lookAt(15, 0, 12);
+const rng    = createRandom(params.seed);
+const events = createEventBus();
+const time   = { t: 0, dt: 0, frame: 0, real: 0 };
+
+const context = { THREE, scene, camera, params, rng, events, time, quality: chooseQuality(params.q) };
+window.__G = context;
+
+// --- initializeSystem: try factory, fall back to stub on failure ---
+function initializeSystem(name, factory, critical = false) {
+  const t0 = performance.now();
+  try {
+    context[name] = factory();
+    const ms = performance.now() - t0;
+    if (ms > 100) console.log(`[boot] ${name} ${ms.toFixed(0)}ms`);
+  } catch (err) {
+    console.error(`[boot] "${name}" failed: ${(err && err.stack) || err}`);
+    if (critical) throw err;
+    if (FALLBACKS[name]) context[name] = FALLBACKS[name]();
+  }
+}
+
+// --- updateSystem: per-system crash isolation ---
+const _sysErr = {};
+function updateSystem(name, dt) {
+  const sys = context[name];
+  if (!sys || !sys.update) return;
+  try {
+    sys.update(dt);
+  } catch (err) {
+    if (!_sysErr[name]) {
+      _sysErr[name] = 1;
+      console.error(`[loop] ${name}.update threw: ${(err && err.stack) || err}`);
+    }
+  }
+}
+
+// --- boot ---
+initializeSystem('render',  () => createRenderer(context), true);
+context.renderer = context.render.gl;
+
+window.addEventListener('resize', () => context.render.resize());
+
+initializeSystem('input',   () => createInput(context));
+initializeSystem('terrain', () => createTerrain(context), true);
+
+const levelData = loadLevel(params.level);
+
+initializeSystem('dog', () => {
+  const dog = createDog(context);
+  if (levelData.dogStart) {
+    const [dx, dz] = levelData.dogStart;
+    dog.group.position.set(dx, context.terrain.getHeightAt(dx, dz) + 0.7, dz);
+  }
+  return dog;
+});
+
+initializeSystem('sheep', () => {
+  const mgr = createSheepManager(context, levelData.sheep);
+  initSheepBarkListener(context);
+  return mgr;
+});
+
+initializeSystem('pen',         () => createPen(context, levelData.pen));
+initializeSystem('grass',       () => createGrass(context));
+try { context.render.setTimeOfDay(params.time || 'noon'); } catch (err) { console.error('[boot] timeOfDay:', err); }
+initializeSystem('flow',        () => createGameFlow(context));
+initializeSystem('dogCamera',   () => createDogCamera(context));
+initializeSystem('weather',     () => createWeatherSystem(context));
+initializeSystem('perfMonitor', () => createPerfMonitor(context));
+
+try { createGameOverUI(context); } catch (err) { console.error('[boot] gameOverUI:', err); }
+initializeSystem('hud',         () => createHUD(context));
+initializeSystem('visualizers', () => createDebugVisualizers(context));
+
+try { createSettings(context); } catch (err) { console.error('[boot] settings:', err); }
+try { createLevelSelect(context); } catch (err) { console.error('[boot] levelSelect:', err); }
+
+if (params.debug || params.test) {
+  try { runTestsAndLog(); } catch (err) { console.error(err); }
+}
+
+// --- __stats for console inspection ---
+window.__stats = () => ({
+  ...(context.render ? context.render.stats() : {}),
+  fps: window.__perf ? window.__perf.fps : 0,
+  grass: context.grass ? context.grass.count : 0,
+  state: context.flow ? context.flow.getState() : null,
+});
+
+// --- main loop ---
+let prevTime = performance.now();
+let ema = 0;
+
+context.renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  const raw = (now - prevTime) / 1000;
+  prevTime  = now;
+  ema = ema ? ema * 0.95 + raw * 0.05 : raw;
+
+  const dt = params.dt !== undefined ? +params.dt : Math.min(raw, 0.05);
+  time.dt   = dt;
+  time.t   += dt;
+  time.real = now / 1000;
+  time.frame++;
+
+  updateSystem('input', dt);
+  updateSystem('dog', dt);
+  updateSystem('dogCamera', dt);
+  updateSystem('sheep', dt);
+  updateSystem('grass', dt);
+  updateSystem('flow', dt);
+  updateSystem('weather', dt);
+  updateSystem('perfMonitor', dt);
+  updateSystem('visualizers', dt);
+  updateSystem('hud', dt);
+
+  try {
+    context.render.frame(dt);
+  } catch (err) {
+    if (!_sysErr.render) {
+      _sysErr.render = 1;
+      console.error('[loop] render.frame threw:', err);
+    }
+  }
+
+  if (context.input.endFrame) context.input.endFrame();
+  window.__frames = (window.__frames || 0) + 1;
+  if (window.__frames === 2) window.__ready = true;
+});
+
+console.log('✅ Game ready — try window.__G or window.__stats()');
+events.emit('game:ready', { params });

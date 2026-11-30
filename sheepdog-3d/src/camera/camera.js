@@ -1,0 +1,161 @@
+import * as THREE from 'three';
+import { clamp, damp, lerp, saturate } from '../core/math.js';
+
+const INTRO_TIME = 2.5;
+const INTRO_BLEND_RATE = 3;
+const OVERVIEW_DIR = new THREE.Vector3(0, 13, 14).normalize();
+
+const ARM = {
+  dist: 7,
+  distSprint: 8.2,
+  minDist: 1.6,
+  pivotLift: 0.8,
+  lookLift: 0.5,
+  pitch: 0.5,
+  pitchMin: -0.15,
+  pitchMax: 1.35,
+  pivotRateXZ: 14,
+  pivotRateY: 7,
+  growRate: 3,
+  groundClear: 0.5,
+  fovSprint: 6,
+  fovRate: 7,
+  landDip: 0.1,
+  landDipMax: 0.6
+};
+
+export function createDogCamera(context) {
+  const { camera, dog, sheep, pen, events } = context;
+
+  const box = new THREE.Box3();
+  const sphere = new THREE.Sphere();
+  const pivot = new THREE.Vector3().copy(dog.position);
+  const followPos = new THREE.Vector3();
+  const followLook = new THREE.Vector3();
+  const overviewPos = new THREE.Vector3();
+  const overviewLook = new THREE.Vector3();
+  const dir = new THREE.Vector3();
+  const probe = new THREE.Vector3();
+  const look = new THREE.Vector3();
+
+  // 朝向：让镜头一开始看向羊群（前向 = (-sin yaw, -cos yaw)）
+  let yaw = 0;
+  if (sheep && sheep.list.length) {
+    const c = new THREE.Vector3();
+    for (const s of sheep.list) c.add(s.position);
+    c.multiplyScalar(1 / sheep.list.length).sub(dog.position);
+    if (c.x * c.x + c.z * c.z > 1) yaw = Math.atan2(-c.x, -c.z);
+  }
+  let pitch = ARM.pitch;
+  let dist = ARM.dist;
+  let introLeft = INTRO_TIME;
+  let blend = 1;
+  let dip = 0;
+  let dipV = 0;
+  let fovOffset = 0;
+
+  if (events) {
+    events.on('dog:land', (e) => {
+      dipV -= Math.min((e && e.speed ? e.speed : 0) * ARM.landDip, 3.2);
+    });
+  }
+
+  function computeOverview() {
+    box.makeEmpty().expandByPoint(dog.position);
+    for (const s of sheep.list) box.expandByPoint(s.position);
+    if (pen) box.expandByPoint(pen.position);
+    box.getBoundingSphere(sphere);
+
+    const vHalf = THREE.MathUtils.degToRad(camera.fov) / 2;
+    const hHalf = Math.atan(Math.tan(vHalf) * camera.aspect);
+    const d = (sphere.radius + 3) / Math.sin(Math.min(vHalf, hHalf));
+
+    overviewLook.copy(sphere.center);
+    overviewPos.copy(sphere.center).addScaledVector(OVERVIEW_DIR, d);
+  }
+
+  function groundAt(x, z) {
+    return context.terrain ? context.terrain.getHeightAt(x, z) : 0;
+  }
+
+  // 沿 pivot→期望位置步进，遇到地形就收近
+  function clearDistance(wanted) {
+    const steps = 14;
+    for (let i = 1; i <= steps; i++) {
+      const t = (i / steps) * wanted;
+      probe.copy(pivot).addScaledVector(dir, t);
+      if (probe.y < groundAt(probe.x, probe.z) + ARM.groundClear) {
+        return Math.max(ARM.minDist, ((i - 1) / steps) * wanted);
+      }
+    }
+    return wanted;
+  }
+
+  computeOverview();
+  camera.position.copy(overviewPos);
+  camera.lookAt(overviewLook);
+
+  return {
+    get yaw() { return yaw; },
+    get pitch() { return pitch; },
+    get introDone() { return introLeft <= 0; },
+
+    update(dt) {
+      const input = context.input;
+      introLeft -= dt;
+
+      if (introLeft <= 0) {
+        yaw -= input.look.dx;
+        pitch = clamp(pitch + input.look.dy, ARM.pitchMin, ARM.pitchMax);
+        if (yaw > Math.PI * 4 || yaw < -Math.PI * 4) yaw %= Math.PI * 2;
+      }
+
+      // pivot：水平紧跟，垂直稍慢，跳跃时镜头不猛抬
+      const dp = dog.position;
+      pivot.x = damp(pivot.x, dp.x, ARM.pivotRateXZ, dt);
+      pivot.z = damp(pivot.z, dp.z, ARM.pivotRateXZ, dt);
+      pivot.y = damp(pivot.y, dp.y + ARM.pivotLift, ARM.pivotRateY, dt);
+
+      // 落地下沉弹簧
+      dipV += (-dip * 150 - dipV * 17) * dt;
+      dip = clamp(dip + dipV * dt, -ARM.landDipMax, 0.05);
+
+      const run = saturate(dog.speed / 9);
+      const wantDist = lerp(ARM.dist, ARM.distSprint, run);
+      const cp = Math.cos(pitch);
+      dir.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
+
+      const clear = clearDistance(wantDist);
+      dist = clear < dist ? clear : damp(dist, clear, ARM.growRate, dt);
+
+      followPos.copy(pivot).addScaledVector(dir, dist);
+      followPos.y += dip;
+      followPos.y = Math.max(followPos.y, groundAt(followPos.x, followPos.z) + ARM.groundClear);
+      followLook.copy(pivot);
+      followLook.y += ARM.lookLift + dip * 0.5;
+
+      // 开场全景 → 跟随的过渡
+      if (introLeft > 0) blend = 1;
+      else blend = damp(blend, 0, INTRO_BLEND_RATE, dt);
+
+      if (blend > 0.001) {
+        computeOverview();
+        camera.position.lerpVectors(followPos, overviewPos, blend);
+        look.lerpVectors(followLook, overviewLook, blend);
+      } else {
+        camera.position.copy(followPos);
+        look.copy(followLook);
+      }
+      camera.lookAt(look);
+
+      // FOV：冲刺拉宽，叠加在外部（设置面板）设定的基础值上
+      const targetOffset = introLeft > 0 ? 0 : run * ARM.fovSprint;
+      const nextOffset = damp(fovOffset, targetOffset, ARM.fovRate, dt);
+      if (Math.abs(nextOffset - fovOffset) > 1e-4) {
+        camera.fov += nextOffset - fovOffset;
+        fovOffset = nextOffset;
+        camera.updateProjectionMatrix();
+      }
+    }
+  };
+}

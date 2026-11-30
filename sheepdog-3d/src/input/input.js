@@ -1,0 +1,124 @@
+const KEY_BINDINGS = {
+  KeyW: 'forward',
+  KeyS: 'back',
+  KeyA: 'left',
+  KeyD: 'right',
+  Space: 'jump',
+  ShiftLeft: 'sprint',
+  ShiftRight: 'sprint',
+  KeyE: 'bark',
+  ArrowLeft: 'turnL',
+  ArrowRight: 'turnR',
+  ArrowUp: 'turnU',
+  ArrowDown: 'turnD'
+};
+
+const MOUSE_SENS = 0.0021;
+const KEY_TURN_RATE = 2.1;
+const MAX_MOUSE_STEP = 400;
+
+export function createInput(context) {
+  const canvas = context.renderer.domElement;
+  const down = new Set();
+  const pressedSet = new Set();
+
+  const api = {
+    move: { x: 0, y: 0 },
+    look: { dx: 0, dy: 0 },
+    sprint: false,
+    locked: false,
+    sensitivity: 1,
+    invertY: false,
+
+    down(action) { return down.has(action); },
+    pressed(action) { return pressedSet.has(action); },
+
+    update(dt) {
+      let x = (down.has('right') ? 1 : 0) - (down.has('left') ? 1 : 0);
+      let y = (down.has('forward') ? 1 : 0) - (down.has('back') ? 1 : 0);
+      const len = Math.hypot(x, y);
+      if (len > 1) { x /= len; y /= len; }
+      api.move.x = x;
+      api.move.y = y;
+      api.sprint = down.has('sprint');
+
+      const turnX = (down.has('turnR') ? 1 : 0) - (down.has('turnL') ? 1 : 0);
+      const turnY = (down.has('turnD') ? 1 : 0) - (down.has('turnU') ? 1 : 0);
+      if (turnX) api.look.dx += turnX * KEY_TURN_RATE * dt;
+      if (turnY) api.look.dy += turnY * KEY_TURN_RATE * 0.6 * dt;
+    },
+
+    endFrame() {
+      pressedSet.clear();
+      api.look.dx = 0;
+      api.look.dy = 0;
+    },
+
+    requestLock() {
+      if (api.locked || !canvas.requestPointerLock) return;
+      try {
+        const p = canvas.requestPointerLock();
+        if (p && p.catch) p.catch(() => {});
+      } catch (err) {
+        console.warn('[input] pointer lock unavailable:', err);
+      }
+    },
+
+    destroy() {
+      removeEventListener('keydown', onKeyDown);
+      removeEventListener('keyup', onKeyUp);
+      removeEventListener('blur', releaseAll);
+      removeEventListener('mousemove', onMouseMove);
+      canvas.removeEventListener('click', api.requestLock);
+      document.removeEventListener('pointerlockchange', onLockChange);
+    }
+  };
+
+  function isTypingTarget(t) {
+    return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON');
+  }
+
+  function onKeyDown(e) {
+    const action = KEY_BINDINGS[e.code];
+    if (!action || isTypingTarget(e.target)) return;
+    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+    if (e.repeat) return;
+    if (!down.has(action)) pressedSet.add(action);
+    down.add(action);
+  }
+
+  function onKeyUp(e) {
+    const action = KEY_BINDINGS[e.code];
+    if (action) down.delete(action);
+  }
+
+  function releaseAll() {
+    down.clear();
+    pressedSet.clear();
+  }
+
+  function onMouseMove(e) {
+    if (!api.locked) return;
+    const mx = e.movementX || 0;
+    const my = e.movementY || 0;
+    if (Math.abs(mx) > MAX_MOUSE_STEP || Math.abs(my) > MAX_MOUSE_STEP) return;
+    api.look.dx += mx * MOUSE_SENS * api.sensitivity;
+    api.look.dy += my * MOUSE_SENS * api.sensitivity * (api.invertY ? -1 : 1);
+  }
+
+  function onLockChange() {
+    api.locked = document.pointerLockElement === canvas;
+    context.events.emit('input:lock', { locked: api.locked });
+  }
+
+  addEventListener('keydown', onKeyDown);
+  addEventListener('keyup', onKeyUp);
+  addEventListener('blur', releaseAll);
+  addEventListener('mousemove', onMouseMove);
+  canvas.addEventListener('click', api.requestLock);
+  document.addEventListener('pointerlockchange', onLockChange);
+
+  return api;
+}
+
+export { KEY_BINDINGS };
