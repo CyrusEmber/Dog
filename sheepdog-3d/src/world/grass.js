@@ -52,6 +52,7 @@ uniform vec4 uRect;
 varying float vH;
 varying float vHue;
 varying float vPush;
+varying vec3 vWorldPos;
 void main() {
   float h = position.y;
   float c = cos(aRand.x);
@@ -76,6 +77,7 @@ void main() {
   vH   = h;
   vHue = fract(aRand.w * 7.31);
   vPush = push;
+  vWorldPos = wp;
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }`;
 
@@ -89,28 +91,52 @@ uniform vec3 uSunColor;
 uniform float uSunIntensity;
 uniform vec3 uHemiSky;
 uniform vec3 uHemiGround;
+uniform float uWetness;
+uniform float uSnowCover;
+uniform float uFrostLevel;
 varying float vH;
 varying float vHue;
 varying float vPush;
+varying vec3 vWorldPos;
+
 void main() {
-  // 平滑颜色过渡（smoothstep 更自然）
   float t = vH * vH * (3.0 - 2.0 * vH);
   vec3 col = mix(uBase, uTip, t);
   col = mix(col, uAlt, vHue * 0.28 * sqrt(vH));
-  // 根部环境光遮蔽：草根暗、叶尖亮
-  float ao = 0.5 + 0.5 * vH;
+  
+  // 程序化颜色噪声（2 层 sin，模拟叶片色素分布）
+  float n1 = sin(vWorldPos.x * 7.3 + vWorldPos.z * 5.1) * 0.5 + 0.5;
+  float n2 = sin(vWorldPos.x * 13.7 - vWorldPos.z * 11.3 + n1 * 3.0) * 0.5 + 0.5;
+  float noise = n1 * 0.6 + n2 * 0.4;
+  col *= 0.92 + noise * 0.16;
+  
+  // 增强根部 AO（平方曲线，底部更暗）
+  float ao = 0.35 + 0.65 * vH * vH;
+  ao *= 1.0 - vHue * 0.15 * (1.0 - vH);
   col *= ao * (1.0 - vPush * 0.3);
-  // 半球光 + 方向光：草面法线近似朝上
+  
+  // 半球光 + 方向光
   float NdotL = max(uSunDir.y, 0.0);
   vec3 hemi = mix(uHemiGround, uHemiSky, vH * 0.5 + 0.5);
   vec3 lit = col * (hemi + uSunColor * uSunIntensity * NdotL * 0.6) * uBright;
-  // 叶尖微亮高光
   lit += uTip * pow(vH, 5.0) * 0.1 * uBright;
+  
+  // 雨天湿润（高光 + 暗化）
+  float wetSpec = pow(max(uSunDir.y, 0.0), 24.0) * uWetness * 0.4;
+  lit += uSunColor * wetSpec;
+  lit *= 1.0 - uWetness * 0.25 * (0.8 + 0.2 * 0.9);
+  
+  // 雪覆盖（上表面）
+  float upness = vH;
+  float snowMask = pow(upness, 2.0) * uSnowCover * 0.7;
+  vec3 snowColor = vec3(0.95, 0.96, 0.98);
+  lit = mix(lit, snowColor, snowMask);
+  
   gl_FragColor = vec4(lit, 1.0);
 }`;
 
 export function createGrass(context) {
-  const { scene, terrain, params } = context;
+  const { scene, terrain, params, weather } = context;
   if (params.grass === '0') return { mesh: null, count: 0, update() {}, setWindStrength() {}, setBrightness() {} };
 
   const rng = context.rng.fork();
@@ -156,13 +182,27 @@ export function createGrass(context) {
       uSunColor:     { value: new THREE.Color(1, 0.95, 0.82) },
       uSunIntensity: { value: 1.0 },
       uHemiSky:      { value: new THREE.Color(0.53, 0.67, 0.87) },
-      uHemiGround:   { value: new THREE.Color(0.29, 0.49, 0.21) }
+      uHemiGround:   { value: new THREE.Color(0.29, 0.49, 0.21) },
+      uWetness:      { value: 0 },
+      uSnowCover:    { value: 0 },
+      uFrostLevel:   { value: 0 }
     }
   });
+  
+  material.userData.weatherUniforms = {
+    uWetness: material.uniforms.uWetness,
+    uSnowCover: material.uniforms.uSnowCover,
+    uFrostLevel: material.uniforms.uFrostLevel
+  };
+  material.userData.isWeatherMaterial = true;
 
   const mesh = new THREE.Mesh(geo, material);
   mesh.frustumCulled = false;
   scene.add(mesh);
+  
+  if (weather && weather.registerMaterial) {
+    weather.registerMaterial(material);
+  }
 
   const sources = [];
 

@@ -20,6 +20,7 @@ import { SUN_LIGHT } from '../core/saltline-config.js';
 import { createNoiseTexture, Hy, Vy } from './sky.js';
 import { Gy, installSoftShadows } from './shadows.js';
 import { createPostprocessing } from './saltline-post.js';
+import { createOutlinePass } from './outline-pass.js';
 
 // 场地范围（米），用于太阳阴影视锥
 const FIELD_MIN = new Vector3(-48, -1, -40);
@@ -105,6 +106,8 @@ export function createRenderer(context) {
   const fx = { damage: 0, lowHealth: 0, ads: 0, flash: 0, fade: 0, saturation: 1, focusDist: 0, shake: 0, wet: 0 };
   let advanced = params.post !== '0';
   let post = null;
+  let outlinePass = null;
+  
   if (advanced) {
     try {
       post = createPostprocessing(gl, context, { noiseTex: noise });
@@ -113,9 +116,19 @@ export function createRenderer(context) {
       console.error('[render] post chain failed, using forward fallback:', err);
     }
   }
+  
+  // 轮廓线 pass（独立于 Saltline 管线）
+  try {
+    outlinePass = createOutlinePass(gl, depthTex);
+    outlinePass.enabled = params.outline !== '0';
+    outlinePass.setCamera(camera);
+  } catch (err) {
+    console.error('[render] outline pass failed:', err);
+  }
 
   let time = 0;
   let lastStats = { calls: 0, tris: 0 };
+  let lastTimeOfDay = -1;
 
   // 时间预设：方向 = 太阳位置方向（指向太阳）
   const TIME_PRESETS = {
@@ -144,6 +157,11 @@ export function createRenderer(context) {
     gl.shadowMap.needsUpdate = true;
     gl.render(scene, camera);
     post.run({ hdr, camera, sun, dt, post: fx, exposure: 1, time, fast: false, thunder: 0 });
+    
+    if (outlinePass && outlinePass.enabled) {
+      outlinePass.render();
+    }
+    
     gl.setRenderTarget(null);
   }
 
@@ -154,6 +172,7 @@ export function createRenderer(context) {
     post: fx,
     get advanced() { return advanced; },
     get softShadows() { return softShadows; },
+    get outline() { return outlinePass; },
 
     resize() {
       const w = Math.max(2, window.innerWidth);
@@ -177,6 +196,9 @@ export function createRenderer(context) {
       } else {
         gl.setPixelRatio(dpr * scale);
         gl.setSize(w, h);
+      }
+      if (outlinePass) {
+        outlinePass.resize(Math.round(w * dpr), Math.round(h * dpr));
       }
     },
 
@@ -238,6 +260,36 @@ export function createRenderer(context) {
       gl.info.reset();
       time += dt;
       sky.material.uniforms.uTime.value = time;
+      
+      if (context.timeOfDay) {
+        const currentTime = context.timeOfDay.time;
+        if (currentTime !== lastTimeOfDay) {
+          lastTimeOfDay = currentTime;
+          const sunDir = context.timeOfDay.getSunDirection();
+          const skyColors = context.timeOfDay.getSkyColors();
+          const hemiColors = context.timeOfDay.getHemiColors();
+          
+          const u = sky.material.uniforms;
+          u.uSunDir.value.copy(sunDir);
+          u.uZen.value.setHex(skyColors.zenith);
+          u.uHor.value.setHex(skyColors.horizon);
+          u.uHorAway.value.setHex(skyColors.horizonAway);
+          
+          hemi.color.copy(hemiColors.sky);
+          hemi.groundColor.copy(hemiColors.ground);
+          
+          if (context.grass && context.grass.setLighting) {
+            context.grass.setLighting({
+              sunDir,
+              sunColor: sun.color,
+              sunIntensity: sun.intensity,
+              hemiSky: hemiColors.sky,
+              hemiGround: hemiColors.ground
+            });
+          }
+        }
+      }
+      
       camera.updateMatrixWorld(true);
       if (advanced) {
         try {

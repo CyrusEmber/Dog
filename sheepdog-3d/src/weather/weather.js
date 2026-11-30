@@ -1,6 +1,22 @@
 import * as THREE from 'three';
 import { createRainParticles } from './rain.js';
 import { createSnowParticles } from './snow.js';
+import { lerp } from '../core/math.js';
+
+const registeredMaterials = [];
+
+const weatherTargets = {
+	clear: { wetness: 0,   snow: 0,   frost: 0 },
+	rain:  { wetness: 0.8, snow: 0,   frost: 0 },
+	snow:  { wetness: 0.2, snow: 0.7, frost: 0.3 },
+	fog:   { wetness: 0.4, snow: 0,   frost: 0.1 }
+};
+
+export function registerMaterial(material) {
+	if (material && material.userData.isWeatherMaterial && !registeredMaterials.includes(material)) {
+		registeredMaterials.push(material);
+	}
+}
 
 export function createWeatherSystem(context) {
 	const { scene } = context;
@@ -31,15 +47,30 @@ export function createWeatherSystem(context) {
 		}
 	}
 
+	function updateMaterials(dt) {
+		const target = weatherTargets[currentWeather] || weatherTargets.clear;
+		
+		for (const mat of registeredMaterials) {
+			const uniforms = mat.userData.weatherUniforms;
+			if (uniforms) {
+				uniforms.uWetness.value = lerp(uniforms.uWetness.value, target.wetness, 0.3 * dt);
+				uniforms.uSnowCover.value = lerp(uniforms.uSnowCover.value, target.snow, 0.15 * dt);
+				uniforms.uFrostLevel.value = lerp(uniforms.uFrostLevel.value, target.frost, 0.2 * dt);
+			}
+		}
+	}
+
 	setWeather(context.params.weather || 'clear');
 
 	return {
 		setWeather,
+		registerMaterial,
 
 		get current() { return currentWeather; },
 
 		update(dt) {
 			if (particles) particles.update(dt);
+			updateMaterials(dt);
 		}
 	};
 }

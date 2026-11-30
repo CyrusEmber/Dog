@@ -18,7 +18,7 @@ const DEFAULT_SPAWN = [
 ];
 
 export function createSheepManager(context, spawnList) {
-  const { scene } = context;
+  const { scene, weather } = context;
   const list = [];
 
   function spawn(pos, personality = 'normal') {
@@ -31,6 +31,12 @@ export function createSheepManager(context, spawnList) {
       : 0;
     model.position.set(pos[0], initY, pos[1]);
     scene.add(model);
+    
+    if (weather && weather.registerMaterial && model.userData.materials) {
+      for (const mat of model.userData.materials) {
+        weather.registerMaterial(mat);
+      }
+    }
 
     const sheep = {
       id:           list.length,

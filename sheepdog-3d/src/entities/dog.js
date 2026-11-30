@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createToonMaterial } from '../render/toon-material.js';
+import { createWeatherMaterial } from '../render/base-material.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 
@@ -49,19 +49,24 @@ function dampAngle(current, target, rate, dt) {
 }
 
 export function createDog(context) {
-  const { scene } = context;
+  const { scene, weather } = context;
 
   const group = new THREE.Group();
   const root = new THREE.Group();
   group.add(root);
 
   // 黑白边牧配色
-  const black = createToonMaterial(0x1d1d20);
-  const white = createToonMaterial(0xf7f4ee);
-  const ink = createToonMaterial(0x111111);
-  ink.roughness = 0.2;
-  const eyeWhite = createToonMaterial(0xffffff);
-  eyeWhite.roughness = 0.2;
+  const black = createWeatherMaterial('fabric', { baseColor: 0x1d1d20, roughness: 0.85 });
+  const white = createWeatherMaterial('fabric', { baseColor: 0xf7f4ee, roughness: 0.85 });
+  const ink = createWeatherMaterial('fabric', { baseColor: 0x111111, roughness: 0.2 });
+  const eyeWhite = createWeatherMaterial('fabric', { baseColor: 0xffffff, roughness: 0.2 });
+  
+  if (weather && weather.registerMaterial) {
+    weather.registerMaterial(black);
+    weather.registerMaterial(white);
+    weather.registerMaterial(ink);
+    weather.registerMaterial(eyeWhite);
+  }
 
   function pivot(parent, x, y, z) {
     const g = new THREE.Group();

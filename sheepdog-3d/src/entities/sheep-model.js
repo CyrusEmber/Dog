@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createToonMaterial } from '../render/toon-material.js';
+import { createWeatherMaterial } from '../render/base-material.js';
+import { createWoolNormalMap, addRimLightToMaterial, addSSSToMaterial } from '../render/material-enhancements.js';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -93,35 +94,78 @@ function buildGeometries() {
 
 let geos = null;
 let mats = null;
+let woolNormalMap = null;
+
+function getWoolNormalMap() {
+  if (!woolNormalMap) {
+    woolNormalMap = createWoolNormalMap(128);
+  }
+  return woolNormalMap;
+}
 
 function glossy(color, roughness) {
-  const m = createToonMaterial(color);
-  m.roughness = roughness;
+  const m = createWeatherMaterial('fabric', {
+    baseColor: color,
+    roughness: roughness
+  });
   return m;
 }
 
 export function createSheepModel(variant) {
   geos ??= buildGeometries();
   mats ??= {
-    skin: createToonMaterial(0xe6cfa8),
+    skin: createWeatherMaterial('fabric', { baseColor: 0xe6cfa8, roughness: 0.85 }),
     white: glossy(0xffffff, 0.2),
     pupil: glossy(0x0d0d0d, 0.15),
-    dark: createToonMaterial(0x2a2018),
+    dark: createWeatherMaterial('fabric', { baseColor: 0x2a2018, roughness: 0.85 }),
   };
 
   const group = new THREE.Group();
-  const add = (geo, mat) => {
+  const body = new THREE.Group();
+  group.add(body);
+  
+  const add = (geo, mat, parent = body) => {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.castShadow = true;
-    group.add(mesh);
+    parent.add(mesh);
+    return mesh;
   };
-  add(geos.wool, createToonMaterial(variant.woolColor));
+  
+  const woolMat = createWeatherMaterial('fabric', {
+    baseColor: variant.woolColor,
+    roughness: 0.85,
+    wetDarkening: 0.3,
+    snowAccumulation: 0.6,
+    normalMap: getWoolNormalMap(),
+    normalScale: 0.4
+  });
+  
+  addRimLightToMaterial(woolMat);
+  addSSSToMaterial(woolMat);
+  
+  add(geos.wool, woolMat);
   add(geos.skin, mats.skin);
   add(geos.white, mats.white);
   add(geos.pupil, mats.pupil);
   add(geos.dark, mats.dark);
 
+  const legs = [];
+  for (let i = 0; i < 4; i++) {
+    const leg = new THREE.Group();
+    leg.position.set(LEGS[i][0], 0.34, LEGS[i][1]);
+    body.add(leg);
+    legs.push(leg);
+  }
+  
+  const head = new THREE.Group();
+  head.position.set(0, 0.5, 0.52);
+  body.add(head);
+
   group.scale.setScalar(variant.scale);
+  group.userData.materials = [woolMat, mats.skin, mats.white, mats.pupil, mats.dark];
+  group.userData.legs = legs;
+  group.userData.head = head;
+  group.userData.body = body;
   return group;
 }
 

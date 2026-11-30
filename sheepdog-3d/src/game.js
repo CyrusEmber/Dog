@@ -25,6 +25,7 @@ import { loadLevel } from './game/level-loader.js';
 import { runTestsAndLog } from './test/deterministic.js';
 import { createSettings } from './ui/settings.js';
 import { createLevelSelect } from './ui/level-select.js';
+import { createTimeSystem } from './world/time-of-day.js';
 
 // --- FALLBACKS: noop stubs so single-system failures don't cascade ---
 const FALLBACKS = {
@@ -35,7 +36,8 @@ const FALLBACKS = {
   pen:         () => ({ position: new THREE.Vector3(), hasCrossed: () => false }),
   grass:       () => ({ update() {} }),
   dogCamera:   () => ({ update() {}, yaw: 0 }),
-  weather:     () => ({ update() {}, setWeather() {} }),
+  weather:     () => ({ update() {}, setWeather() {}, registerMaterial() {} }),
+  timeOfDay:   () => ({ update() {}, setTime() {}, getSunDirection: () => new THREE.Vector3(0.5, 0.95, 0.35).normalize(), getSkyColors: () => ({ zenith: 0x5dabde, horizon: 0xf2d7ba, horizonAway: 0xa8c5e0 }), getHemiColors: () => ({ sky: new THREE.Color(0x8db3d9), ground: new THREE.Color(0x4a6b3a) }) }),
   flow:        () => ({ update() {}, getState: () => ({ timeLeft: 180, sheepInPen: 0, totalSheep: 12, state: 'playing' }) }),
   perfMonitor: () => ({ update() {} }),
   visualizers: () => ({ update() {} }),
@@ -115,11 +117,17 @@ initializeSystem('sheep', () => {
 
 initializeSystem('pen',         () => createPen(context, levelData.pen));
 initializeSystem('props',       () => createProps(context));
+initializeSystem('weather',     () => createWeatherSystem(context));
+initializeSystem('timeOfDay',   () => createTimeSystem(context));
 initializeSystem('grass',       () => createGrass(context));
-try { context.render.setTimeOfDay(params.time || 'noon'); } catch (err) { console.error('[boot] timeOfDay:', err); }
+try { 
+  if (context.timeOfDay) {
+    const timeParam = params.time === 'dawn' ? 0.25 : params.time === 'dusk' ? 0.75 : params.time === 'night' ? 0.95 : 0.5;
+    context.timeOfDay.setTime(timeParam);
+  }
+} catch (err) { console.error('[boot] timeOfDay:', err); }
 initializeSystem('flow',        () => createGameFlow(context));
 initializeSystem('dogCamera',   () => createDogCamera(context));
-initializeSystem('weather',     () => createWeatherSystem(context));
 initializeSystem('perfMonitor', () => createPerfMonitor(context));
 
 try { createGameOverUI(context); } catch (err) { console.error('[boot] gameOverUI:', err); }

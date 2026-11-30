@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { updateSheepAnimation, triggerBarkJump } from './sheep-animation.js';
 
 const YIELD_DIST  = 8;
 const FLEE_DIST   = 11;
@@ -12,6 +13,7 @@ export function initSheepBarkListener(context) {
       if (sheep.position.distanceTo(pos) <= FLEE_DIST) {
         sheep.state     = 'flee';
         sheep.fleeTimer = 1.5;
+        triggerBarkJump(sheep);
       }
     }
   });
@@ -55,4 +57,6 @@ export function updateSheepAI(sheep, context, dt) {
   if (sheep.velocity.length() > 0.1) {
     sheep.model.rotation.y = Math.atan2(sheep.velocity.x, sheep.velocity.z);
   }
+  
+  updateSheepAnimation(sheep, dt);
 }
