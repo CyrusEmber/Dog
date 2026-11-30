@@ -5,6 +5,8 @@
 - 编写代码、实现功能、修复缺陷、重构或选择依赖时，读取 [ponytail](.codemaker/skills/coding/ponytail/SKILL.md)。
 - 审查代码 diff、模块或过度设计时，读取 [lean-review](.codemaker/skills/tool/lean-review/SKILL.md)。
 
+> **强制规则**：每次完成编程任务后，必须以子代理身份执行一次 lean-review，审查本次改动涉及的文件，确认无死代码、冗余负载或脆弱实现后再结束任务。
+
 ---
 
 # 项目概览
@@ -74,13 +76,15 @@ sheepdog-3d/
    │  ├─ sky.js               程序化天空 + 环境贴图
    │  ├─ textures.js          噪声纹理工具
    │  ├─ toon-material.js     MeshToonMaterial 封装
-   │  ├─ stopmotion-material.js  定格动画 shader
-   │  └─ postprocessing.js    轻量后处理（grain 等）
+   │  ├─ outline-pass.js      描边后处理 pass
+   │  ├─ base-material.js     统一母材质工厂（天气响应）
+   │  └─ material-enhancements.js  材质扩展工具
    ├─ entities/
    │  ├─ dog.js               犬控制 + 程序化动画
    │  ├─ sheep.js             羊管理器（spawn/update）
    │  ├─ sheep-model.js       羊 3D 模型（Shaun 风格）
-   │  └─ sheep-ai.js          羊状态机（roam/graze/yield/flee/penned）
+   │  ├─ sheep-ai.js          羊状态机（roam/graze/yield/flee/penned）
+   │  └─ sheep-animation.js   羊程序化动画
    ├─ camera/
    │  └─ camera.js            弹簧阻尼跟随相机
    ├─ input/
