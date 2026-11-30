@@ -110,9 +110,9 @@ const PIGMENT = `
     float streakStart = mix(0.15, 0.48, vFilmPhase);
     float wetStreak = smoothstep(streakStart, streakStart + 0.12, leafT)
       * (1.0 - smoothstep(streakStart + 0.22, streakStart + 0.39, leafT));
-    float streakWidth = 0.30 + 0.32 * vFilmPhase;
+    float streakWidth = 0.42 + 0.32 * vFilmPhase;
     float streakAcross = 1.0 - smoothstep(streakWidth, streakWidth + max(0.18, veinAA), edgeDist);
-    wetFilm = leafWetness * (0.025 + 2.75 * wetStreak * mix(0.48, streakAcross, vBlade.w))
+    wetFilm = leafWetness * (0.025 + 4.8 * wetStreak * mix(0.48, streakAcross, vBlade.w))
       * mix(1.0, 0.66, age);
   }
   vec3 bareLeafColor = diffuseColor.rgb * mix(vec3(1.0), vec3(0.72, 0.86, 0.75), leafWetness);
