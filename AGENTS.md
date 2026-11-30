@@ -7,6 +7,12 @@
 - 编写代码、实现功能、修复缺陷、重构或选择依赖时，读取 [ponytail](.codemaker/skills/coding/ponytail/SKILL.md)。
 - 审查代码改动、模块设计或过度设计时，读取 [lean-review](.codemaker/skills/tool/lean-review/SKILL.md)。
 
+## 提交前检查
+
+1. 每项需求完成后，提交前必须按 `lean-review` 对本次拟提交的全部改动做一次 AI review。
+2. 修复审查发现的问题，对修复后的改动重新审查，并完成相关验证。
+3. AI review 已完成、发现的问题均已修复且验证通过后，才可执行 `git commit`。
+
 ## 运行与调试
 
 在 `sheepdog-3d/` 下运行 `npm ci` 安装依赖，`npm run dev` 启动本地服务，`npm run build` 验证构建。游戏入口是 `/`，关卡编辑器入口是 `/editor.html`。
