@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createWeatherMaterial } from '../render/base-material.js';
 import { createWoolNormalMap, addRimLightToMaterial, addSSSToMaterial } from '../render/material-enhancements.js';
+import { applySheepFur } from '../render/shell-fur.js';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -143,7 +144,11 @@ export function createSheepModel(variant) {
   addRimLightToMaterial(woolMat);
   addSSSToMaterial(woolMat);
   
-  add(geos.wool, woolMat);
+  // 使用 Shell 毛发替代原始羊毛
+  const furGroup = applySheepFur(geos.wool, woolMat, 'medium');
+  furGroup.scale.setScalar(1);
+  body.add(furGroup);
+  
   add(geos.skin, mats.skin);
   add(geos.white, mats.white);
   add(geos.pupil, mats.pupil);
