@@ -41,6 +41,9 @@ function fluff(radius, detail, amp) {
 
 const LEGS = [[-0.16, 0.18], [0.16, 0.18], [-0.16, -0.17], [0.16, -0.17]];
 const HEAD_ORIGIN = [0, 0.53, 0.32];
+const WIDTH_SCALE = 1.5;
+const LENGTH_SCALE = 1.5;
+const TORSO_LENGTH_SCALE = 1.7;
 export const UPPER_LEG_LENGTH = 0.2125;
 export const LOWER_LEG_LENGTH = 0.1275;
 export const HOOF_HEIGHT = 0.062 * 0.55;
@@ -91,10 +94,19 @@ function buildGeometries() {
   const [hx, hy, hz] = HEAD_ORIGIN;
   for (const geometry of Object.values(head)) geometry.translate(-hx, -hy, -hz);
 
+  const torso = mergeGeometries(wool);
+  torso.computeBoundingBox();
+  head.dark.computeBoundingBox();
+  const tail = torso.boundingBox.min.z;
+  const noseTip = hz + head.dark.boundingBox.max.z;
+  // 保留头脸几何，用躯干与头枢轴的位置共同达到鼻尖到尾巴的目标长度。
+  const headZ = hz + (noseTip - tail) * (LENGTH_SCALE - 1) + tail * (TORSO_LENGTH_SCALE - 1);
+
   const kneeRadius = 0.047;
   return {
-    wool: mergeGeometries(wool),
+    wool: torso,
     head,
+    headZ,
     upperLeg: new THREE.CylinderGeometry(0.05, kneeRadius, UPPER_LEG_LENGTH, 10)
       .translate(0, -UPPER_LEG_LENGTH / 2, 0),
     lowerLeg: new THREE.CylinderGeometry(kneeRadius, 0.045, LOWER_LEG_LENGTH, 10)
@@ -157,12 +169,12 @@ export function createSheepModel(variant) {
   addSSSToMaterial(woolMat);
   
   const furGroup = applySheepFur(geos.wool, woolMat, 'medium');
-  furGroup.scale.setScalar(1);
+  furGroup.scale.set(WIDTH_SCALE * (variant.bodyWidth ?? 1), 1, TORSO_LENGTH_SCALE);
   body.add(furGroup);
 
   const legs = LEGS.map(([x, z]) => {
     const hip = new THREE.Group();
-    hip.position.set(x, UPPER_LEG_LENGTH + LOWER_LEG_LENGTH, z);
+    hip.position.set(x * WIDTH_SCALE, UPPER_LEG_LENGTH + LOWER_LEG_LENGTH, z * TORSO_LENGTH_SCALE);
     body.add(hip);
     add(geos.upperLeg, mats.skin, hip);
 
@@ -171,12 +183,12 @@ export function createSheepModel(variant) {
     hip.add(knee);
     add(geos.lowerLeg, mats.skin, knee);
     const hoof = add(geos.hoof, mats.dark, body);
-    hoof.position.set(x, HOOF_HEIGHT, z);
+    hoof.position.set(hip.position.x, HOOF_HEIGHT, hip.position.z);
     return { hip, knee, hoof, step: createFootstep() };
   });
   
   const head = new THREE.Group();
-  head.position.set(...HEAD_ORIGIN);
+  head.position.set(HEAD_ORIGIN[0], HEAD_ORIGIN[1], geos.headZ);
   torso.add(head);
   add(geos.head.wool, woolMat, head);
   add(geos.head.skin, mats.skin, head);
@@ -188,6 +200,12 @@ export function createSheepModel(variant) {
   head.add(mouth);
 
   group.scale.setScalar(variant.scale);
+  const { min, max } = geos.wool.boundingBox;
+  group.userData.footprint = {
+    side: Math.max(-min.x, max.x) * furGroup.scale.x * variant.scale,
+    front: (geos.headZ + geos.head.dark.boundingBox.max.z) * variant.scale,
+    back: -min.z * TORSO_LENGTH_SCALE * variant.scale
+  };
   group.userData.materials = [woolMat, mats.skin, mats.white, mats.pupil, mats.dark];
   group.userData.legs = legs;
   group.userData.head = head;
@@ -202,4 +220,8 @@ export function generateVariant(rng) {
     scale:     rng.range(0.92, 1.08),
     woolColor: new THREE.Color().setHSL(0.08, 0.12, rng.range(0.82, 0.96))
   };
+}
+
+export function generateBodyWidth(rng) {
+  return (rng.range(0.94, 1.06) + rng.range(0.94, 1.06)) / 2;
 }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { createSheepModel, generateVariant } from './sheep-model.js';
-import { updateSheepAI } from './sheep-ai.js';
-import { updateSheepAnimation } from './sheep-animation.js';
+import { createSheepModel, generateBodyWidth, generateVariant } from './sheep-model.js';
+import { createSheepBehavior, updateSheepAI } from './sheep-ai.js';
+import { initializeSheepAnimation, updateSheepAnimation } from './sheep-animation.js';
 
 const DEFAULT_SPAWN = [
   { pos: [10, 10], personality: 'normal' },
@@ -26,7 +26,10 @@ export function createSheepManager(context, spawnList) {
   function spawn(pos, personality = 'normal') {
     const rng     = context.rng.fork();
     const variant = generateVariant(rng);
-    const model   = createSheepModel(variant);
+    // 先保留旧的行为和动画分流，再抽取新增的体型变化。
+    const behaviorRng = rng.fork();
+    const animationRng = rng.fork();
+    const model = createSheepModel({ ...variant, bodyWidth: generateBodyWidth(rng.fork()) });
 
     const initY = context.terrain
       ? context.terrain.getHeightAt(pos[0], pos[1])
@@ -46,10 +49,12 @@ export function createSheepManager(context, spawnList) {
       position:     model.position,
       velocity:     new THREE.Vector3(),
       state:        'graze',
+      behavior:     createSheepBehavior(behaviorRng),
       personality,
       fleeTimer:    0,
       prevPosition: model.position.clone()
     };
+    initializeSheepAnimation(sheep, animationRng);
     list.push(sheep);
     return sheep;
   }
@@ -59,12 +64,14 @@ export function createSheepManager(context, spawnList) {
   return {
     list,
     spawn,
+    get active() {
+      return (context.flow?.state ?? 'playing') === 'playing' && !context.levelSelect?.overlay.isConnected;
+    },
 
     update(dt) {
+      if (!this.active) return;
       const terrain = context.terrain;
       const grazing = terrain?.grazing;
-      const state = context.flow?.state ?? 'playing';
-      const canGraze = state === 'playing' && !context.levelSelect?.overlay.isConnected;
       for (const sheep of list) {
         if (sheep.state !== 'penned') {
           sheep.prevPosition.copy(sheep.position);
@@ -77,7 +84,7 @@ export function createSheepManager(context, spawnList) {
           }
         }
         const bite = updateSheepAnimation(sheep, terrain, dt);
-        if (bite && grazing && canGraze) {
+        if (bite && grazing) {
           sheep.model.userData.mouth.getWorldPosition(mouthPosition);
           grazing.bite(mouthPosition.x, mouthPosition.z);
         }
