@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { createFootstep, updateFootstep } from './footstep.js';
 import {
-  deflectDogFromSheep, findSheepBack, isAboveSheepBack, moveDogNearSheep, overlapsSheepBody,
+  deflectDogFromSheep, findAimedSheepBack, findSheepBack, isAboveSheepBack, moveDogNearSheep, overlapsSheepBody,
   sheepBackHeight, sheepBackSurface
 } from './animal-contact.js';
 
@@ -167,6 +167,7 @@ export function createDog(context) {
   let tailLift = 0.7;
   let planarSpeed = 0;
   let ridingSheep = null;
+  let jumpTarget = null;
   let departingSheep = null;
   let slidingOff = false;
   let stepOffLeft = 0;
@@ -227,6 +228,7 @@ export function createDog(context) {
       const topSpeed = ridingSheep ? BACK_SPEED : sprinting ? MOVE.sprint : MOVE.walk;
       const wantX = (mx * cosC - my * sinC) * topSpeed;
       const wantZ = (-mx * sinC - my * cosC) * topSpeed;
+      const desiredSpeed = Math.hypot(wantX, wantZ);
 
       // 加减速：朝目标速度逼近
       const accel = onGround ? (moving ? MOVE.accelGround : MOVE.decelGround) : (moving ? MOVE.accelAir : 0);
@@ -248,7 +250,14 @@ export function createDog(context) {
       coyoteLeft = onGround ? MOVE.coyote : Math.max(0, coyoteLeft - dt);
       bufferLeft = input.pressed('jump') ? MOVE.jumpBuffer : Math.max(0, bufferLeft - dt);
       if (bufferLeft > 0 && coyoteLeft > 0) {
-        velocity.y = JUMP_SPEED;
+        jumpTarget = onGround && !ridingSheep && desiredSpeed > 0
+          ? findAimedSheepBack(context, p, wantX / desiredSpeed, wantZ / desiredSpeed, planarSpeed)
+          : null;
+        // 只在按移动方向跳向近处的背部时增加净空，保留离场普通跳跃的手感。
+        const aimedApex = jumpTarget ? Math.min(sheepBackHeight(jumpTarget) - (p.y - HIP_HEIGHT) + 0.55, 2.45) : 0;
+        if (aimedApex <= MOVE.jumpApex) jumpTarget = null;
+        velocity.y = aimedApex > MOVE.jumpApex
+          ? Math.sqrt(2 * MOVE.gravity * aimedApex) : JUMP_SPEED;
         bufferLeft = 0;
         coyoteLeft = 0;
         onGround = false;
@@ -257,7 +266,33 @@ export function createDog(context) {
         events.emit('dog:jump', { pos: p.clone() });
       }
 
-      if (!onGround) velocity.y -= MOVE.gravity * dt;
+      if (!onGround) {
+        velocity.y -= MOVE.gravity * dt;
+        if (jumpTarget && desiredSpeed > 0) {
+          const nx = wantX / desiredSpeed;
+          const nz = wantZ / desiredSpeed;
+          const dx = jumpTarget.position.x - p.x;
+          const dz = jumpTarget.position.z - p.z;
+          const forward = dx * nx + dz * nz;
+          const side = dx * nz - dz * nx;
+          const above = p.y - HIP_HEIGHT - sheepBackHeight(jumpTarget);
+          const discriminant = velocity.y * velocity.y + 2 * MOVE.gravity * above;
+          if (forward < -0.24 || Math.abs(side) > jumpTarget.model.userData.back.side + 0.22 ||
+              discriminant < 0) {
+            jumpTarget = null;
+          } else {
+            // 仍朝向这只羊时，仅收住前冲速度，避免跑跳在落下前跨过羊背。
+            const remaining = Math.max(dt, (velocity.y + Math.sqrt(discriminant)) / MOVE.gravity);
+            const targetSpeed = jumpTarget.velocity.x * nx + jumpTarget.velocity.z * nz;
+            const limit = Math.max(0, targetSpeed + Math.max(0, forward - 0.04) / remaining);
+            const excess = Math.max(0, velocity.x * nx + velocity.z * nz - limit);
+            velocity.x -= excess * nx;
+            velocity.z -= excess * nz;
+          }
+        } else {
+          jumpTarget = null;
+        }
+      }
       if (departingSheep) stepOffLeft -= dt;
       const intendedSpeed = Math.hypot(velocity.x, velocity.z);
       const targetYaw = intendedSpeed > 0.5
@@ -284,6 +319,7 @@ export function createDog(context) {
         if (back && sheepBackHeight(back) + HIP_HEIGHT > groundY) {
           const surface = sheepBackHeight(back);
           ridingSheep = back;
+          jumpTarget = null;
           departingSheep = null;
           rideOrigin.set(back.position.x, surface, back.position.z);
           rideYaw = back.model.rotation.y;
@@ -315,6 +351,7 @@ export function createDog(context) {
           velocity.y = 0;
           onGround = true;
           squash = Math.min(impact * 0.025, 0.3);
+          jumpTarget = null;
           events.emit('dog:land', { speed: impact, pos: p.clone() });
         }
       }

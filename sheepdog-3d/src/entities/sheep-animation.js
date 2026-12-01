@@ -9,6 +9,7 @@ const DOWN = new Vector3(0, -1, 0);
 const X_AXIS = new Vector3(1, 0, 0);
 const rest = new Vector3();
 const direction = new Vector3();
+const grazingMouth = new Vector3();
 const worldToBody = new Matrix4();
 const hipBend = new Quaternion();
 
@@ -16,11 +17,31 @@ function grazeHeadPitch(cycle) {
   return 0.97 - 0.13 * Math.cos(cycle * Math.PI * 2);
 }
 
-export function initializeSheepAnimation(sheep, rng) {
+function poseGrazingHead(sheep, terrain, grazing, headPitch, blend) {
+  const { model, position } = sheep;
+  const { head, headRest, neck, neckRest, mouth } = model.userData;
+  let headDrop = 0;
+  if (grazing) {
+    mouth.getWorldPosition(grazingMouth);
+    const ground = terrain?.getHeightAt(grazingMouth.x, grazingMouth.z) ?? position.y;
+    const reach = head.scale.y * (mouth.position.y * Math.cos(headPitch) - mouth.position.z * Math.sin(headPitch));
+    const targetHeight = (ground - position.y + 0.13) / model.scale.y;
+    headDrop = clamp(targetHeight - headRest.y - reach, -0.40, -0.14);
+  }
+  head.position.y = lerp(head.position.y, headRest.y + headDrop, blend);
+  head.position.z = lerp(head.position.z, headRest.z + (grazing ? 0.085 : 0), blend);
+  neck.position.y = lerp(neck.position.y, neckRest.y + headDrop * 0.64, blend);
+  neck.position.z = lerp(neck.position.z, neckRest.z + (grazing ? 0.035 : 0), blend);
+  neck.rotation.x = lerp(neck.rotation.x, grazing ? 0.5 : 0, blend);
+}
+
+export function initializeSheepAnimation(sheep, rng, terrain) {
   const cycle = rng();
   sheep.grazeTime = cycle * GRAZE_PERIOD;
   sheep.model.rotation.y = rng.range(0, Math.PI * 2);
-  sheep.model.userData.head.rotation.x = grazeHeadPitch(cycle);
+  const pitch = grazeHeadPitch(cycle);
+  sheep.model.userData.head.rotation.x = pitch;
+  poseGrazingHead(sheep, terrain, true, pitch, 1);
 }
 
 export function updateSheepAnimation(sheep, terrain, dt) {
@@ -51,6 +72,7 @@ export function updateSheepAnimation(sheep, terrain, dt) {
   const cycle = sheep.grazeTime / GRAZE_PERIOD;
   const headPitch = grazing ? grazeHeadPitch(cycle) : 0;
   head.rotation.x = damp(head.rotation.x, headPitch, 8, dt);
+  poseGrazingHead(sheep, terrain, grazing, headPitch, 1 - Math.exp(-8 * dt));
 
   const crouchTarget = sheep.state === 'flee' ? -0.08 : 0;
   torso.position.y = damp(torso.position.y, crouchTarget, 10, dt);

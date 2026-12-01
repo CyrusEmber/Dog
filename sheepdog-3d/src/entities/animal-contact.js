@@ -69,6 +69,21 @@ export function sheepBackHeight(sheep) {
   return sheep.position.y + footprint.height + body.position.y;
 }
 
+export function findAimedSheepBack(context, position, directionX, directionZ, speed) {
+  let nearest = 2.40 + speed * 0.12;
+  let target = null;
+  for (const sheep of context.sheep?.list ?? []) {
+    const dx = sheep.position.x - position.x;
+    const dz = sheep.position.z - position.z;
+    const forward = dx * directionX + dz * directionZ;
+    const side = dx * directionZ - dz * directionX;
+    if (forward <= 0.35 || forward >= nearest || Math.abs(side) > sheep.model.userData.back.side + 0.15) continue;
+    nearest = forward;
+    target = sheep;
+  }
+  return target;
+}
+
 function localBackPosition(sheep, x, z) {
   const dx = x - sheep.position.x;
   const dz = z - sheep.position.z;

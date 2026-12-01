@@ -55,7 +55,7 @@ export function createSheepManager(context, spawnList) {
       fleeTimer:    0,
       prevPosition: model.position.clone()
     };
-    initializeSheepAnimation(sheep, animationRng);
+    initializeSheepAnimation(sheep, animationRng, context.terrain);
     list.push(sheep);
     return sheep;
   }
