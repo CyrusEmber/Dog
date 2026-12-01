@@ -528,8 +528,8 @@ test('the seeded flock has centered torso variation independent of size and pres
   const game = createGame(spawnList);
   const replay = createGame(spawnList);
   const [firstSheep] = game.sheep.list;
-  // First spawn with seed 12345 in 4f6207c, including the next draw from the behavior stream.
-  assertClose(firstSheep.behavior.timeLeft, 6.899164629261941, 'legacy first graze interval');
+  // The first behavior draw uses the new wait range; subsequent draws still match 4f6207c.
+  assertClose(firstSheep.behavior.timeLeft, 1.967472461052239, 'seeded initial graze interval');
   assertClose(firstSheep.behavior.rng(), 0.19862155220471323, 'legacy next behavior draw');
   assertClose(firstSheep.model.rotation.y, 4.992635789057727, 'legacy initial facing');
   assertClose(firstSheep.grazeTime, 0.2853177736885846, 'legacy initial grazing phase');
@@ -572,6 +572,7 @@ test('the menu holds sheep still, then the default flock grazes and walks on sta
   const flock = game.sheep.list;
   const startingPositions = flock.map(sheep => sheep.position.toArray());
   const startingTimers = flock.map(sheep => sheep.behavior.timeLeft);
+  assert(startingTimers.every(seconds => seconds >= 0 && seconds <= 2), 'initial grazing wait must be within 0–2 seconds');
   for (let frame = 0; frame < 8 * 60; frame++) {
     tick(game);
     tick(replay);
@@ -885,6 +886,9 @@ test('twelve consecutive sheep fit through a narrow opening and all leave the ga
     const events = [];
     game.events.on('sheep:penned', ({ id }) => events.push(id));
     for (const sheep of game.sheep.list) sheep.model.rotation.y = 0;
+    // Drive the full line before the leading sheep wander away from the entrance.
+    game.input.sprint = true;
+    game.input.down = action => action === 'bark';
     game.input.move.y = -1;
     for (let frame = 0; frame < 40 / dt && game.flow.state === 'playing'; frame++) tick(game, dt);
     assert.equal(game.flow.state, 'victory', 'the narrow entrance stopped the flock');

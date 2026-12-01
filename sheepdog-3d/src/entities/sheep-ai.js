@@ -18,7 +18,7 @@ export function createSheepBehavior(rng) {
   return {
     rng,
     walkSpeed: 0,
-    timeLeft: rng.range(0.8, 7),
+    timeLeft: rng.range(0, 2),
     target: null
   };
 }
