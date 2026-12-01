@@ -12,6 +12,17 @@ const direction = new Vector3();
 const worldToBody = new Matrix4();
 const hipBend = new Quaternion();
 
+function grazeHeadPitch(cycle) {
+  return 0.97 - 0.13 * Math.cos(cycle * Math.PI * 2);
+}
+
+export function initializeSheepAnimation(sheep, rng) {
+  const cycle = rng();
+  sheep.grazeTime = cycle * GRAZE_PERIOD;
+  sheep.model.rotation.y = rng.range(0, Math.PI * 2);
+  sheep.model.userData.head.rotation.x = grazeHeadPitch(cycle);
+}
+
 export function updateSheepAnimation(sheep, terrain, dt) {
   const model = sheep.model;
   const { legs, head, body, torso } = model.userData;
@@ -35,7 +46,7 @@ export function updateSheepAnimation(sheep, terrain, dt) {
   const previousGrazeTime = sheep.grazeTime ?? 0;
   sheep.grazeTime = grazing ? previousGrazeTime + dt : 0;
   const cycle = sheep.grazeTime / GRAZE_PERIOD;
-  const headPitch = grazing ? 0.97 - 0.13 * Math.cos(cycle * Math.PI * 2) : 0;
+  const headPitch = grazing ? grazeHeadPitch(cycle) : 0;
   head.rotation.x = damp(head.rotation.x, headPitch, 8, dt);
 
   const crouchTarget = sheep.state === 'flee' ? -0.08 : 0;

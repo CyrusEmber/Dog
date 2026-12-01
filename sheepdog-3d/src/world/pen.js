@@ -40,9 +40,24 @@ export function createPen(context, config = {}) {
     .makeRotationY(rotation)
     .setPosition(px, py, pz)
     .invert();
+  const roamStart = new THREE.Vector3();
+  const roamEnd = new THREE.Vector3();
 
   return {
     position: penPos,
+
+    blocksRoaming(from, to) {
+      const start = roamStart.copy(from).applyMatrix4(invMatrix);
+      const end = roamEnd.copy(to).applyMatrix4(invMatrix);
+      const halfWidth = width / 2 + 0.6;
+      if (start.z === 0 && end.z < 0) return false;
+      if (start.z * end.z > 0) return false;
+      if (start.z === end.z) {
+        return Math.min(start.x, end.x) <= halfWidth && Math.max(start.x, end.x) >= -halfWidth;
+      }
+      const crossX = start.x + (end.x - start.x) * (-start.z / (end.z - start.z));
+      return Math.abs(crossX) <= halfWidth;
+    },
 
     hasCrossed(sheepPos, prevPos) {
       const local     = sheepPos.clone().applyMatrix4(invMatrix);
