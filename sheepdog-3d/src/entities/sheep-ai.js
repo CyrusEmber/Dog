@@ -199,7 +199,8 @@ export function updateSheepAI(sheep, context, dt) {
   if (dt <= 0) return;
   const { dog } = context;
   const { position, velocity } = sheep;
-  const distToDog = position.distanceTo(dog.position);
+  const carryingDog = dog.ridingSheep === sheep;
+  const distToDog = carryingDog ? Infinity : position.distanceTo(dog.position);
 
   if (sheep.state === 'flee') {
     sheep.fleeTimer -= dt;
@@ -211,7 +212,13 @@ export function updateSheepAI(sheep, context, dt) {
 
   if (sheep.state === 'yield' || sheep.state === 'flee') {
     const speed = sheep.state === 'flee' ? FLEE_SPEED : YIELD_SPEED;
-    velocity.subVectors(position, dog.position).normalize().multiplyScalar(speed);
+    if (carryingDog) {
+      // 背上的叫声仍惊动这只羊，但骑手相对羊的偏移不能变成回头追逐的逃跑方向。
+      const heading = sheep.model.rotation.y;
+      velocity.set(Math.sin(heading) * speed, 0, Math.cos(heading) * speed);
+    } else {
+      velocity.subVectors(position, dog.position).normalize().multiplyScalar(speed);
+    }
   } else if (sheep.state === 'recover') {
     recoverFromDog(sheep, context, dt);
   } else {

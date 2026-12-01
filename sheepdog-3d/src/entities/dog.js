@@ -3,7 +3,10 @@ import { createWeatherMaterial } from '../render/base-material.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { createFootstep, updateFootstep } from './footstep.js';
-import { moveDogNearSheep, sheepSupportHeight } from './animal-contact.js';
+import {
+  deflectDogFromSheep, findSheepBack, isAboveSheepBack, moveDogNearSheep, overlapsSheepBody,
+  sheepBackHeight, sheepBackSurface
+} from './animal-contact.js';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -32,7 +35,7 @@ const MOVE = {
   decelGround: 26,
   accelAir: 9,
   gravity: 21,
-  jumpApex: 0.88,
+  jumpApex: 1.50,
   coyote: 0.12,
   jumpBuffer: 0.13,
   turnRate: 12,
@@ -46,6 +49,8 @@ const LEG_LENGTH = 0.5;
 const PAW_RADIUS = 0.085;
 const PAW_HEIGHT = PAW_RADIUS * 0.8;
 const GROUND_SAMPLE = 0.08;
+const BACK_SPEED = 1.7;
+const BACK_STEP_OFF_TIME = 0.30;
 const HEAD_Z = 0.6;
 const UP = new THREE.Vector3(0, 1, 0);
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -161,10 +166,46 @@ export function createDog(context) {
   let tailT = 0;
   let tailLift = 0.7;
   let planarSpeed = 0;
+  let ridingSheep = null;
+  let departingSheep = null;
+  let slidingOff = false;
+  let stepOffLeft = 0;
+  const rideOrigin = new THREE.Vector3();
+  let rideYaw = 0;
+
+  function syncRide() {
+    if (!ridingSheep) return;
+    const currentYaw = ridingSheep.model.rotation.y;
+    const turn = currentYaw - rideYaw;
+    const c = Math.cos(turn);
+    const s = Math.sin(turn);
+    const top = sheepBackHeight(ridingSheep);
+    const rise = top - rideOrigin.y;
+    function carry(point) {
+      const x = point.x - rideOrigin.x;
+      const z = point.z - rideOrigin.z;
+      point.x = ridingSheep.position.x + x * c + z * s;
+      point.z = ridingSheep.position.z - x * s + z * c;
+      point.y += rise;
+    }
+    carry(group.position);
+    for (const { step } of legs) {
+      if (step.mode !== 'reset' && step.mode !== 'air') {
+        carry(step.position);
+        carry(step.takeoff);
+      }
+    }
+    yaw += turn;
+    group.rotation.y = yaw;
+    rideOrigin.set(ridingSheep.position.x, top, ridingSheep.position.z);
+    rideYaw = currentYaw;
+    lastPosition.copy(group.position);
+  }
 
   return {
     group,
     velocity,
+    syncRide,
 
     update(dt) {
       const { input, events } = context;
@@ -183,7 +224,7 @@ export function createDog(context) {
       const my = input.move.y;
       const moving = mx * mx + my * my > 0.01;
       const sprinting = moving && input.sprint;
-      const topSpeed = sprinting ? MOVE.sprint : MOVE.walk;
+      const topSpeed = ridingSheep ? BACK_SPEED : sprinting ? MOVE.sprint : MOVE.walk;
       const wantX = (mx * cosC - my * sinC) * topSpeed;
       const wantZ = (-mx * sinC - my * cosC) * topSpeed;
 
@@ -211,29 +252,64 @@ export function createDog(context) {
         bufferLeft = 0;
         coyoteLeft = 0;
         onGround = false;
+        ridingSheep = null;
+        departingSheep = null;
         events.emit('dog:jump', { pos: p.clone() });
       }
 
       if (!onGround) velocity.y -= MOVE.gravity * dt;
+      if (departingSheep) stepOffLeft -= dt;
       const intendedSpeed = Math.hypot(velocity.x, velocity.z);
       const targetYaw = intendedSpeed > 0.5
         ? dampAngle(yaw, Math.atan2(velocity.x, velocity.z), MOVE.turnRate, dt)
         : yaw;
       const nextY = p.y + velocity.y * dt;
-      yaw = moveDogNearSheep(context, p, velocity, yaw, targetYaw, HIP_HEIGHT, nextY, onGround, dt);
+      yaw = moveDogNearSheep(context, p, velocity, yaw, targetYaw, HIP_HEIGHT, nextY, onGround, dt, ridingSheep);
 
-      const groundY = heightAt(p.x, p.z) + HIP_HEIGHT;
-      if (onGround && velocity.y <= 0) {
+      let groundY = heightAt(p.x, p.z) + HIP_HEIGHT;
+      if (ridingSheep && !isAboveSheepBack(ridingSheep, p.x, p.z)) {
+        departingSheep = ridingSheep;
+        stepOffLeft = BACK_STEP_OFF_TIME;
+        ridingSheep = null;
+        onGround = false;
+      }
+      if (ridingSheep) {
+        p.y = sheepBackHeight(ridingSheep) + HIP_HEIGHT;
+      } else if (onGround && velocity.y <= 0) {
         p.y = groundY;
         velocity.y = 0;
       } else {
-        // 从上方落到羊背时先托住，走出接触范围后仍可自然落地。
-        const supportY = velocity.y <= 0
-          ? sheepSupportHeight(context, p, yaw, p.y - HIP_HEIGHT, nextY - HIP_HEIGHT) + HIP_HEIGHT
-          : -Infinity;
-        p.y = Math.max(nextY, supportY);
-        if (supportY > groundY && p.y === supportY) velocity.y = 0;
-        if (velocity.y <= 0 && p.y <= groundY) {
+        const back = velocity.y <= 0 && !slidingOff
+          ? findSheepBack(context, p, p.y - HIP_HEIGHT, nextY - HIP_HEIGHT) : null;
+        if (back && sheepBackHeight(back) + HIP_HEIGHT > groundY) {
+          const surface = sheepBackHeight(back);
+          ridingSheep = back;
+          departingSheep = null;
+          rideOrigin.set(back.position.x, surface, back.position.z);
+          rideYaw = back.model.rotation.y;
+          p.y = surface + HIP_HEIGHT;
+          velocity.y = 0;
+          const horizontal = Math.hypot(velocity.x, velocity.z);
+          if (horizontal > BACK_SPEED) velocity.multiplyScalar(BACK_SPEED / horizontal);
+          for (const { step } of legs) step.mode = 'reset';
+          onGround = true;
+        } else if (departingSheep && stepOffLeft > 0 && overlapsSheepBody(departingSheep, p, yaw) &&
+                   p.y - HIP_HEIGHT >= sheepBackHeight(departingSheep) - 0.03) {
+          // 跨出背部站立区后，脚还越过身体边沿时保持高度，避免刚迈步就落进羊肚。
+          p.y = sheepBackHeight(departingSheep) + HIP_HEIGHT;
+          velocity.y = 0;
+        } else {
+          departingSheep = null;
+          slidingOff = velocity.y < 0 &&
+            !deflectDogFromSheep(context, p, yaw, p.y - HIP_HEIGHT, nextY - HIP_HEIGHT, dt);
+          if (!slidingOff) {
+            groundY = heightAt(p.x, p.z) + HIP_HEIGHT;
+            p.y = nextY;
+          } else {
+            velocity.set(0, 0, 0);
+          }
+        }
+        if (!ridingSheep && velocity.y <= 0 && p.y <= groundY) {
           const impact = -velocity.y;
           p.y = groundY;
           velocity.y = 0;
@@ -280,6 +356,7 @@ export function createDog(context) {
       root.updateWorldMatrix(true, false);
       groupToRoot.copy(root.matrix).invert();
       worldToGroup.copy(group.matrixWorld).invert();
+      const pawFloor = ridingSheep ? (x, z) => sheepBackSurface(ridingSheep, x, z) : heightAt;
       for (const { hip, paw, restZ, airAngle, phaseOffset, step } of legs) {
         const cycle = (phase + phaseOffset) % 1;
         paw.position.set(hip.position.x, 0, restZ);
@@ -288,9 +365,9 @@ export function createDog(context) {
           const lift = updateFootstep(step, contact, velocity, cycle, stride * stepBlend,
             lerp(0.11, 0.18, run) * stepBlend, dt);
           const { x, z } = step.position;
-          const floor = heightAt(x, z);
-          const slopeX = heightAt(x + cosY * GROUND_SAMPLE, z - sinY * GROUND_SAMPLE) - floor;
-          const slopeZ = heightAt(x + sinY * GROUND_SAMPLE, z + cosY * GROUND_SAMPLE) - floor;
+          const floor = pawFloor(x, z);
+          const slopeX = ridingSheep ? 0 : heightAt(x + cosY * GROUND_SAMPLE, z - sinY * GROUND_SAMPLE) - floor;
+          const slopeZ = ridingSheep ? 0 : heightAt(x + sinY * GROUND_SAMPLE, z + cosY * GROUND_SAMPLE) - floor;
           normal.set(-slopeX, GROUND_SAMPLE, -slopeZ).normalize();
           paw.position.set(x, floor + lift, z).applyMatrix4(worldToGroup).addScaledVector(normal, PAW_HEIGHT);
           paw.quaternion.setFromUnitVectors(UP, normal);
@@ -336,9 +413,10 @@ export function createDog(context) {
 
     get position() { return group.position; },
     get feetY() { return group.position.y - HIP_HEIGHT; },
+    get ridingSheep() { return ridingSheep; },
     get rotation() { return group.rotation; },
     get yaw() { return yaw; },
     get speed() { return planarSpeed; },
-    get onGround() { return onGround; }
+    get onGround() { return onGround && !ridingSheep; }
   };
 }

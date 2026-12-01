@@ -99,6 +99,7 @@ export function createSheepManager(context, spawnList) {
         }
       }
       grazing?.flush();
+      context.dog?.syncRide?.();
     }
   };
 }

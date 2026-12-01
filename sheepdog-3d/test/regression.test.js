@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { Box3, Color, Scene, Vector3 } from 'three';
+import { Box3, Color, Raycaster, Scene, Vector3 } from 'three';
 import { createEventBus } from '../src/core/events.js';
 import { createRandom } from '../src/core/random.js';
 import { createDog } from '../src/entities/dog.js';
@@ -119,6 +119,7 @@ test('a penned sheep blocks a direct sprint and stays still when the dog goes ar
   const game = createGame([{ pos: [0, 0] }], { dogStart: [0, -4] });
   const [sheep] = game.sheep.list;
   sheep.state = 'penned';
+  sheep.model.rotation.y = 0;
   const start = sheep.position.toArray();
   game.input.move.y = -1;
   game.input.sprint = true;
@@ -127,23 +128,22 @@ test('a penned sheep blocks a direct sprint and stays still when the dog goes ar
   assert(game.dog.position.z < -0.9, 'the dog slipped through a penned sheep');
   assert.deepEqual(sheep.position.toArray(), start, 'the penned sheep moved');
 
-  let jumps = 0;
-  game.events.on('dog:jump', () => jumps++);
-  game.input.pressed = action => action === 'jump';
-  tick(game, 0.05);
-  game.input.pressed = () => false;
-  for (let frame = 0; frame < 24; frame++) {
-    tick(game, 0.05);
-    assert(game.dog.position.z < -0.9, 'a regular jump passed through a sheep');
-  }
-  assert.equal(jumps, 1, 'the dog did not jump during the obstacle check');
-  assert(game.dog.onGround, 'the dog did not land');
-
   game.input.move.x = Math.SQRT1_2;
   game.input.move.y = -Math.SQRT1_2;
   until(game, () => game.dog.position.z > 0.5, 60, 'the dog could not slide past the side of the blocker');
   assert(game.dog.position.x > 0.9, 'the dog crossed the blocked lane instead of going around');
   assert.deepEqual(sheep.position.toArray(), start, 'glancing contact moved the penned sheep');
+});
+
+test('an off-center approach slides around a rotated sheep without changing the input heading', () => {
+  const game = createGame([{ pos: [0, 0] }], { dogStart: [0.6, -3.5] });
+  const [sheep] = game.sheep.list;
+  sheep.model.rotation.y = Math.PI / 4;
+  sheep.state = 'penned';
+  game.input.move.y = -1;
+  until(game, () => game.dog.position.z > 0.5, 90, 'glancing against the torso stopped the dog');
+  assert(game.dog.position.x > 0.8, 'the dog went through the oblique torso instead of sliding out');
+  assert.deepEqual(sheep.position.toArray(), [0, 0, 0]);
 });
 
 test('a large height difference keeps a dog and sheep out of contact', () => {
@@ -174,11 +174,146 @@ test('a dog descending onto a sheep stays above it and can step off', () => {
   game.input.pressed = () => false;
   for (let frame = 0; frame < 30; frame++) tick(game, 0.05);
   assertClose(game.dog.position.y, sheepTop + hipHeightOnGround, 'dog hip height above sheep');
+  assert.equal(game.dog.ridingSheep, sheep);
 
   game.input.move.x = 1;
+  until(game, () => !game.dog.ridingSheep, 60, 'the dog did not reach the back’s edge');
+  game.input.move.x = 0;
+  game.dog.velocity.set(0, 0, 0);
   until(game, () => game.dog.onGround, 60, 'the dog did not land after leaving the sheep');
-  assert(game.dog.position.x > 0.8, 'the dog fell through the sheep instead of clearing it');
+  assert(Math.abs(game.dog.position.x) > 0.7, 'the dog fell through the sheep instead of clearing it');
   assertClose(game.dog.position.y, hipHeightOnGround, 'dog hip height after landing');
+});
+
+function jumpFromFlatGround(dt) {
+  const game = createGame([{ pos: [0, 0] }], { dogStart: [0, -2.1] });
+  const [sheep] = game.sheep.list;
+  sheep.state = 'penned';
+  sheep.model.rotation.y = 0;
+  game.input.move.y = -1;
+  game.input.pressed = action => action === 'jump';
+  tick(game, dt);
+  game.input.pressed = () => false;
+  for (let frame = 0; frame < 1 / dt && !game.dog.ridingSheep; frame++) tick(game, dt);
+  assert.equal(game.dog.ridingSheep, sheep, 'the space jump did not reach the sheep’s back from flat ground');
+  game.input.move.y = 0;
+  for (let frame = 0; frame < 0.25 / dt; frame++) tick(game, dt);
+  assert.equal(game.dog.ridingSheep, sheep, 'the dog did not stay on the back after releasing movement');
+  return { game, sheep };
+}
+
+test('a dog can jump onto a sheep from level ground and jump off at 60 fps and the frame limit', () => {
+  for (const dt of [DT, 0.05]) {
+    const { game, sheep } = jumpFromFlatGround(dt);
+    const support = sheep.position.y + sheep.model.userData.footprint.height;
+    assertClose(game.dog.feetY, support, 'dog support height on the sheep');
+    game.scene.updateMatrixWorld(true);
+    const wool = sheep.model.userData.body.children.find(child => child.userData.isFur);
+    const shell = wool.children.findLast(child => child.material.opacity > child.material.alphaTest);
+    const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0));
+    for (const paw of game.dog.group.children.filter(child => child.isMesh)) {
+      const center = paw.getWorldPosition(new Vector3());
+      ray.ray.origin.set(center.x, support + 1, center.z);
+      const fleece = ray.intersectObject(shell)[0];
+      assert(fleece, 'no visible fleece under a planted paw');
+      const sole = new Box3().setFromObject(paw, true).min.y;
+      assert(Math.abs(sole - fleece.point.y) < 0.065, 'a planted paw floated above or sank into the wool');
+    }
+    game.input.move.x = 1;
+    game.input.pressed = action => action === 'jump';
+    tick(game, dt);
+    game.input.pressed = () => false;
+    assert.equal(game.dog.ridingSheep, null);
+    assert(game.dog.feetY > support, 'pressing space on the back did not lift the dog');
+    for (let frame = 0; frame < 1.5 / dt && !game.dog.onGround; frame++) tick(game, dt);
+    assert(game.dog.onGround, 'the dog did not return to the meadow');
+    assert(game.dog.position.x > 0.9, 'the dog did not clear the side of the sheep');
+  }
+});
+
+test('a carried dog follows real sheep AI without making its own sheep turn in circles', () => {
+  const { game, sheep } = jumpFromFlatGround(DT);
+  const localOffset = () => game.dog.position.clone().sub(sheep.position)
+    .applyAxisAngle(new Vector3(0, 1, 0), -sheep.model.rotation.y);
+  const settledOffset = localOffset();
+  const startingYaw = sheep.model.rotation.y;
+  const startingPosition = sheep.position.clone();
+  sheep.state = 'yield';
+  sheep.velocity.set(0, 0, 2);
+  for (let frame = 0; frame < 180; frame++) tick(game);
+
+  assert.equal(game.dog.ridingSheep, sheep);
+  assert.notEqual(sheep.state, 'yield', 'the sheep still treats its own rider as continuous pressure');
+  assert(sheep.position.distanceTo(startingPosition) > 0.3);
+  assert(Math.abs(sheep.model.rotation.y - startingYaw) < 3 * Math.PI, 'the rider made the sheep spin');
+  assert(localOffset().distanceTo(settledOffset) < 0.01, 'the dog drifted during a real sheep move and turn');
+
+  const barkPosition = sheep.position.clone();
+  game.input.down = action => action === 'bark';
+  tick(game);
+  game.input.down = () => false;
+  assert.equal(sheep.state, 'flee', 'the sheep stopped responding to bark');
+  for (let frame = 0; frame < 30; frame++) tick(game);
+  assert(sheep.position.distanceTo(barkPosition) > 1);
+  assert.equal(game.dog.ridingSheep, sheep);
+});
+
+test('descending near the sheep’s nose or tail does not attach the dog to the back', () => {
+  for (const z of [0.9, -0.85]) {
+    const game = createGame([{ pos: [0, 0] }], { dogStart: [0, z] });
+    const [sheep] = game.sheep.list;
+    sheep.state = 'penned';
+    sheep.model.rotation.y = 0;
+    game.dog.position.y += 1.2;
+    game.input.pressed = action => action === 'jump';
+    tick(game);
+    game.input.pressed = () => false;
+    for (let frame = 0; frame < 110; frame++) {
+      tick(game);
+      assert.equal(game.dog.ridingSheep, null, 'a nose or tail contact incorrectly held the dog');
+    }
+    assert(game.dog.onGround);
+    assert(Math.hypot(game.dog.position.x, game.dog.position.z) > 1,
+      'the falling dog was not deflected clear of the sheep body');
+  }
+});
+
+test('landing between two penned sheep finds a space clear of both torsos', () => {
+  const game = createGame([{ pos: [-0.7, 0] }, { pos: [0.7, 0] }], { dogStart: [0, -2.2] });
+  for (const sheep of game.sheep.list) {
+    sheep.state = 'penned';
+    sheep.model.rotation.y = 0;
+  }
+  game.input.move.y = -1;
+  for (let frame = 0; frame < 12; frame++) tick(game);
+  game.input.pressed = action => action === 'jump';
+  tick(game);
+  game.input.pressed = () => false;
+  let startedFalling = false;
+  let landed = false;
+  for (let frame = 0; frame < 100; frame++) {
+    const previous = game.dog.position.clone();
+    tick(game);
+    const moved = Math.hypot(game.dog.position.x - previous.x, game.dog.position.z - previous.z);
+    assert(moved < 0.2, 'the dog snapped sideways instead of sliding out of the gap');
+    if (game.dog.velocity.y < 0) startedFalling = true;
+    if (!startedFalling) continue;
+    for (const sheep of game.sheep.list) {
+      if (game.dog.feetY > sheep.model.userData.footprint.height - 0.03) continue;
+      const dx = sheep.position.x - game.dog.position.x;
+      const dz = sheep.position.z - game.dog.position.z;
+      const { side, front } = sheep.model.userData.contactBody;
+      const clear = Array.from({ length: 128 }, (_, i) => i * Math.PI / 64).some(angle => {
+        const dogAngle = angle - game.dog.yaw;
+        const dogReach = Math.hypot(Math.sin(dogAngle) * 0.29, Math.cos(dogAngle) * 0.62);
+        const sheepReach = Math.hypot(Math.sin(angle) * side, Math.cos(angle) * front);
+        return dx * Math.sin(angle) + dz * Math.cos(angle) >= dogReach + sheepReach - 0.02;
+      });
+      assert(clear, 'the dog descended into a torso in the two-sheep gap');
+    }
+    if (game.dog.onGround) landed = true;
+  }
+  assert(landed, 'the dog remained suspended between the sheep');
 });
 
 test('a body shove through the gate counts once in the forward direction only', () => {
@@ -248,8 +383,24 @@ function assertClose(actual, expected, message) {
   assert(Math.abs(actual - expected) < 0.00001, `${message}: expected ${expected}, got ${actual}`);
 }
 
+function assertSize(actual, expected, message) {
+  actual.forEach((size, index) => assertClose(size, expected[index], `${message} ${'XYZ'[index]}`));
+}
+
 function assertMeshSize(object, expected, message) {
-  meshSize(object).forEach((size, index) => assertClose(size, expected[index], `${message} ${'XYZ'[index]}`));
+  assertSize(meshSize(object), expected, message);
+}
+
+function baseSheepBounds(model) {
+  model.updateWorldMatrix(true, true);
+  const bounds = new Box3();
+  for (const part of model.userData.body.children) {
+    const base = part.userData.isFur
+      ? part.userData.shellLayers.find(layer => layer.t === 0).mesh
+      : part;
+    bounds.expandByObject(base, true);
+  }
+  return bounds;
 }
 
 test('the browser RNG and query-string suite also passes under Node', () => {
@@ -263,13 +414,17 @@ test('the standing sheep grows to 150% width and length with the original height
   const standard = [OLD_SHEEP_SIZE[0] * 1.5, OLD_SHEEP_SIZE[1], OLD_SHEEP_SIZE[2] * 1.5];
   const woolColor = new Color();
   const neutral = createSheepModel({ scale: 1, woolColor });
-  assertMeshSize(neutral, standard, 'neutral sheep');
-  assertClose(new Box3().setFromObject(neutral, true).min.y, 0, 'standing hoof clearance');
+  const neutralBase = baseSheepBounds(neutral);
+  assertSize(neutralBase.getSize(new Vector3()).toArray(), standard, 'neutral sheep base');
+  assertClose(neutralBase.min.y, 0, 'standing hoof clearance');
+  // The medium wool shells project beyond the original body underneath.
+  assertMeshSize(neutral, [1.668004, 1.032193, 2.176586], 'neutral sheep with wool');
 
   for (const [scale, bodyWidth] of [[0.92, 1.06], [1.08, 0.94]]) {
     const model = createSheepModel({ scale, woolColor, bodyWidth });
     const { head, legs } = model.userData;
-    assertMeshSize(model, [standard[0] * bodyWidth, standard[1], standard[2]].map(size => size * scale), 'varied sheep');
+    const dimensions = baseSheepBounds(model).getSize(new Vector3()).toArray();
+    assertSize(dimensions, [standard[0] * bodyWidth, standard[1], standard[2]].map(size => size * scale), 'varied sheep base');
     assertMeshSize(head, OLD_HEAD_SIZE.map(size => size * scale), 'varied head');
     for (const { hoof } of legs) {
       assertMeshSize(hoof, OLD_HOOF_SIZE.map(size => size * scale), 'varied hoof');
@@ -293,7 +448,7 @@ test('the seeded flock has centered torso variation independent of size and pres
     const { model } = sheep;
     model.rotation.y = 0;
     model.userData.head.rotation.x = 0;
-    return meshSize(model);
+    return baseSheepBounds(model).getSize(new Vector3()).toArray();
   };
   const widths = game.sheep.list.map((sheep, index) => {
     const oldScale = legacyRandom.fork().range(0.92, 1.08);

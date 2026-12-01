@@ -177,8 +177,8 @@ context.renderer.setAnimationLoop(() => {
 
   updateSystem('input', dt);
   updateSystem('dog', dt);
-  updateSystem('dogCamera', dt);
   updateSystem('sheep', dt);
+  updateSystem('dogCamera', dt);
   updateSystem('grass', dt);
   updateSystem('flow', dt);
   updateSystem('weather', dt);

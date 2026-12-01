@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createWeatherMaterial } from '../render/base-material.js';
+import { clamp, lerp } from '../core/math.js';
 import { createWoolNormalMap, addRimLightToMaterial, addSSSToMaterial } from '../render/material-enhancements.js';
 import { applySheepFur } from '../render/shell-fur.js';
 import { createFootstep } from './footstep.js';
@@ -118,6 +119,57 @@ function buildGeometries() {
 let geos = null;
 let mats = null;
 let woolNormalMap = null;
+let sampleBackSurface = null;
+
+function createBackHeightMap(shell) {
+  // 在同一份羊毛网格上栅格化最高表面，运行时四脚只需查表。
+  const { geometry } = shell;
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const { min, max } = geometry.boundingBox;
+  const positions = geometry.getAttribute('position');
+  const indices = geometry.index;
+  const side = 49;
+  const height = new Float32Array(side * side);
+  height.fill(-Infinity);
+  const xScale = (side - 1) / (max.x - min.x);
+  const zScale = (side - 1) / (max.z - min.z);
+  const vertex = i => indices ? indices.getX(i) : i;
+  for (let i = 0; i < (indices?.count ?? positions.count); i += 3) {
+    const a = vertex(i), b = vertex(i + 1), c = vertex(i + 2);
+    const ax = (positions.getX(a) - min.x) * xScale;
+    const az = (positions.getZ(a) - min.z) * zScale;
+    const bx = (positions.getX(b) - min.x) * xScale;
+    const bz = (positions.getZ(b) - min.z) * zScale;
+    const cx = (positions.getX(c) - min.x) * xScale;
+    const cz = (positions.getZ(c) - min.z) * zScale;
+    const area = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+    if (Math.abs(area) < 0.000001) continue;
+    const ay = positions.getY(a);
+    const by = positions.getY(b) - ay;
+    const cy = positions.getY(c) - ay;
+    for (let z = Math.ceil(Math.min(az, bz, cz)); z <= Math.floor(Math.max(az, bz, cz)); z++) {
+      for (let x = Math.ceil(Math.min(ax, bx, cx)); x <= Math.floor(Math.max(ax, bx, cx)); x++) {
+        const wb = ((x - ax) * (cz - az) - (z - az) * (cx - ax)) / area;
+        const wc = ((bx - ax) * (z - az) - (bz - az) * (x - ax)) / area;
+        if (wb < -0.000001 || wc < -0.000001 || wb + wc > 1.000001) continue;
+        const index = z * side + x;
+        height[index] = Math.max(height[index], ay + by * wb + cy * wc);
+      }
+    }
+  }
+  for (let i = 0; i < height.length; i++) {
+    if (!Number.isFinite(height[i])) height[i] = 0.53;
+  }
+  return (x, z) => {
+    const u = clamp((x - min.x) * xScale, 0, side - 1);
+    const v = clamp((z - min.z) * zScale, 0, side - 1);
+    const left = Math.min(Math.floor(u), side - 2);
+    const lower = Math.min(Math.floor(v), side - 2);
+    const index = lower * side + left;
+    return lerp(lerp(height[index], height[index + 1], u - left),
+      lerp(height[index + side], height[index + side + 1], u - left), v - lower);
+  };
+}
 
 function getWoolNormalMap() {
   if (!woolNormalMap) {
@@ -169,7 +221,8 @@ export function createSheepModel(variant) {
   addSSSToMaterial(woolMat);
   
   const furGroup = applySheepFur(geos.wool, woolMat, 'medium');
-  furGroup.scale.set(WIDTH_SCALE * (variant.bodyWidth ?? 1), 1, TORSO_LENGTH_SCALE);
+  const woolWidth = variant.bodyWidth ?? 1;
+  furGroup.scale.set(WIDTH_SCALE * woolWidth, 1, TORSO_LENGTH_SCALE);
   body.add(furGroup);
 
   const legs = LEGS.map(([x, z]) => {
@@ -203,11 +256,22 @@ export function createSheepModel(variant) {
   const { min, max } = geos.wool.boundingBox;
   const outerShell = furGroup.children.at(-1).geometry;
   outerShell.computeBoundingBox();
+  sampleBackSurface ??= createBackHeightMap(furGroup.children.findLast(
+    child => child.material.opacity > child.material.alphaTest));
   group.userData.footprint = {
     side: Math.max(-min.x, max.x) * furGroup.scale.x * variant.scale,
     front: (geos.headZ + geos.head.dark.boundingBox.max.z) * variant.scale,
     back: -min.z * TORSO_LENGTH_SCALE * variant.scale,
     height: outerShell.boundingBox.max.y * variant.scale
+  };
+  group.userData.contactBody = {
+    side: 0.59 * woolWidth * variant.scale, front: 0.72 * variant.scale, back: 0.72 * variant.scale
+  };
+  group.userData.back = {
+    side: 0.35 * woolWidth * variant.scale,
+    length: 0.57 * variant.scale,
+    sample: (x, z) => sampleBackSurface(x / (furGroup.scale.x * variant.scale),
+      z / (furGroup.scale.z * variant.scale)) * variant.scale
   };
   group.userData.materials = [woolMat, mats.skin, mats.white, mats.pupil, mats.dark];
   group.userData.legs = legs;
@@ -221,8 +285,7 @@ export function createSheepModel(variant) {
 export function generateVariant(rng) {
   return {
     scale:     rng.range(0.92, 1.08),
-    woolColor: new THREE.Color().setHSL(0.08, 0.12, rng.range(0.82, 0.96)),
-    bodyWidth: generateBodyWidth(rng)
+    woolColor: new THREE.Color().setHSL(0.08, 0.12, rng.range(0.82, 0.96))
   };
 }
 

@@ -1,10 +1,11 @@
 import { FIELD_BOUNDS } from '../world/field.js';
 import { lerp } from '../core/math.js';
 
-const DOG_FOOTPRINT = { side: 0.30, front: 1.02, back: 0.60 };
+const DOG_FOOTPRINT = { side: 0.29, front: 0.62, back: 0.62 };
 const DOG_HEIGHT = 1.14;
 const CONTACT_STEP = 0.10;
 const PUSH_SPEED = 2;
+const SLIDE_SPEED = 4;
 const EPSILON = 0.00001;
 
 export function bodyReach(footprint, angle) {
@@ -13,10 +14,38 @@ export function bodyReach(footprint, angle) {
     forward * (forward >= 0 ? footprint.front : footprint.back));
 }
 
-function separation(first, firstYaw, second, secondYaw, dx, dz) {
+function contact(first, firstYaw, second, secondYaw, dx, dz) {
   const angle = Math.atan2(dx, dz);
-  return Math.hypot(dx, dz) -
-    bodyReach(first, angle - firstYaw) - bodyReach(second, angle + Math.PI - secondYaw);
+  const bound = Math.hypot(dx, dz) - Math.max(first.side, first.front, first.back) -
+    Math.max(second.side, second.front, second.back);
+  if (bound > CONTACT_STEP) return { gap: bound, nx: Math.sin(angle), nz: Math.cos(angle) };
+
+  // 椭圆的接触法线通常偏离中心连线。沿分离轴取最大净空，擦边再沿对应切向滑动。
+  const gapOnAxis = axis => dx * Math.sin(axis) + dz * Math.cos(axis) -
+    bodyReach(first, axis - firstYaw) - bodyReach(second, axis + Math.PI - secondYaw);
+  const increment = Math.PI / 8;
+  let bestAxis = angle;
+  let bestGap = gapOnAxis(angle);
+  for (let i = -4; i <= 4; i++) {
+    if (i === 0) continue;
+    const axis = angle + i * increment;
+    const gap = gapOnAxis(axis);
+    if (gap > bestGap) {
+      bestAxis = axis;
+      bestGap = gap;
+    }
+  }
+  let left = bestAxis - increment;
+  let right = bestAxis + increment;
+  for (let i = 0; i < 10; i++) {
+    const a = (2 * left + right) / 3;
+    const b = (left + 2 * right) / 3;
+    if (gapOnAxis(a) < gapOnAxis(b)) left = a;
+    else right = b;
+  }
+  const refined = (left + right) / 2;
+  if (gapOnAxis(refined) > bestGap) bestAxis = refined;
+  return { gap: gapOnAxis(bestAxis), nx: Math.sin(bestAxis), nz: Math.cos(bestAxis) };
 }
 
 function movingApart(dx, dz, nextX, nextZ) {
@@ -35,22 +64,84 @@ function freeFraction(canMove) {
   return nearest;
 }
 
-function sheepTop(sheep) {
+export function sheepBackHeight(sheep) {
   const { footprint, body } = sheep.model.userData;
   return sheep.position.y + footprint.height + body.position.y;
 }
 
-export function sheepSupportHeight(context, position, yaw, previousFeet, nextFeet) {
-  let support = -Infinity;
+function localBackPosition(sheep, x, z) {
+  const dx = x - sheep.position.x;
+  const dz = z - sheep.position.z;
+  const c = Math.cos(sheep.model.rotation.y);
+  const s = Math.sin(sheep.model.rotation.y);
+  return { x: dx * c - dz * s, z: dx * s + dz * c };
+}
+
+export function isAboveSheepBack(sheep, x, z) {
+  const { side, length } = sheep.model.userData.back;
+  const local = localBackPosition(sheep, x, z);
+  return (local.x / side) ** 2 + (local.z / length) ** 2 <= 1;
+}
+
+export function sheepBackSurface(sheep, x, z) {
+  const local = localBackPosition(sheep, x, z);
+  const { back, body } = sheep.model.userData;
+  return sheep.position.y + body.position.y + back.sample(local.x, local.z);
+}
+
+export function findSheepBack(context, position, previousFeet, nextFeet) {
+  let best = null;
+  let height = -Infinity;
   for (const sheep of context.sheep?.list ?? []) {
-    const top = sheepTop(sheep);
-    if (previousFeet < top - EPSILON || nextFeet > top) continue;
-    if (separation(DOG_FOOTPRINT, yaw, sheep.model.userData.footprint, sheep.model.rotation.y,
-      sheep.position.x - position.x, sheep.position.z - position.z) < 0) {
-      support = Math.max(support, top);
+    const top = sheepBackHeight(sheep);
+    if (top <= height || previousFeet < top - EPSILON || nextFeet > top ||
+        !isAboveSheepBack(sheep, position.x, position.z)) continue;
+    best = sheep;
+    height = top;
+  }
+  return best;
+}
+
+function dogBodyContact(sheep, position, yaw) {
+  return contact(DOG_FOOTPRINT, yaw, sheep.model.userData.contactBody, sheep.model.rotation.y,
+    sheep.position.x - position.x, sheep.position.z - position.z);
+}
+
+export function overlapsSheepBody(sheep, position, yaw) {
+  return dogBodyContact(sheep, position, yaw).gap < -EPSILON;
+}
+
+export function deflectDogFromSheep(context, position, yaw, previousFeet, nextFeet, dt) {
+  const blockers = (context.sheep?.list ?? []).filter(sheep =>
+    nextFeet < sheepBackHeight(sheep) && nextFeet + DOG_HEIGHT > sheep.position.y);
+  const overlap = blockers.map(sheep => ({ sheep, ...dogBodyContact(sheep, position, yaw) }))
+    .filter(hit => hit.gap < -EPSILON);
+  if (!overlap.some(({ sheep }) => previousFeet >= sheepBackHeight(sheep) - EPSILON)) return true;
+
+  const candidate = { x: position.x, z: position.z };
+  let cleared = false;
+  function moveIfClear(dx, dz) {
+    candidate.x = position.x + dx;
+    candidate.z = position.z + dz;
+    if (blockers.some(sheep => overlapsSheepBody(sheep, candidate, yaw))) return false;
+    const distance = Math.hypot(dx, dz);
+    const fraction = Math.min(1, SLIDE_SPEED * dt / distance);
+    position.x += dx * fraction;
+    position.z += dz * fraction;
+    cleared = fraction === 1;
+    return true;
+  }
+  // 边沿可顺法线滑落。夹在两只羊之间时，候选落点必须同时避开所有羊。
+  for (const { gap, nx, nz } of overlap) {
+    if (moveIfClear((gap - EPSILON) * nx, (gap - EPSILON) * nz)) return cleared;
+  }
+  for (let radius = 0.05; radius <= 2; radius += 0.05) {
+    for (let i = 0; i < 16; i++) {
+      const angle = yaw + Math.PI + Math.PI * i / 8;
+      if (moveIfClear(radius * Math.sin(angle), radius * Math.cos(angle))) return cleared;
     }
   }
-  return support;
+  return false;
 }
 
 function canPushSheep(context, sheep, offsetX, offsetZ) {
@@ -72,8 +163,8 @@ function canPushSheep(context, sheep, offsetX, offsetZ) {
     const nextX = neighbor.position.x - x;
     const nextZ = neighbor.position.z - z;
     if (movingApart(dx, dz, nextX, nextZ)) continue;
-    if (separation(footprint, heading, neighbor.model.userData.footprint,
-      neighbor.model.rotation.y, nextX, nextZ) < -EPSILON) return false;
+    if (contact(footprint, heading, neighbor.model.userData.footprint,
+      neighbor.model.rotation.y, nextX, nextZ).gap < -EPSILON) return false;
   }
   return true;
 }
@@ -83,15 +174,15 @@ function canPassSheep(sheep, dog, yaw, x, z, nextYaw, pushX = 0, pushZ = 0) {
   const dz = sheep.position.z - dog.z;
   const nextX = sheep.position.x + pushX - x;
   const nextZ = sheep.position.z + pushZ - z;
-  const { footprint } = sheep.model.userData;
+  const { contactBody } = sheep.model.userData;
   const heading = sheep.model.rotation.y;
-  const nextGap = separation(DOG_FOOTPRINT, nextYaw, footprint, heading, nextX, nextZ);
+  const nextGap = contact(DOG_FOOTPRINT, nextYaw, contactBody, heading, nextX, nextZ).gap;
   if (nextGap >= -EPSILON) return true;
-  const previousGap = separation(DOG_FOOTPRINT, yaw, footprint, heading, dx, dz);
+  const previousGap = contact(DOG_FOOTPRINT, yaw, contactBody, heading, dx, dz).gap;
   return previousGap < 0 && movingApart(dx, dz, nextX, nextZ) && nextGap >= previousGap;
 }
 
-export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, height, nextY, onGround, dt) {
+export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, height, nextY, onGround, dt, riding) {
   const flock = context.sheep?.list;
   const startX = position.x;
   const startZ = position.z;
@@ -109,8 +200,8 @@ export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, he
   const descending = !onGround && nextY <= position.y;
   const previousFeet = position.y - height;
   const clearsHeight = (sheep, feet) => {
-    const top = sheepTop(sheep);
-    return feet >= top - EPSILON || feet + DOG_HEIGHT <= sheep.position.y ||
+    const top = sheepBackHeight(sheep);
+    return sheep === riding || feet >= top - EPSILON || feet + DOG_HEIGHT <= sheep.position.y ||
       (descending && previousFeet >= top - EPSILON);
   };
   let pushedLeft = PUSH_SPEED * dt;
@@ -120,20 +211,16 @@ export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, he
     let dz = z / steps;
     let plannedPush;
     const desiredHeading = yaw + turn * step / steps;
-    const feetAt = (px, pz) => onGround ? heightAt(px, pz) :
+    const feetAt = (px, pz) => riding ? previousFeet : onGround ? heightAt(px, pz) :
       Math.max(heightAt(px, pz), lerp(position.y, nextY, step / steps) - height);
     for (const sheep of flock) {
       if (clearsHeight(sheep, feetAt(position.x + dx, position.z + dz)) ||
           canPassSheep(sheep, position, heading, position.x + dx, position.z + dz, desiredHeading)) continue;
       const toX = sheep.position.x - position.x;
       const toZ = sheep.position.z - position.z;
-      const distance = Math.hypot(toX, toZ);
-      if (distance < EPSILON) continue;
-      const nx = toX / distance;
-      const nz = toZ / distance;
-      const inward = dx * nx + dz * nz;
-      const gap = separation(DOG_FOOTPRINT, desiredHeading, sheep.model.userData.footprint,
+      const { gap, nx, nz } = contact(DOG_FOOTPRINT, desiredHeading, sheep.model.userData.contactBody,
         sheep.model.rotation.y, toX, toZ);
+      const inward = dx * nx + dz * nz;
       const room = Math.max(0, gap);
       const blocked = Math.max(0, inward - room);
       if (blocked <= EPSILON) continue;
@@ -187,22 +274,22 @@ export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, he
 
 export function keepSheepClearOfDog(context, sheep, start, dt) {
   const { dog } = context;
-  if (dog?.feetY === undefined || dog.feetY >= sheepTop(sheep) - EPSILON ||
+  if (dog?.feetY === undefined || dog.ridingSheep === sheep || dog.feetY >= sheepBackHeight(sheep) - EPSILON ||
       dog.feetY + DOG_HEIGHT <= sheep.position.y || !(dt > 0)) return;
   const dx = sheep.position.x - start.x;
   const dz = sheep.position.z - start.z;
   if (dx === 0 && dz === 0) return;
   const heading = sheep.model.rotation.y;
-  const { footprint } = sheep.model.userData;
+  const { contactBody } = sheep.model.userData;
   const priorX = dog.position.x - start.x;
   const priorZ = dog.position.z - start.z;
-  const priorGap = separation(footprint, heading, DOG_FOOTPRINT, dog.yaw, priorX, priorZ);
+  const priorGap = contact(contactBody, heading, DOG_FOOTPRINT, dog.yaw, priorX, priorZ).gap;
   sheep.position.copy(start);
   const fraction = freeFraction(amount => {
     if (priorGap < CONTACT_STEP && !canPushSheep(context, sheep, dx * amount, dz * amount)) return false;
     const nx = priorX - dx * amount;
     const nz = priorZ - dz * amount;
-    const gap = separation(footprint, heading, DOG_FOOTPRINT, dog.yaw, nx, nz);
+    const gap = contact(contactBody, heading, DOG_FOOTPRINT, dog.yaw, nx, nz).gap;
     return gap >= -EPSILON || (priorGap < 0 && gap >= priorGap && movingApart(priorX, priorZ, nx, nz));
   });
   sheep.position.x = start.x + dx * fraction;
