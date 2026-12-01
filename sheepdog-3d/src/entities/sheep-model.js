@@ -218,7 +218,8 @@ export function createSheepModel(variant) {
 export function generateVariant(rng) {
   return {
     scale:     rng.range(0.92, 1.08),
-    woolColor: new THREE.Color().setHSL(0.08, 0.12, rng.range(0.82, 0.96))
+    woolColor: new THREE.Color().setHSL(0.08, 0.12, rng.range(0.82, 0.96)),
+    bodyWidth: generateBodyWidth(rng)
   };
 }
 
