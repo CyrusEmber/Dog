@@ -242,11 +242,14 @@ test('a level or uphill approach reaches a near-maximum-sized sheep even at the 
   }
 });
 
-test('walking and sprinting jumps reach a living sheep without overshooting its back', () => {
+test('walking jumps reach sheep at a wall and sprinting jumps reach yielding sheep in the open', () => {
   for (const dt of [DT, 0.05]) {
     for (const sprint of [false, true]) {
       for (const distance of [2.1, 2.7]) {
-        const game = createGame([{ pos: [0, 0] }], { dogStart: [0, -9] });
+        // Walking matches a yielding sheep's speed until the wall slows the sheep.
+        const startZ = sprint ? 0 : 27.2;
+        const pen = sprint ? undefined : { pos: [0, 0, 0], width: 4.2, rotation: 0 };
+        const game = createGame([{ pos: [0, startZ] }], { dogStart: [0, startZ - (sprint ? 9 : 4)], pen });
         const [sheep] = game.sheep.list;
         sheep.model.rotation.y = 0;
         game.input.move.y = -1;
@@ -254,13 +257,15 @@ test('walking and sprinting jumps reach a living sheep without overshooting its 
         const approach = () => sheep.position.z - game.dog.position.z;
         for (let frame = 0; frame < 4 / dt && approach() >= distance; frame++) tick(game, dt);
         assert(approach() < distance, 'the dog never came within jumping distance');
-        assert(sheep.position.z > 0.5, 'the test must catch a moving sheep');
+        assert(sheep.position.z > startZ + 0.5, 'the sheep did not move under dog pressure');
+        assert.equal(sheep.state, 'yield');
+        assertClose(game.dog.speed, sprint ? 9 : 5, 'dog speed before jumping');
         game.input.pressed = action => action === 'jump';
         tick(game, dt);
         game.input.pressed = () => false;
         for (let frame = 0; frame < 1 / dt && !game.dog.ridingSheep; frame++) tick(game, dt);
-        assert.equal(game.dog.ridingSheep, sheep,
-          `jump overshot the moving sheep at dt=${dt}, sprint=${sprint}, distance=${distance}`);
+        assert(game.dog.ridingSheep === sheep,
+          `jump missed the sheep’s back at dt=${dt}, sprint=${sprint}, distance=${distance}`);
       }
     }
   }
@@ -585,7 +590,7 @@ test('the menu holds sheep still, then the default flock grazes and walks on sta
   replay.levelSelect.overlay.isConnected = false;
   const firstWalk = new Map();
   const phases = new Set();
-  const tripSpeeds = new Set();
+  let peakSpeed = 0;
   let settledBeforeGrazing = false;
   const firstSheep = flock[0];
   for (let frame = 0; frame < 30 * 60; frame++) {
@@ -593,12 +598,12 @@ test('the menu holds sheep still, then the default flock grazes and walks on sta
     tick(game);
     tick(replay);
     phases.add(firstSheep.state);
-    if (firstSheep.behavior.target) tripSpeeds.add(firstSheep.behavior.walkSpeed);
     if (previousPhase === 'settle' && firstSheep.state === 'graze') settledBeforeGrazing = true;
     for (const sheep of flock) {
       const currentSpeed = speed(sheep);
       if (sheep.state === 'settle') assert.equal(currentSpeed, 0);
-      assert(currentSpeed <= 1.001, 'natural walking speed exceeded 1 m/s');
+      assert(currentSpeed <= 4.001, 'natural walking speed exceeded 4 m/s');
+      peakSpeed = Math.max(peakSpeed, currentSpeed);
       if (currentSpeed > 0.1 && !firstWalk.has(sheep)) firstWalk.set(sheep, frame);
     }
   }
@@ -606,7 +611,7 @@ test('the menu holds sheep still, then the default flock grazes and walks on sta
   assert.equal(firstWalk.size, flock.length, 'every sheep should take at least one walk');
   assert(new Set(firstWalk.values()).size > 1, 'all sheep started walking on the same frame');
   assert.deepEqual(phases, new Set(['graze', 'roam', 'settle']));
-  assert(tripSpeeds.size >= 2, 'walking speed should be redrawn between trips');
+  assertClose(peakSpeed, 4, 'natural walking cruise speed');
   assert(settledBeforeGrazing, 'a sheep did not return to grazing after standing still');
   assert(grassWasEaten(game), 'the animated bites did not change the real grazing map');
   assert.deepEqual(flock.map(sheep => sheep.position.toArray()),
@@ -669,7 +674,7 @@ test('a sheep slows on arrival and stands for a full pause before its next bites
 for (const phase of ['graze', 'roam', 'settle']) {
   for (const action of ['approach', 'bark']) {
     test(`${action} interrupts ${phase} and the sheep recovers before selecting a new point`, () => {
-      const game = createGame([{ pos: [10, 10] }]);
+      const game = createGame([{ pos: [10, 10] }], { dogStart: [-30, -30] });
       const [sheep] = game.sheep.list;
       until(game, () => sheep.state === phase && (phase !== 'roam' || speed(sheep) > 0.1),
         12 * 60, `the sheep never reached ${phase}`);
@@ -677,18 +682,19 @@ for (const phase of ['graze', 'roam', 'settle']) {
       const start = sheep.position.clone();
 
       if (action === 'bark') {
-        game.dog.position.copy(start).add(new Vector3(-9, 0, 0));
+        game.dog.position.set(start.x - 9, game.dog.position.y, start.z);
         game.events.emit('dog:bark', { pos: game.dog.position });
         assert(sheep.barkJump > 0, 'barking did not trigger the jump');
       } else {
-        game.dog.position.copy(start).add(new Vector3(-3, 0, 0));
+        game.dog.position.set(start.x - 3, game.dog.position.y, start.z);
       }
       tick(game);
       assert.equal(sheep.state, action === 'bark' ? 'flee' : 'yield');
-      assert(Math.abs(speed(sheep) - (action === 'bark' ? 6 : 2)) < 0.0001);
-      assert(sheep.position.x > start.x, 'the sheep did not move away from the dog');
+      const expectedSpeed = action === 'bark' ? 7 : 5;
+      assertClose(speed(sheep), expectedSpeed, 'speed while moving away from the dog');
+      assertClose(sheep.position.x - start.x, expectedSpeed * DT, 'distance moved away from the dog');
 
-      game.dog.position.copy(start).add(new Vector3(-30, 0, 0));
+      game.dog.position.set(start.x - 30, game.dog.position.y, start.z);
       until(game, () => sheep.state === 'recover', 120, 'the sheep never began to recover');
       const recoverySpeed = speed(sheep);
       tick(game);
@@ -719,13 +725,13 @@ test('a sheep aiming behind itself turns on the spot before taking its first ste
 
   assert(frames >= 16, 'the sheep took a step before turning');
   assert(angleToTarget < 0.35, 'the sheep started walking while still facing away');
-  assert(speed(sheep) < 0.04, 'the first step jumped to cruising speed');
+  assertClose(speed(sheep), 4 * DT / 0.5, 'speed after the first acceleration step');
 });
 
 test('opposing sheep brake before overlapping and both eventually take a new route', () => {
-  const game = createGame([{ pos: [-1.65, 0] }, { pos: [1.65, 0] }]);
+  const game = createGame([{ pos: [-5, 0] }, { pos: [5, 0] }]);
   const sheepPair = game.sheep.list;
-  const oldTargets = [new Vector3(3, 0, 0), new Vector3(-3, 0, 0)];
+  const oldTargets = [new Vector3(6, 0, 0), new Vector3(-6, 0, 0)];
   const parts = [
     ['torsos', sheepPair.map(({ model }) => model.userData.body.children
       .find(child => child.userData.isFur).userData.shellLayers.find(layer => layer.t === 0).mesh)],
@@ -739,8 +745,7 @@ test('opposing sheep brake before overlapping and both eventually take a new rou
     sheep.state = 'roam';
     sheep.behavior.target = oldTargets[index];
     sheep.behavior.timeLeft = 0;
-    sheep.behavior.walkSpeed = 0.9;
-    sheep.velocity.set(direction * 0.9, 0, 0);
+    sheep.velocity.set(direction * 4, 0, 0);
   }
 
   const startedNewRoutes = new Set();
@@ -869,13 +874,16 @@ test('the fence blocks a sheep under sustained dog pressure and physical pushing
   game.input.move.x = 1;
   game.input.sprint = true;
   let closest = Infinity;
+  let farthestSheepX = sheep.position.x;
   for (let frame = 0; frame < 100; frame++) {
     tick(game, 0.05);
+    farthestSheepX = Math.max(farthestSheepX, sheep.position.x);
+    assert(sheep.position.x < 46, 'dog pressure moved a sheep through the stone wall');
+    assert(game.dog.position.x < 46, 'the dog slipped through the stone wall');
     closest = Math.min(closest, Math.hypot(game.dog.position.x - sheep.position.x,
       game.dog.position.z - sheep.position.z));
   }
-  assert(sheep.position.x > 44.5 && sheep.position.x < 46, 'dog pressure moved a sheep through the stone wall');
-  assert(game.dog.position.x < 46, 'the dog slipped through the stone wall');
+  assert(farthestSheepX > 44.5, 'the test did not drive the sheep against the stone wall');
   assert(closest > 0.7 && closest < 1.6, 'the animals should touch and slide without their centers intersecting');
 });
 
@@ -886,11 +894,15 @@ test('twelve consecutive sheep fit through a narrow opening and all leave the ga
     const events = [];
     game.events.on('sheep:penned', ({ id }) => events.push(id));
     for (const sheep of game.sheep.list) sheep.model.rotation.y = 0;
-    // Drive the full line before the leading sheep wander away from the entrance.
+    // Stay behind the last sheep and keep driving from outside the entrance.
     game.input.sprint = true;
     game.input.down = action => action === 'bark';
-    game.input.move.y = -1;
-    for (let frame = 0; frame < 40 / dt && game.flow.state === 'playing'; frame++) tick(game, dt);
+    for (let frame = 0; frame < 40 / dt && game.flow.state === 'playing'; frame++) {
+      const outside = game.sheep.list.filter(sheep => sheep.state !== 'penned');
+      const tailZ = Math.min(...outside.map(sheep => sheep.position.z));
+      game.input.move.y = game.dog.position.z < Math.min(-6, tailZ - 4) ? -1 : 0;
+      tick(game, dt);
+    }
     assert.equal(game.flow.state, 'victory', 'the narrow entrance stopped the flock');
     assert.equal(events.length, 12);
     assert.equal(new Set(events).size, 12);

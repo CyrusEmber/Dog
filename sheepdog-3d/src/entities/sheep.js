@@ -93,7 +93,7 @@ export function createSheepManager(context, spawnList) {
     let room = limitInsideSheepStep(context, sheep, moveX, moveZ);
     if (room < 0.25) {
       // 先等主方向腾空；贴住另一只羊时，尝试绕半步再回原目标。
-      for (const angle of [0.55, -0.55, 0.95, -0.95]) {
+      for (const angle of [0.55, -0.55, 0.95, -0.95, Math.PI / 2, -Math.PI / 2]) {
         const nx = (dx * Math.cos(angle) - dz * Math.sin(angle)) * step;
         const nz = (dx * Math.sin(angle) + dz * Math.cos(angle)) * step;
         const free = limitInsideSheepStep(context, sheep, nx, nz);

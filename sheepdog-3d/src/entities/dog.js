@@ -100,6 +100,7 @@ export function createDog(context) {
   ], white);
 
   const head = pivot(root, 0, 0.2, HEAD_Z);
+  const mouth = pivot(head, 0, -0.09, 0.41);
   bake(head, [placed(sph(0.24, 32, 24))], black);
   bake(head, [
     placed(sph(0.14, 24, 18), [0, -0.09, 0.22], [0.9, 0.72, 1.4]),
@@ -206,6 +207,7 @@ export function createDog(context) {
 
   return {
     group,
+    mouth,
     velocity,
     syncRide,
 

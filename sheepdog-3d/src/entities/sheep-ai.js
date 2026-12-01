@@ -7,8 +7,11 @@ import { resolveBarrierMotion } from '../world/barrier-contact.js';
 
 const YIELD_DIST  = 8;
 const FLEE_DIST   = 11;
-const FLEE_SPEED  = 6;
-const YIELD_SPEED = 2;
+const FLEE_SPEED  = 7;
+const YIELD_SPEED = 5;
+const WALK_SPEED  = 4;
+const WALK_ACCELERATION = 8;
+const WALK_DECELERATION = 5;
 const ARRIVAL_RADIUS = 0.05;
 const EDGE_MARGIN = 0.55;
 const WALK_BRAKE_TIME = 0.8;
@@ -17,7 +20,6 @@ const NEIGHBOR_LOOKAHEAD = [0, 0.4];
 export function createSheepBehavior(rng) {
   return {
     rng,
-    walkSpeed: 0,
     timeLeft: rng.range(0, 2),
     target: null
   };
@@ -130,7 +132,6 @@ function updateNaturalActivity(sheep, context, dt) {
   if (!behavior.target && behavior.timeLeft <= 0) {
     behavior.target = chooseGrazePoint(sheep, context);
     if (behavior.target) {
-      behavior.walkSpeed = behavior.rng.range(0.5, 1);
       behavior.timeLeft = behavior.rng.range(0.3, 0.45);
     } else {
       behavior.timeLeft = behavior.rng.range(0.5, 1);
@@ -158,10 +159,10 @@ function updateNaturalActivity(sheep, context, dt) {
     startRoaming(sheep, behavior.rng.range(0.4, 0.9));
     return;
   }
-  const arrivalSpeed = behavior.walkSpeed * clamp(distance / 0.6, 0.08, 1);
+  const arrivalSpeed = clamp((distance - ARRIVAL_RADIUS) / 0.5, 0.1, WALK_SPEED);
   const preferredSpeed = Math.min(arrivalSpeed, Math.max(0, clearance - 0.08) / WALK_BRAKE_TIME);
-  const speedChange = behavior.walkSpeed * dt / 0.5;
-  const nextSpeed = Math.min(distance / dt, speed + clamp(preferredSpeed - speed, -speedChange, speedChange));
+  const speedChange = clamp(preferredSpeed - speed, -WALK_DECELERATION * dt, WALK_ACCELERATION * dt);
+  const nextSpeed = Math.min(distance / dt, speed + speedChange);
   velocity.set(directionX * nextSpeed, 0, directionZ * nextSpeed);
   const next = new Vector3().copy(position).addScaledVector(velocity, dt);
   if (!separatedFromSheep(sheep, next, context.sheep.list) ||
@@ -223,7 +224,7 @@ export function updateSheepAI(sheep, context, dt, gatePressure = false, waitAtGa
       const heading = sheep.model.rotation.y;
       velocity.set(Math.sin(heading) * speed, 0, Math.cos(heading) * speed);
     } else {
-      velocity.subVectors(position, dog.position).normalize().multiplyScalar(speed);
+      velocity.subVectors(position, dog.position).setY(0).normalize().multiplyScalar(speed);
       if (gatePressure && distToDog > YIELD_DIST) {
         const [x, z] = context.pen.forward;
         velocity.set(x * speed, 0, z * speed);
