@@ -1,5 +1,5 @@
-export function parseParams() {
-  const url = new URLSearchParams(location.search);
+export function parseParams(search = location.search) {
+  const url = new URLSearchParams(search);
   return {
     seed:    parseInt(url.get('seed'))        || Date.now(),
     debug:   url.has('debug'),

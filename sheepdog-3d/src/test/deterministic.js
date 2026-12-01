@@ -37,7 +37,7 @@ function testRngInt() {
   const rng = createRandom(7);
   for (let i = 0; i < 100; i++) {
     const v = rng.int(0, 5);
-    assert(v >= 0 && v <= 5, `int(0,5) out of bounds: ${v}`);
+    assert(Number.isInteger(v) && v >= 0 && v <= 5, `int(0,5) returned an invalid integer: ${v}`);
   }
 }
 
@@ -51,31 +51,25 @@ function testRngFork() {
 }
 
 function testParamsDefaults() {
-  // jsdom / browser: location.search is '' when no params set
-  const p = parseParams();
-  assert(typeof p.seed    === 'number',  'seed must be number');
-  assert(typeof p.debug   === 'boolean', 'debug must be boolean');
-  assert(typeof p.weather === 'string',  'weather must be string');
-  assert(typeof p.level   === 'string',  'level must be string');
-  assert(typeof p.fov     === 'number',  'fov must be number');
-  assert(p.fov > 0,                      'fov must be > 0');
-  assert(p.weather.length > 0,           'weather must be non-empty');
+  const p = parseParams('');
+  assert(Number.isFinite(p.seed), 'default seed must be a timestamp');
+  assertParams(p, {
+    debug: false, test: false, weather: 'clear', time: 'noon',
+    level: 'default', fov: 75, q: undefined, post: undefined, dt: undefined
+  });
 }
 
-function testParamsSeed() {
-  Object.defineProperty(window, 'location', {
-    writable: true,
-    value: { search: '?seed=4207&debug=1' }
+function testParamsOverrides() {
+  const p = parseParams('?seed=4207&debug&test=1&weather=rain&time=dusk&level=test&fov=82.5&q=low&post=0&dt=0.025');
+  assertParams(p, {
+    seed: 4207, debug: true, test: true, weather: 'rain', time: 'dusk',
+    level: 'test', fov: 82.5, q: 'low', post: '0', dt: 0.025
   });
-  try {
-    const p = parseParams();
-    assert(p.seed  === 4207, `seed expected 4207, got ${p.seed}`);
-    assert(p.debug === true,  'debug expected true');
-  } finally {
-    Object.defineProperty(window, 'location', {
-      writable: true,
-      value: { search: '' }
-    });
+}
+
+function assertParams(actual, expected) {
+  for (const [name, value] of Object.entries(expected)) {
+    assert(actual[name] === value, `${name}: expected ${value}, got ${actual[name]}`);
   }
 }
 
@@ -86,7 +80,7 @@ const SUITES = [
   ['rng: int()',            testRngInt],
   ['rng: fork()',           testRngFork],
   ['params: defaults',      testParamsDefaults],
-  ['params: ?seed=4207',    testParamsSeed],
+  ['params: overrides',     testParamsOverrides],
 ];
 
 export function runTests() {
