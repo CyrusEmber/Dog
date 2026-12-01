@@ -3,6 +3,7 @@ import { createWeatherMaterial } from '../render/base-material.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { createFootstep, updateFootstep } from './footstep.js';
+import { moveDogNearSheep, sheepSupportHeight } from './animal-contact.js';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -213,16 +214,25 @@ export function createDog(context) {
         events.emit('dog:jump', { pos: p.clone() });
       }
 
-      p.x += velocity.x * dt;
-      p.z += velocity.z * dt;
+      if (!onGround) velocity.y -= MOVE.gravity * dt;
+      const intendedSpeed = Math.hypot(velocity.x, velocity.z);
+      const targetYaw = intendedSpeed > 0.5
+        ? dampAngle(yaw, Math.atan2(velocity.x, velocity.z), MOVE.turnRate, dt)
+        : yaw;
+      const nextY = p.y + velocity.y * dt;
+      yaw = moveDogNearSheep(context, p, velocity, yaw, targetYaw, HIP_HEIGHT, nextY, onGround, dt);
 
       const groundY = heightAt(p.x, p.z) + HIP_HEIGHT;
       if (onGround && velocity.y <= 0) {
         p.y = groundY;
         velocity.y = 0;
       } else {
-        velocity.y -= MOVE.gravity * dt;
-        p.y += velocity.y * dt;
+        // 从上方落到羊背时先托住，走出接触范围后仍可自然落地。
+        const supportY = velocity.y <= 0
+          ? sheepSupportHeight(context, p, yaw, p.y - HIP_HEIGHT, nextY - HIP_HEIGHT) + HIP_HEIGHT
+          : -Infinity;
+        p.y = Math.max(nextY, supportY);
+        if (supportY > groundY && p.y === supportY) velocity.y = 0;
         if (velocity.y <= 0 && p.y <= groundY) {
           const impact = -velocity.y;
           p.y = groundY;
@@ -243,7 +253,6 @@ export function createDog(context) {
 
       // 朝向平滑跟随速度方向
       planarSpeed = Math.hypot(velocity.x, velocity.z);
-      if (planarSpeed > 0.5) yaw = dampAngle(yaw, Math.atan2(velocity.x, velocity.z), MOVE.turnRate, dt);
       group.rotation.y = yaw;
 
       // 程序化动画
@@ -326,6 +335,7 @@ export function createDog(context) {
     },
 
     get position() { return group.position; },
+    get feetY() { return group.position.y - HIP_HEIGHT; },
     get rotation() { return group.rotation; },
     get yaw() { return yaw; },
     get speed() { return planarSpeed; },

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createSheepModel, generateBodyWidth, generateVariant } from './sheep-model.js';
 import { createSheepBehavior, updateSheepAI } from './sheep-ai.js';
 import { initializeSheepAnimation, updateSheepAnimation } from './sheep-animation.js';
+import { keepSheepClearOfDog } from './animal-contact.js';
 
 const DEFAULT_SPAWN = [
   { pos: [10, 10], personality: 'normal' },
@@ -61,9 +62,21 @@ export function createSheepManager(context, spawnList) {
 
   for (const { pos, personality } of (spawnList || DEFAULT_SPAWN)) spawn(pos, personality);
 
+  function checkPen(sheep) {
+    if (!context.pen?.hasCrossed(sheep.position, sheep.prevPosition)) return;
+    sheep.state = 'penned';
+    sheep.velocity.set(0, 0, 0);
+    context.events.emit('sheep:penned', { id: sheep.id });
+  }
+
   return {
     list,
     spawn,
+    moveContact(sheep, x, z) {
+      sheep.prevPosition.copy(sheep.position);
+      sheep.position.set(x, context.terrain?.getHeightAt(x, z) ?? sheep.position.y, z);
+      checkPen(sheep);
+    },
     get active() {
       return (context.flow?.state ?? 'playing') === 'playing' && !context.levelSelect?.overlay.isConnected;
     },
@@ -76,12 +89,8 @@ export function createSheepManager(context, spawnList) {
         if (sheep.state !== 'penned') {
           sheep.prevPosition.copy(sheep.position);
           updateSheepAI(sheep, context, dt);
-
-          if (context.pen && context.pen.hasCrossed(sheep.position, sheep.prevPosition)) {
-            sheep.state = 'penned';
-            sheep.velocity.set(0, 0, 0);
-            context.events.emit('sheep:penned', { id: sheep.id });
-          }
+          keepSheepClearOfDog(context, sheep, sheep.prevPosition, dt);
+          checkPen(sheep);
         }
         const bite = updateSheepAnimation(sheep, terrain, dt);
         if (bite && grazing) {

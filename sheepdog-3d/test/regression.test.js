@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import { Box3, Color, Scene, Vector3 } from 'three';
 import { createEventBus } from '../src/core/events.js';
 import { createRandom } from '../src/core/random.js';
+import { createDog } from '../src/entities/dog.js';
 import { initSheepBarkListener } from '../src/entities/sheep-ai.js';
 import { createSheepModel } from '../src/entities/sheep-model.js';
 import { createSheepManager } from '../src/entities/sheep.js';
@@ -44,7 +45,7 @@ after(() => {
   delete globalThis.document;
 });
 
-function createGame(spawnList, { menuOpen = false, pen } = {}) {
+function createGame(spawnList, { menuOpen = false, pen, dogStart, getHeightAt = () => 0 } = {}) {
   const context = {
     scene: new Scene(),
     renderer: { capabilities: { getMaxAnisotropy: () => 1 } },
@@ -54,12 +55,18 @@ function createGame(spawnList, { menuOpen = false, pen } = {}) {
     dog: { position: new Vector3(-30, 0, -30) },
     terrain: {
       bounds: FIELD_BOUNDS,
-      getHeightAt: () => 0,
+      getHeightAt,
       cover: createMeadowCover(FIELD_BOUNDS),
       grazing: createGrazingMap(FIELD_BOUNDS)
     },
     levelSelect: { overlay: { isConnected: menuOpen } }
   };
+  if (dogStart) {
+    context.input = { move: { x: 0, y: 0 }, sprint: false, down: () => false, pressed: () => false };
+    context.dog = createDog(context);
+    const [x, z] = dogStart;
+    context.dog.position.set(x, getHeightAt(x, z) + context.dog.position.y, z);
+  }
   context.sheep = createSheepManager(context, spawnList);
   initSheepBarkListener(context);
   if (pen) context.pen = createPen(context, pen);
@@ -67,10 +74,159 @@ function createGame(spawnList, { menuOpen = false, pen } = {}) {
   return context;
 }
 
-function tick(game) {
-  game.sheep.update(DT);
-  game.flow.update(DT);
+function tick(game, dt = DT, afterDog) {
+  game.dog.update?.(dt);
+  afterDog?.();
+  game.sheep.update(dt);
+  game.flow.update(dt);
 }
+
+test('sprinting dogs move sheep by contact at 60 fps and at the frame limit', () => {
+  for (const dt of [DT, 0.05]) {
+    const game = createGame([{ pos: [0, 0] }], { dogStart: [0, -6] });
+    const [sheep] = game.sheep.list;
+    game.input.move.y = -1;
+    game.input.sprint = true;
+
+    let fastestApproach = 0;
+    let shove = 0;
+    let closestGap = Infinity;
+    for (let frame = 0; frame < 2 / dt; frame++) {
+      const before = sheep.position.z;
+      tick(game, dt, () => {
+        const pushed = sheep.position.z - before;
+        assert(pushed <= 2 * dt + 0.00001, 'a shove exceeded the frame’s push limit');
+        shove += pushed;
+      });
+      if (shove === 0) fastestApproach = Math.max(fastestApproach, game.dog.speed);
+      closestGap = Math.min(closestGap, sheep.position.z - game.dog.position.z);
+    }
+    assert(fastestApproach > 7, 'the dog did not reach sprint speed before the encounter');
+    assert(shove > 0.25, 'the dog update did not push the sheep before its AI could move');
+    assert(closestGap > 0.9, 'the dog crossed into the center of the sheep');
+
+    game.input.move.y = 0;
+    for (let frame = 0; frame < 0.5 / dt; frame++) tick(game, dt);
+    const before = sheep.position.toArray();
+    tick(game, dt, () => {
+      assert.deepEqual(sheep.position.toArray(), before, 'the released dog continued pushing');
+    });
+    assertClose(game.dog.speed, 0, 'speed after releasing movement');
+  }
+});
+
+test('a penned sheep blocks a direct sprint and stays still when the dog goes around', () => {
+  const game = createGame([{ pos: [0, 0] }], { dogStart: [0, -4] });
+  const [sheep] = game.sheep.list;
+  sheep.state = 'penned';
+  const start = sheep.position.toArray();
+  game.input.move.y = -1;
+  game.input.sprint = true;
+
+  for (let frame = 0; frame < 60; frame++) tick(game);
+  assert(game.dog.position.z < -0.9, 'the dog slipped through a penned sheep');
+  assert.deepEqual(sheep.position.toArray(), start, 'the penned sheep moved');
+
+  let jumps = 0;
+  game.events.on('dog:jump', () => jumps++);
+  game.input.pressed = action => action === 'jump';
+  tick(game, 0.05);
+  game.input.pressed = () => false;
+  for (let frame = 0; frame < 24; frame++) {
+    tick(game, 0.05);
+    assert(game.dog.position.z < -0.9, 'a regular jump passed through a sheep');
+  }
+  assert.equal(jumps, 1, 'the dog did not jump during the obstacle check');
+  assert(game.dog.onGround, 'the dog did not land');
+
+  game.input.move.x = Math.SQRT1_2;
+  game.input.move.y = -Math.SQRT1_2;
+  until(game, () => game.dog.position.z > 0.5, 60, 'the dog could not slide past the side of the blocker');
+  assert(game.dog.position.x > 0.9, 'the dog crossed the blocked lane instead of going around');
+  assert.deepEqual(sheep.position.toArray(), start, 'glancing contact moved the penned sheep');
+});
+
+test('a large height difference keeps a dog and sheep out of contact', () => {
+  for (const dogOnUpperPath of [false, true]) {
+    const game = createGame([{ pos: [0, 0] }], {
+      dogStart: [-0.5, -4],
+      getHeightAt: x => (x < -0.3) === dogOnUpperPath ? 1.8 : 0
+    });
+    const [sheep] = game.sheep.list;
+    sheep.state = 'penned';
+    const start = sheep.position.toArray();
+    game.input.move.y = -1;
+    game.input.sprint = true;
+    until(game, () => game.dog.position.z > 1, 60, 'the vertically separated sheep blocked the dog');
+    assert.deepEqual(sheep.position.toArray(), start);
+  }
+});
+
+test('a dog descending onto a sheep stays above it and can step off', () => {
+  const game = createGame([{ pos: [0, 0] }], { dogStart: [0, 0] });
+  const [sheep] = game.sheep.list;
+  sheep.state = 'penned';
+  const hipHeightOnGround = game.dog.position.y;
+  const sheepTop = new Box3().setFromObject(sheep.model, true).max.y;
+  game.dog.position.y += 1.8;
+  game.input.pressed = action => action === 'jump';
+  tick(game, 0.05);
+  game.input.pressed = () => false;
+  for (let frame = 0; frame < 30; frame++) tick(game, 0.05);
+  assertClose(game.dog.position.y, sheepTop + hipHeightOnGround, 'dog hip height above sheep');
+
+  game.input.move.x = 1;
+  until(game, () => game.dog.onGround, 60, 'the dog did not land after leaving the sheep');
+  assert(game.dog.position.x > 0.8, 'the dog fell through the sheep instead of clearing it');
+  assertClose(game.dog.position.y, hipHeightOnGround, 'dog hip height after landing');
+});
+
+test('a body shove through the gate counts once in the forward direction only', () => {
+  for (const direction of [1, -1]) {
+    const dt = 0.05;
+    const flock = [{ pos: [0, 0] }, { pos: [15, 15] }];
+    const dogStart = [0, -6 * direction];
+    const startRun = pen => {
+      const game = createGame(flock, { dogStart, pen });
+      game.input.move.y = -direction;
+      game.input.sprint = true;
+      return game;
+    };
+    const practice = startRun();
+    const [practiceSheep] = practice.sheep.list;
+    // Find where the first physical shove happens so the gate cuts that move, before the AI step.
+    let gateZ;
+    let frames = 0;
+    while (gateZ === undefined && frames++ < 40) {
+      const before = practiceSheep.position.z;
+      tick(practice, dt, () => {
+        const after = practiceSheep.position.z;
+        if ((after - before) * direction > 0.001) gateZ = (before + after) / 2;
+      });
+    }
+    assert.notEqual(gateZ, undefined, 'the dog never physically shoved the sheep');
+
+    const game = startRun({ pos: [0, 0, gateZ], width: 3, rotation: 0 });
+    const [sheep] = game.sheep.list;
+    const pennings = [];
+    game.events.on('sheep:penned', event => pennings.push(event.id));
+    for (let frame = 1; frame < frames; frame++) tick(game, dt);
+    const expectedPennings = direction === 1 ? [sheep.id] : [];
+    assert((gateZ - sheep.position.z) * direction > 0, 'the sheep started on the wrong side of the gate');
+    tick(game, dt, () => {
+      assert((sheep.position.z - gateZ) * direction > 0, 'the dog did not push the sheep across the gate');
+    });
+    assert.deepEqual(pennings, expectedPennings);
+    const afterCrossing = sheep.position.toArray();
+    for (let frame = 0; frame < 15; frame++) tick(game, dt);
+    assert.deepEqual(pennings, expectedPennings, 'a crossing was recounted');
+    assert.equal(game.flow.sheepInPen, expectedPennings.length);
+    if (direction === 1) {
+      assert.equal(sheep.state, 'penned');
+      assert.deepEqual(sheep.position.toArray(), afterCrossing, 'the counted sheep moved again');
+    }
+  }
+});
 
 function until(game, predicate, frames, message) {
   for (let frame = 0; frame < frames; frame++) {
@@ -320,7 +476,8 @@ test('opposing sheep brake before overlapping and both eventually take a new rou
   const sheepPair = game.sheep.list;
   const oldTargets = [new Vector3(3, 0, 0), new Vector3(-3, 0, 0)];
   const parts = [
-    ['torsos', sheepPair.map(({ model }) => model.userData.torso.children.find(child => child.isMesh))],
+    ['torsos', sheepPair.map(({ model }) => model.userData.body.children
+      .find(child => child.userData.isFur).userData.shellLayers.find(layer => layer.t === 0).mesh)],
     ['heads', sheepPair.map(({ model }) => model.userData.head)]
   ];
   const [leftBounds, rightBounds] = [new Box3(), new Box3()];

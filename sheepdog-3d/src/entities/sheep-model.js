@@ -201,10 +201,13 @@ export function createSheepModel(variant) {
 
   group.scale.setScalar(variant.scale);
   const { min, max } = geos.wool.boundingBox;
+  const outerShell = furGroup.children.at(-1).geometry;
+  outerShell.computeBoundingBox();
   group.userData.footprint = {
     side: Math.max(-min.x, max.x) * furGroup.scale.x * variant.scale,
     front: (geos.headZ + geos.head.dark.boundingBox.max.z) * variant.scale,
-    back: -min.z * TORSO_LENGTH_SCALE * variant.scale
+    back: -min.z * TORSO_LENGTH_SCALE * variant.scale,
+    height: outerShell.boundingBox.max.y * variant.scale
   };
   group.userData.materials = [woolMat, mats.skin, mats.white, mats.pupil, mats.dark];
   group.userData.legs = legs;

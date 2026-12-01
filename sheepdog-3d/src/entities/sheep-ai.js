@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { clamp } from '../core/math.js';
 import { FIELD_BOUNDS } from '../world/field.js';
 import { triggerBarkJump } from './sheep-animation.js';
+import { bodyReach } from './animal-contact.js';
 
 const YIELD_DIST  = 8;
 const FLEE_DIST   = 11;
@@ -27,20 +28,12 @@ function startRoaming(sheep, delay = 0) {
   sheep.behavior.timeLeft = delay;
 }
 
-function bodyReach(sheep, angle) {
-  const { side, front, back } = sheep.model.userData.footprint;
-  const forward = Math.cos(angle);
-  // 朝前按鼻尖、朝后按尾部估算，侧身时只需各自身体的半宽。
-  const length = forward >= 0 ? front : back;
-  return Math.hypot(Math.sin(angle) * side, forward * length);
-}
-
 function sheepSpacing(sheep, other, heading, dx, dz) {
   const towardNeighbor = Math.atan2(dx, dz);
   const { x, z } = other.velocity;
   const neighborHeading = Math.hypot(x, z) > 0.1 ? Math.atan2(x, z) : other.model.rotation.y;
-  return bodyReach(sheep, towardNeighbor - heading) +
-    bodyReach(other, towardNeighbor + Math.PI - neighborHeading) + 0.02;
+  return bodyReach(sheep.model.userData.footprint, towardNeighbor - heading) +
+    bodyReach(other.model.userData.footprint, towardNeighbor + Math.PI - neighborHeading) + 0.02;
 }
 
 function separatedFromSheep(sheep, point, flock) {
