@@ -19,7 +19,8 @@
 
 1. 每项需求完成后，提交前必须按 `lean-review` 对本次拟提交的全部改动做一次 AI review。
 2. 修复审查发现的问题，对修复后的改动重新审查，并完成相关验证。
-3. AI review 已完成、发现的问题均已修复且验证通过后，才可执行 `git commit`。
+3. AI review 已完成、发现的问题均已修复且验证通过后，才可执行 `git commit`，提交到 `master` 主干。
+4. 提交后若本地分支与远端出现分叉，先 `git pull` 合并远端变更（解决冲突后 commit），再 `git push`。若存在其他开发分支落后于 `master`，将其重置回主干：`git checkout <branch> && git reset --hard master`。
 
 ## 运行与调试
 
