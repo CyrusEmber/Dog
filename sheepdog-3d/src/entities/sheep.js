@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createSheepModel, generateVariant } from './sheep-model.js';
+import { createSheepModel, generateBodyWidth, generateVariant } from './sheep-model.js';
 import { createSheepBehavior, updateSheepAI } from './sheep-ai.js';
 import { initializeSheepAnimation, updateSheepAnimation } from './sheep-animation.js';
 
@@ -26,7 +26,10 @@ export function createSheepManager(context, spawnList) {
   function spawn(pos, personality = 'normal') {
     const rng     = context.rng.fork();
     const variant = generateVariant(rng);
-    const model   = createSheepModel(variant);
+    // 先保留旧的行为和动画分流，再抽取新增的体型变化。
+    const behaviorRng = rng.fork();
+    const animationRng = rng.fork();
+    const model = createSheepModel({ ...variant, bodyWidth: generateBodyWidth(rng.fork()) });
 
     const initY = context.terrain
       ? context.terrain.getHeightAt(pos[0], pos[1])
@@ -46,12 +49,12 @@ export function createSheepManager(context, spawnList) {
       position:     model.position,
       velocity:     new THREE.Vector3(),
       state:        'graze',
-      behavior:     createSheepBehavior(rng.fork()),
+      behavior:     createSheepBehavior(behaviorRng),
       personality,
       fleeTimer:    0,
       prevPosition: model.position.clone()
     };
-    initializeSheepAnimation(sheep, rng.fork());
+    initializeSheepAnimation(sheep, animationRng);
     list.push(sheep);
     return sheep;
   }

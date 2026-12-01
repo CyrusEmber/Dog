@@ -8,7 +8,6 @@ const FLEE_DIST   = 11;
 const FLEE_SPEED  = 6;
 const YIELD_SPEED = 2;
 const ARRIVAL_RADIUS = 0.05;
-const SHEEP_SPACING = 0.9;
 const EDGE_MARGIN = 0.55;
 const WALK_BRAKE_TIME = 0.8;
 const NEIGHBOR_LOOKAHEAD = [0, 0.4];
@@ -28,11 +27,30 @@ function startRoaming(sheep, delay = 0) {
   sheep.behavior.timeLeft = delay;
 }
 
+function bodyReach(sheep, angle) {
+  const { side, front, back } = sheep.model.userData.footprint;
+  const forward = Math.cos(angle);
+  // 朝前按鼻尖、朝后按尾部估算，侧身时只需各自身体的半宽。
+  const length = forward >= 0 ? front : back;
+  return Math.hypot(Math.sin(angle) * side, forward * length);
+}
+
+function sheepSpacing(sheep, other, heading, dx, dz) {
+  const towardNeighbor = Math.atan2(dx, dz);
+  const { x, z } = other.velocity;
+  const neighborHeading = Math.hypot(x, z) > 0.1 ? Math.atan2(x, z) : other.model.rotation.y;
+  return bodyReach(sheep, towardNeighbor - heading) +
+    bodyReach(other, towardNeighbor + Math.PI - neighborHeading) + 0.02;
+}
+
 function separatedFromSheep(sheep, point, flock) {
+  const heading = Math.atan2(point.x - sheep.position.x, point.z - sheep.position.z);
   for (const other of flock) {
     if (other === sheep || other.state === 'penned') continue;
-    const distance = Math.hypot(point.x - other.position.x, point.z - other.position.z);
-    if (distance >= SHEEP_SPACING) continue;
+    const dx = other.position.x - point.x;
+    const dz = other.position.z - point.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance >= sheepSpacing(sheep, other, heading, dx, dz)) continue;
     const currentDistance = Math.hypot(sheep.position.x - other.position.x, sheep.position.z - other.position.z);
     if (distance <= currentDistance) return false;
   }
@@ -40,7 +58,7 @@ function separatedFromSheep(sheep, point, flock) {
 }
 
 function clearanceAhead(sheep, directionX, directionZ, flock) {
-  const radius = SHEEP_SPACING + 0.08;
+  const heading = Math.atan2(directionX, directionZ);
   let clearance = Infinity;
   for (const other of flock) {
     if (other === sheep || other.state === 'penned') continue;
@@ -50,8 +68,10 @@ function clearanceAhead(sheep, directionX, directionZ, flock) {
       const x = dx + other.velocity.x * ahead;
       const z = dz + other.velocity.z * ahead;
       const forward = x * directionX + z * directionZ;
+      if (forward <= 0) continue;
       const sideways = x * directionZ - z * directionX;
-      if (forward <= 0 || Math.abs(sideways) >= radius) continue;
+      const radius = sheepSpacing(sheep, other, heading, x, z) + 0.08;
+      if (Math.abs(sideways) >= radius) continue;
       const nearEdge = forward - Math.sqrt(radius * radius - sideways * sideways);
       clearance = Math.min(clearance, Math.max(0, nearEdge));
     }

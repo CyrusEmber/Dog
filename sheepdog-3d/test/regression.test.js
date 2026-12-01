@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { Scene, Vector3 } from 'three';
+import { Box3, Color, Scene, Vector3 } from 'three';
 import { createEventBus } from '../src/core/events.js';
 import { createRandom } from '../src/core/random.js';
 import { initSheepBarkListener } from '../src/entities/sheep-ai.js';
+import { createSheepModel } from '../src/entities/sheep-model.js';
 import { createSheepManager } from '../src/entities/sheep.js';
 import { createGameFlow } from '../src/game/flow.js';
 import { getLevel } from '../src/game/level-loader.js';
@@ -15,6 +16,11 @@ import { createPen } from '../src/world/pen.js';
 
 const DT = 1 / 60;
 const speed = sheep => Math.hypot(sheep.velocity.x, sheep.velocity.z);
+
+// Precise world-space mesh bounds of the neutral model in commit 4f6207c.
+const OLD_SHEEP_SIZE = [0.960425, 0.940332, 1.365477];
+const OLD_HEAD_SIZE = [0.878174, 0.566087, 0.590385];
+const OLD_HOOF_SIZE = [0.130200, 0.068200, 0.142600];
 
 before(() => {
   // The wool material uses a Canvas 2D texture. No GPU is needed for the real game modules below.
@@ -78,11 +84,79 @@ function grassWasEaten(game) {
   return game.terrain.grazing.texture.image.data.some(value => value < 255);
 }
 
+function meshSize(object) {
+  return new Box3().setFromObject(object, true).getSize(new Vector3()).toArray();
+}
+
+function assertClose(actual, expected, message) {
+  assert(Math.abs(actual - expected) < 0.00001, `${message}: expected ${expected}, got ${actual}`);
+}
+
+function assertMeshSize(object, expected, message) {
+  meshSize(object).forEach((size, index) => assertClose(size, expected[index], `${message} ${'XYZ'[index]}`));
+}
+
 test('the browser RNG and query-string suite also passes under Node', () => {
   const { pass, fail, results } = runTests();
   assert.equal(fail, 0, results.filter(result => !result.ok).map(result => result.error).join('\n'));
   assert.equal(pass, results.length);
   assert(pass > 0);
+});
+
+test('the standing sheep grows to 150% width and length with the original height, head and hooves', () => {
+  const standard = [OLD_SHEEP_SIZE[0] * 1.5, OLD_SHEEP_SIZE[1], OLD_SHEEP_SIZE[2] * 1.5];
+  const woolColor = new Color();
+  const neutral = createSheepModel({ scale: 1, woolColor });
+  assertMeshSize(neutral, standard, 'neutral sheep');
+  assertClose(new Box3().setFromObject(neutral, true).min.y, 0, 'standing hoof clearance');
+
+  for (const [scale, bodyWidth] of [[0.92, 1.06], [1.08, 0.94]]) {
+    const model = createSheepModel({ scale, woolColor, bodyWidth });
+    const { head, legs } = model.userData;
+    assertMeshSize(model, [standard[0] * bodyWidth, standard[1], standard[2]].map(size => size * scale), 'varied sheep');
+    assertMeshSize(head, OLD_HEAD_SIZE.map(size => size * scale), 'varied head');
+    for (const { hoof } of legs) {
+      assertMeshSize(hoof, OLD_HOOF_SIZE.map(size => size * scale), 'varied hoof');
+    }
+  }
+});
+
+test('the seeded flock has centered torso variation independent of size and preserves legacy RNG streams', () => {
+  const spawnList = Array.from({ length: 96 }, () => ({ pos: [0, 0] }));
+  const game = createGame(spawnList);
+  const replay = createGame(spawnList);
+  const [firstSheep] = game.sheep.list;
+  // First spawn with seed 12345 in 4f6207c, including the next draw from the behavior stream.
+  assertClose(firstSheep.behavior.timeLeft, 6.899164629261941, 'legacy first graze interval');
+  assertClose(firstSheep.behavior.rng(), 0.19862155220471323, 'legacy next behavior draw');
+  assertClose(firstSheep.model.rotation.y, 4.992635789057727, 'legacy initial facing');
+  assertClose(firstSheep.grazeTime, 0.2853177736885846, 'legacy initial grazing phase');
+
+  const legacyRandom = createRandom(12345);
+  const sample = sheep => {
+    const { model } = sheep;
+    model.rotation.y = 0;
+    model.userData.head.rotation.x = 0;
+    return meshSize(model);
+  };
+  const widths = game.sheep.list.map((sheep, index) => {
+    const oldScale = legacyRandom.fork().range(0.92, 1.08);
+    const size = sample(sheep);
+    assert.deepEqual(size, sample(replay.sheep.list[index]));
+    assertClose(size[1], OLD_SHEEP_SIZE[1] * oldScale, 'legacy whole sheep size');
+    assertClose(size[2], OLD_SHEEP_SIZE[2] * 1.5 * oldScale, 'varied sheep length');
+    const width = size[0] / (OLD_SHEEP_SIZE[0] * 1.5 * oldScale);
+    assert(width >= 0.94 - 0.00001 && width <= 1.06 + 0.00001, 'torso width outside the allowed range');
+    return { width, oldScale };
+  });
+  assert.equal(game.rng(), legacyRandom(), 'the shared random stream changed after spawning');
+  assert(widths.filter(({ width }) => Math.abs(width - 1) < 0.03).length > 60,
+    'torso widths should favor the middle of the range');
+  for (const smaller of [false, true]) {
+    const group = widths.filter(({ oldScale }) => (oldScale < 1) === smaller);
+    assert(group.some(({ width }) => width < 0.96) && group.some(({ width }) => width > 1.04),
+      'both smaller and larger sheep should include lean and full torsos');
+  }
 });
 
 test('the menu holds sheep still, then the default flock grazes and walks on staggered schedules', () => {
@@ -138,13 +212,26 @@ test('a sheep slows on arrival and stands for a full pause before its next bites
   const start = sheep.position.clone();
   let peakSpeed = 0;
   let lastWalkSpeed = 0;
+  const lifted = new Set();
+  const hoofBounds = new Box3();
   until(game, () => {
     if (sheep.state === 'settle') return true;
     lastWalkSpeed = speed(sheep);
     peakSpeed = Math.max(peakSpeed, lastWalkSpeed);
+    if (lastWalkSpeed > 0.4) {
+      let planted = 0;
+      for (const { hoof } of sheep.model.userData.legs) {
+        const bottom = hoofBounds.setFromObject(hoof, true).min.y;
+        assert(bottom >= -0.00001, 'a walking hoof went beneath the ground');
+        if (bottom < 0.00001) planted++;
+        if (bottom > 0.02) lifted.add(hoof);
+      }
+      assert(planted >= 2, 'the walking sheep lost its supporting hooves');
+    }
     return false;
   }, 18 * 60, 'the sheep did not finish its first walk');
 
+  assert.equal(lifted.size, 4, 'the walking sheep did not lift all four hooves over a gait cycle');
   assert(sheep.position.distanceTo(start) > 1.4, 'the sheep did not walk to a new patch');
   assert(peakSpeed > 0.4 && lastWalkSpeed < 0.15, 'the sheep did not slow before reaching its destination');
   const { data: grassData, width, height } = game.terrain.grazing.texture.image;
@@ -157,12 +244,18 @@ test('a sheep slows on arrival and stands for a full pause before its next bites
   assert.deepEqual(grassData, grassAtArrival, 'the sheep bit grass before the standing pause ended');
   const { minX, maxX, minZ, maxZ } = FIELD_BOUNDS;
   const mouth = new Vector3();
+  const grassBeforeBite = grassData.slice();
   until(game, () => {
     sheep.model.userData.mouth.getWorldPosition(mouth);
     const column = Math.floor((mouth.x - minX) / (maxX - minX) * width);
     const row = Math.floor((mouth.z - minZ) / (maxZ - minZ) * height);
     const cell = row * width + column;
-    return grassData[cell] < grassAtArrival[cell];
+    if (grassData[cell] < grassBeforeBite[cell]) {
+      assert(mouth.y < 0.2, 'the sheep bit before lowering its mouth toward the grass');
+      return true;
+    }
+    grassBeforeBite.set(grassData);
+    return false;
   }, 60, 'the grass under the sheep’s mouth did not change at the new grazing point');
 });
 
@@ -222,24 +315,37 @@ test('a sheep aiming behind itself turns on the spot before taking its first ste
   assert(speed(sheep) < 0.04, 'the first step jumped to cruising speed');
 });
 
-test('opposing sheep brake before crowding and both eventually take a new route', () => {
-  const game = createGame([{ pos: [-1.1, 0] }, { pos: [1.1, 0] }]);
-  const [left, right] = game.sheep.list;
-  const sheepPair = [left, right];
+test('opposing sheep brake before overlapping and both eventually take a new route', () => {
+  const game = createGame([{ pos: [-1.65, 0] }, { pos: [1.65, 0] }]);
+  const sheepPair = game.sheep.list;
   const oldTargets = [new Vector3(3, 0, 0), new Vector3(-3, 0, 0)];
+  const parts = [
+    ['torsos', sheepPair.map(({ model }) => model.userData.torso.children.find(child => child.isMesh))],
+    ['heads', sheepPair.map(({ model }) => model.userData.head)]
+  ];
+  const [leftBounds, rightBounds] = [new Box3(), new Box3()];
   for (const [index, sheep] of sheepPair.entries()) {
+    const direction = index === 0 ? 1 : -1;
+    sheep.model.rotation.y = direction * Math.PI / 2;
+    sheep.model.userData.head.rotation.x = 0;
     sheep.state = 'roam';
     sheep.behavior.target = oldTargets[index];
     sheep.behavior.timeLeft = 0;
     sheep.behavior.walkSpeed = 0.9;
-    sheep.velocity.set(index === 0 ? 0.9 : -0.9, 0, 0);
+    sheep.velocity.set(direction * 0.9, 0, 0);
   }
 
   const startedNewRoutes = new Set();
   for (let frame = 0; frame < 8 * 60; frame++) {
     const previousSpeeds = sheepPair.map(speed);
     tick(game);
-    assert(left.position.distanceTo(right.position) >= 0.89999, 'the sheep walked through one another');
+    for (const [name, [left, right]] of parts) {
+      left.updateWorldMatrix(true, false);
+      right.updateWorldMatrix(true, false);
+      leftBounds.setFromObject(left, true);
+      rightBounds.setFromObject(right, true);
+      assert(!leftBounds.intersectsBox(rightBounds), `the opposing sheep’s ${name} overlapped`);
+    }
     for (const [index, sheep] of sheepPair.entries()) {
       if (frame < 2.5 * 60) {
         assert(previousSpeeds[index] - speed(sheep) < 0.1, 'a sheep braked abruptly');
@@ -252,9 +358,12 @@ test('opposing sheep brake before crowding and both eventually take a new route'
   assert.equal(startedNewRoutes.size, 2, 'the sheep did not both resume walking after meeting');
 });
 
-test('the gate blocks a natural crossing and counts each driven crossing once', () => {
-  const game = createGame([{ pos: [0, -1] }, { pos: [8, -6] }], {
-    pen: { pos: [0, 0, 0], width: 3, rotation: 0 }
+test('a narrow, rotated gate blocks a natural crossing and counts each driven crossing once', () => {
+  const rotation = 37;
+  const facing = (90 - rotation) * Math.PI / 180;
+  const normal = new Vector3(Math.cos(facing), 0, Math.sin(facing));
+  const game = createGame([{ pos: [-normal.x, -normal.z] }, { pos: [8, -6] }], {
+    pen: { pos: [0, 0, 0], width: 2, rotation }
   });
   const [sheep, outsideSheep] = game.sheep.list;
   const range = sheep.behavior.rng.range;
@@ -262,19 +371,19 @@ test('the gate blocks a natural crossing and counts each driven crossing once', 
   sheep.behavior.timeLeft = 0;
   sheep.behavior.rng.range = (min, max) => {
     if (max !== 2 * Math.PI) return range(min, max);
-    return proposedDirections++ === 0 ? Math.PI / 2 : 3 * Math.PI / 2;
+    return proposedDirections++ === 0 ? facing : facing + Math.PI;
   };
   tick(game);
   assert(proposedDirections > 1, 'the gate did not reject the first proposed route');
-  assert(sheep.behavior.target.z < -1);
+  assert(sheep.behavior.target.dot(normal) < -1);
   until(game, () => sheep.state === 'settle', 12 * 60, 'the sheep never reached its alternate point');
-  assert(sheep.position.z < 0);
+  assert(sheep.position.dot(normal) < 0);
   assert.equal(game.flow.sheepInPen, 0);
 
   let crossings = 0;
   game.events.on('sheep:penned', () => crossings++);
-  sheep.position.set(0, 0, -0.2);
-  game.dog.position.set(0, 0, -2);
+  sheep.position.copy(normal).multiplyScalar(-0.2);
+  game.dog.position.copy(normal).multiplyScalar(-2);
   until(game, () => sheep.state === 'penned', 60, 'the first driven crossing was not counted');
   assert.equal(game.flow.state, 'playing');
   const pennedPosition = sheep.position.clone();
@@ -287,7 +396,14 @@ test('the gate blocks a natural crossing and counts each driven crossing once', 
   assert.equal(crossings, 1);
   assert.equal(game.flow.state, 'playing');
 
-  outsideSheep.position.set(0, 0, -0.2);
+  const justOutside = new Vector3(normal.z, 0, -normal.x).multiplyScalar(1.1);
+  outsideSheep.position.copy(justOutside).addScaledVector(normal, -0.2);
+  game.dog.position.copy(justOutside).addScaledVector(normal, -2);
+  until(game, () => outsideSheep.position.dot(normal) > 0, 60, 'the second sheep did not cross beside the gate');
+  assert.equal(game.flow.sheepInPen, 1, 'a crossing just beyond the post was counted');
+
+  outsideSheep.position.copy(normal).multiplyScalar(-0.2);
+  game.dog.position.copy(normal).multiplyScalar(-2);
   until(game, () => game.flow.state === 'victory', 60, 'the second driven crossing did not win');
   assert.equal(outsideSheep.state, 'penned');
   assert.equal(game.flow.sheepInPen, 2);
