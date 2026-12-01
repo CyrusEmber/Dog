@@ -10,6 +10,8 @@ const YIELD_SPEED = 2;
 const ARRIVAL_RADIUS = 0.05;
 const SHEEP_SPACING = 0.9;
 const EDGE_MARGIN = 0.55;
+const WALK_BRAKE_TIME = 0.8;
+const NEIGHBOR_LOOKAHEAD = [0, 0.4];
 
 export function createSheepBehavior(rng) {
   return {
@@ -37,6 +39,26 @@ function separatedFromSheep(sheep, point, flock) {
   return true;
 }
 
+function clearanceAhead(sheep, directionX, directionZ, flock) {
+  const radius = SHEEP_SPACING + 0.08;
+  let clearance = Infinity;
+  for (const other of flock) {
+    if (other === sheep || other.state === 'penned') continue;
+    const dx = other.position.x - sheep.position.x;
+    const dz = other.position.z - sheep.position.z;
+    for (const ahead of NEIGHBOR_LOOKAHEAD) {
+      const x = dx + other.velocity.x * ahead;
+      const z = dz + other.velocity.z * ahead;
+      const forward = x * directionX + z * directionZ;
+      const sideways = x * directionZ - z * directionX;
+      if (forward <= 0 || Math.abs(sideways) >= radius) continue;
+      const nearEdge = forward - Math.sqrt(radius * radius - sideways * sideways);
+      clearance = Math.min(clearance, Math.max(0, nearEdge));
+    }
+  }
+  return clearance;
+}
+
 function chooseGrazePoint(sheep, context) {
   const { rng } = sheep.behavior;
   const bounds = context.terrain?.bounds ?? FIELD_BOUNDS;
@@ -59,6 +81,10 @@ function chooseGrazePoint(sheep, context) {
     if (target.x < minX || target.x > maxX || target.z < minZ || target.z > maxZ) continue;
     if (context.pen?.blocksRoaming?.(sheep.position, target)) continue;
     if (!separatedFromSheep(sheep, target, context.sheep.list)) continue;
+    const dx = target.x - sheep.position.x;
+    const dz = target.z - sheep.position.z;
+    const reach = Math.hypot(dx, dz);
+    if (reach <= ARRIVAL_RADIUS || clearanceAhead(sheep, dx / reach, dz / reach, context.sheep.list) < 0.2) continue;
     if (!context.terrain?.cover?.isCovered(target.x, target.z)) return target;
     bareTarget ??= target.clone();
   }
@@ -78,16 +104,20 @@ function updateNaturalActivity(sheep, context, dt) {
   }
   if (sheep.state === 'graze' &&
       (behavior.timeLeft <= 0 || context.terrain?.cover?.isCovered(position.x, position.z))) {
-    startRoaming(sheep, behavior.rng.range(0.25, 0.45));
+    startRoaming(sheep);
   }
   if (sheep.state !== 'roam') return;
 
   if (!behavior.target && behavior.timeLeft <= 0) {
     behavior.target = chooseGrazePoint(sheep, context);
-    if (behavior.target) behavior.walkSpeed = behavior.rng.range(0.5, 1);
-    else behavior.timeLeft = behavior.rng.range(0.5, 1);
+    if (behavior.target) {
+      behavior.walkSpeed = behavior.rng.range(0.5, 1);
+      behavior.timeLeft = behavior.rng.range(0.3, 0.45);
+    } else {
+      behavior.timeLeft = behavior.rng.range(0.5, 1);
+    }
   }
-  if (!behavior.target) return;
+  if (!behavior.target || behavior.timeLeft > 0) return;
 
   const dx = behavior.target.x - position.x;
   const dz = behavior.target.z - position.z;
@@ -100,11 +130,20 @@ function updateNaturalActivity(sheep, context, dt) {
     return;
   }
 
+  const directionX = dx / distance;
+  const directionZ = dz / distance;
+  const clearance = clearanceAhead(sheep, directionX, directionZ, context.sheep.list);
   const speed = Math.hypot(velocity.x, velocity.z);
-  const preferredSpeed = behavior.walkSpeed * clamp(distance / 0.6, 0.08, 1);
+  if (clearance < 0.2 && speed < 0.07) {
+    velocity.set(0, 0, 0);
+    startRoaming(sheep, behavior.rng.range(0.4, 0.9));
+    return;
+  }
+  const arrivalSpeed = behavior.walkSpeed * clamp(distance / 0.6, 0.08, 1);
+  const preferredSpeed = Math.min(arrivalSpeed, Math.max(0, clearance - 0.08) / WALK_BRAKE_TIME);
   const speedChange = behavior.walkSpeed * dt / 0.5;
   const nextSpeed = Math.min(distance / dt, speed + clamp(preferredSpeed - speed, -speedChange, speedChange));
-  velocity.set(dx / distance * nextSpeed, 0, dz / distance * nextSpeed);
+  velocity.set(directionX * nextSpeed, 0, directionZ * nextSpeed);
   const next = new Vector3().copy(position).addScaledVector(velocity, dt);
   if (!separatedFromSheep(sheep, next, context.sheep.list) ||
       context.pen?.blocksRoaming?.(position, next)) {

@@ -33,8 +33,11 @@ export function updateSheepAnimation(sheep, terrain, dt) {
   
   // 转弯时头部朝移动方向先转，身体随后跟上。
   let headYaw = 0;
-  if (moving) {
-    const turn = Math.atan2(x, z) - model.rotation.y;
+  const target = sheep.state === 'roam' ? sheep.behavior.target : null;
+  if (moving || target) {
+    const heading = moving ? Math.atan2(x, z) :
+      Math.atan2(target.x - sheep.position.x, target.z - sheep.position.z);
+    const turn = heading - model.rotation.y;
     const yawDelta = Math.atan2(Math.sin(turn), Math.cos(turn));
     const bodyTurn = damp(0, yawDelta, 8, dt);
     model.rotation.y += bodyTurn;
