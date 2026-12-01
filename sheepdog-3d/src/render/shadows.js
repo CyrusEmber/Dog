@@ -1,60 +1,33 @@
-import { Matrix4, ShaderChunk, Vector3 } from "three";
+import { Box3, ShaderChunk, Sphere } from "three";
 import { SUN_LIGHT } from "../core/saltline-config.js";
 
 var SHADOW_SHADER_MARKER = "// SALTLINE_SHADOW";
 
 var xf = null;
 
-function Gy(i, e, t, n, s) {
-  let o = SUN_LIGHT.dir.clone().normalize(),
-    r = e.clone().add(t).multiplyScalar(0.5);
-  (i.target.position.copy(r),
-    i.position.copy(r).addScaledVector(o, 200),
-    i.updateMatrixWorld(!0),
-    i.target.updateMatrixWorld(!0));
-  let a = new Matrix4().lookAt(i.position, r, new Vector3(0, 1, 0));
-  (a.setPosition(i.position), a.invert());
-  let l = new Vector3(),
-    c = 1 / 0,
-    u = -1 / 0,
-    h = 1 / 0,
-    f = -1 / 0,
-    p = 1 / 0,
-    d = -1 / 0,
-    v = (y, b, m) => {
-      for (let A = 0; A < 8; A++)
-        (l
-          .set(A & 1 ? b.x : y.x, A & 2 ? b.y : y.y, A & 4 ? b.z : y.z)
-          .applyMatrix4(a),
-          m(l));
-    };
-  (v(e, t, (y) => {
-    ((c = Math.min(c, y.x)),
-      (u = Math.max(u, y.x)),
-      (h = Math.min(h, y.y)),
-      (f = Math.max(f, y.y)),
-      (p = Math.min(p, -y.z)),
-      (d = Math.max(d, -y.z)));
-  }),
-    v(n, s, (y) => {
-      p = Math.min(p, -y.z);
-    }));
-  let g = i.shadow.camera,
-    x = 1;
-  return (
-    (g.left = c - x),
-    (g.right = u + x),
-    (g.bottom = h - x),
-    (g.top = f + x),
-    (g.near = Math.max(1, p - 4)),
-    (g.far = d + 4),
-    g.updateProjectionMatrix(),
-    {
-      width: g.right - g.left,
-      height: g.top - g.bottom,
-      depth: g.far - g.near,
-    }
-  );
+function fitDirectionalShadows(light, fieldMin, fieldMax, casterMin, casterMax) {
+  const bounds = new Box3(fieldMin.clone(), fieldMax.clone()).expandByPoint(casterMin).expandByPoint(casterMax);
+  const { center, radius } = bounds.getBoundingSphere(new Sphere());
+  // 固定投影范围，太阳转向时整个场地和投影物仍在阴影视锥内。
+  const extent = radius + 4;
+  const distance = extent + 100;
+  const camera = light.shadow.camera;
+  camera.left = camera.bottom = -extent;
+  camera.right = camera.top = extent;
+  camera.near = distance - extent;
+  camera.far = distance + extent;
+  camera.updateProjectionMatrix();
+
+  function setDirection(direction) {
+    light.target.position.copy(center);
+    light.position.copy(center).addScaledVector(direction, distance);
+    light.target.updateMatrixWorld();
+    light.updateMatrixWorld();
+    light.shadow.needsUpdate = true;
+  }
+
+  setDirection(SUN_LIGHT.dir);
+  return { width: 2 * extent, height: 2 * extent, depth: camera.far - camera.near, setDirection };
 }
 
 function installSoftShadows(i, { taps: e = 16, searchTaps: t = 8 } = {}) {
@@ -137,4 +110,4 @@ function Xy() {
 
 var Yy = SHADOW_SHADER_MARKER;
 
-export { Gy, installSoftShadows, Xy, Yy, SHADOW_SHADER_MARKER };
+export { fitDirectionalShadows, installSoftShadows, Xy, Yy, SHADOW_SHADER_MARKER };

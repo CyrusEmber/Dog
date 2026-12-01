@@ -18,7 +18,7 @@ import {
 } from 'three';
 import { SUN_LIGHT } from '../core/saltline-config.js';
 import { createNoiseTexture, Hy, Vy } from './sky.js';
-import { Gy, installSoftShadows } from './shadows.js';
+import { fitDirectionalShadows, installSoftShadows } from './shadows.js';
 import { createPostprocessing } from './saltline-post.js';
 import { createOutlinePass } from './outline-pass.js';
 
@@ -69,7 +69,7 @@ export function createRenderer(context) {
   const sun = new DirectionalLight(SUN_LIGHT.color, SUN_LIGHT.intensity);
   sun.name = 'sun';
   sun.castShadow = true;
-  const frustum = Gy(sun, FIELD_MIN, FIELD_MAX, CASTER_MIN, CASTER_MAX);
+  const frustum = fitDirectionalShadows(sun, FIELD_MIN, FIELD_MAX, CASTER_MIN, CASTER_MAX);
   const shadowSize = () => Math.min(context.quality.shadow || 2048, gl.capabilities.maxTextureSize);
   sun.shadow.mapSize.set(shadowSize(), shadowSize());
   sun.shadow.bias = -12e-5;
@@ -107,6 +107,7 @@ export function createRenderer(context) {
   let advanced = params.post !== '0';
   let post = null;
   let outlinePass = null;
+  const outlineMask = { value: 0 };
   
   if (advanced) {
     try {
@@ -119,7 +120,7 @@ export function createRenderer(context) {
   
   // 轮廓线 pass（独立于 Saltline 管线）
   try {
-    outlinePass = createOutlinePass(gl, depthTex);
+    outlinePass = createOutlinePass(gl, depthTex, hdr.texture);
     outlinePass.enabled = params.outline !== '0';
     outlinePass.setCamera(camera);
   } catch (err) {
@@ -129,6 +130,7 @@ export function createRenderer(context) {
   let time = 0;
   let lastStats = { calls: 0, tris: 0 };
   let lastTimeOfDay = -1;
+  const sunDir = new Vector3();
 
   // 时间预设：方向 = 太阳位置方向（指向太阳）
   const TIME_PRESETS = {
@@ -141,6 +143,7 @@ export function createRenderer(context) {
   };
 
   function renderForward() {
+    outlineMask.value = 0;
     gl.toneMapping = ACESFilmicToneMapping;
     gl.toneMappingExposure = 0.6;
     gl.setRenderTarget(null);
@@ -150,6 +153,7 @@ export function createRenderer(context) {
   }
 
   function renderAdvanced(dt) {
+    outlineMask.value = Number(!!outlinePass?.enabled);
     gl.toneMapping = NoToneMapping;
     gl.toneMappingExposure = 1;
     gl.setRenderTarget(hdr);
@@ -173,6 +177,7 @@ export function createRenderer(context) {
     get advanced() { return advanced; },
     get softShadows() { return softShadows; },
     get outline() { return outlinePass; },
+    outlineMask,
 
     resize() {
       const w = Math.max(2, window.innerWidth);
@@ -213,10 +218,7 @@ export function createRenderer(context) {
       if (!p) return;
       sun.color.setRGB(p.sunR, p.sunG, p.sunB);
       sun.intensity = p.intensity;
-      sun.position.copy(p.dir).multiplyScalar(80);
-      sun.target.position.set(0, 0, 0);
-      sun.target.updateMatrixWorld();
-      sun.shadow.needsUpdate = true;
+      frustum.setDirection(p.dir);
       // 半球光：天空色 = 天顶，地面色 = 偏绿草地，强度随时段亮度缩放
       hemi.color.setRGB(p.zenR, p.zenG, p.zenB);
       hemi.groundColor.setRGB(0.18 * p.bright, 0.28 * p.bright, 0.12 * p.bright);
@@ -227,16 +229,6 @@ export function createRenderer(context) {
       u.uZen.value.setRGB(p.zenR, p.zenG, p.zenB);
       u.uHor.value.setRGB(p.horR, p.horG, p.horB);
       u.uHorAway.value.setRGB(p.horAR, p.horAG, p.horAB);
-      if (context.grass) {
-        context.grass.setBrightness(p.bright);
-        context.grass.setLighting({
-          sunDir: p.dir,
-          sunColor: sun.color,
-          sunIntensity: p.intensity * 0.25,
-          hemiSky: hemi.color,
-          hemiGround: hemi.groundColor,
-        });
-      }
     },
 
     setQuality(q) {
@@ -265,7 +257,8 @@ export function createRenderer(context) {
         const currentTime = context.timeOfDay.time;
         if (currentTime !== lastTimeOfDay) {
           lastTimeOfDay = currentTime;
-          const sunDir = context.timeOfDay.getSunDirection();
+          sunDir.subVectors(sun.position, sun.target.position).normalize();
+          frustum.setDirection(sunDir);
           const skyColors = context.timeOfDay.getSkyColors();
           const hemiColors = context.timeOfDay.getHemiColors();
           
@@ -278,15 +271,6 @@ export function createRenderer(context) {
           hemi.color.copy(hemiColors.sky);
           hemi.groundColor.copy(hemiColors.ground);
           
-          if (context.grass && context.grass.setLighting) {
-            context.grass.setLighting({
-              sunDir,
-              sunColor: sun.color,
-              sunIntensity: sun.intensity,
-              hemiSky: hemiColors.sky,
-              hemiGround: hemiColors.ground
-            });
-          }
         }
       }
       

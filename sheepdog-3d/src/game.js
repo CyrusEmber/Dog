@@ -21,7 +21,7 @@ import { createWeatherSystem } from './weather/weather.js';
 import { createGrass } from './world/grass.js';
 import { createProps } from './world/props.js';
 import { createPerfMonitor } from './app/performance.js';
-import { loadLevel } from './game/level-loader.js';
+import { loadLevel, loadPreviewLevel } from './game/level-loader.js';
 import { runTestsAndLog } from './test/deterministic.js';
 import { createSettings } from './ui/settings.js';
 import { createLevelSelect } from './ui/level-select.js';
@@ -46,6 +46,10 @@ const FALLBACKS = {
 
 // --- params ---
 const params = parseParams();
+const urlParams = new URLSearchParams(location.search);
+const preview = urlParams.has('preview') ? loadPreviewLevel() : null;
+const levelData = preview ?? loadLevel(params.level);
+if (!urlParams.has('seed') && Number.isInteger(levelData.seed)) params.seed = levelData.seed;
 console.log('Params:', params);
 
 // --- context (render needs scene+camera before it can init) ---
@@ -98,8 +102,6 @@ window.addEventListener('resize', () => context.render.resize());
 initializeSystem('input',   () => createInput(context));
 initializeSystem('terrain', () => createTerrain(context), true);
 
-const levelData = loadLevel(params.level);
-
 initializeSystem('dog', () => {
   const dog = createDog(context);
   if (levelData.dogStart) {
@@ -116,7 +118,7 @@ initializeSystem('sheep', () => {
 });
 
 initializeSystem('pen',         () => createPen(context, levelData.pen));
-initializeSystem('props',       () => createProps(context));
+initializeSystem('props',       () => createProps(context, levelData));
 initializeSystem('weather',     () => createWeatherSystem(context));
 initializeSystem('timeOfDay',   () => createTimeSystem(context));
 initializeSystem('grass',       () => createGrass(context));
@@ -135,7 +137,9 @@ initializeSystem('hud',         () => createHUD(context));
 initializeSystem('visualizers', () => createDebugVisualizers(context));
 
 try { createSettings(context); } catch (err) { console.error('[boot] settings:', err); }
-try { createLevelSelect(context); } catch (err) { console.error('[boot] levelSelect:', err); }
+if (!preview && !urlParams.has('level')) {
+  try { context.levelSelect = createLevelSelect(context); } catch (err) { console.error('[boot] levelSelect:', err); }
+}
 
 if (params.debug || params.test) {
   try { runTestsAndLog(); } catch (err) { console.error(err); }

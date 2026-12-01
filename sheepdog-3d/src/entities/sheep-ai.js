@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { updateSheepAnimation, triggerBarkJump } from './sheep-animation.js';
+import { triggerBarkJump } from './sheep-animation.js';
 
 const YIELD_DIST  = 8;
 const FLEE_DIST   = 11;
@@ -53,10 +53,4 @@ export function updateSheepAI(sheep, context, dt) {
     const y = context.terrain.getHeightAt(sheep.position.x, sheep.position.z);
     sheep.position.y = y;
   }
-
-  if (sheep.velocity.length() > 0.1) {
-    sheep.model.rotation.y = Math.atan2(sheep.velocity.x, sheep.velocity.z);
-  }
-  
-  updateSheepAnimation(sheep, dt);
 }

@@ -64,8 +64,8 @@ export function createWeatherMaterial(baseType, options = {}) {
     color: options.baseColor || 0xffffff,
     roughness: options.roughness !== undefined ? options.roughness : 0.85,
     metalness: options.metalness !== undefined ? options.metalness : 0,
-    map: options.map,
-    normalMap: options.normalMap
+    map: options.map ?? null,
+    normalMap: options.normalMap ?? null
   });
 
   if (options.normalMap && options.normalScale) {

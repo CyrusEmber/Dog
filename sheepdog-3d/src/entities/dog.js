@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createWeatherMaterial } from '../render/base-material.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
+import { createFootstep, updateFootstep } from './footstep.js';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -17,7 +18,7 @@ function placed(geo, [x, y, z] = [0, 0, 0], [sx, sy, sz] = [1, 1, 1], [rx, ry, r
 }
 
 function bake(parent, parts, mat) {
-  const mesh = new THREE.Mesh(mergeGeometries(parts), mat);
+  const mesh = new THREE.Mesh(parts.length === 1 ? parts[0] : mergeGeometries(parts), mat);
   mesh.castShadow = true;
   parent.add(mesh);
   return mesh;
@@ -34,14 +35,19 @@ const MOVE = {
   coyote: 0.12,
   jumpBuffer: 0.13,
   turnRate: 12,
-  stride: { walk: 2.0, sprint: 2.6 },
+  stride: { walk: 1.12, sprint: 1.28 },
   barkCooldown: 2
 };
 
 const JUMP_SPEED = Math.sqrt(2 * MOVE.gravity * MOVE.jumpApex);
 const HIP_HEIGHT = 0.7;
 const LEG_LENGTH = 0.5;
+const PAW_RADIUS = 0.085;
+const PAW_HEIGHT = PAW_RADIUS * 0.8;
+const GROUND_SAMPLE = 0.08;
 const HEAD_Z = 0.6;
+const UP = new THREE.Vector3(0, 1, 0);
+const DOWN = new THREE.Vector3(0, -1, 0);
 
 function dampAngle(current, target, rate, dt) {
   const d = Math.atan2(Math.sin(target - current), Math.cos(target - current));
@@ -113,23 +119,34 @@ export function createDog(context) {
 
   const legGeo = new THREE.CylinderGeometry(0.07, 0.06, LEG_LENGTH, 16);
   const sockGeo = new THREE.CylinderGeometry(0.066, 0.063, 0.2, 16);
-  const pawGeo = sph(0.085, 16, 12);
+  const pawGeo = sph(PAW_RADIUS, 16, 12);
+  const pawShape = placed(pawGeo, [0, 0, 0], [1, 0.8, 1.25]);
+  const sockShape = placed(sockGeo, [0, -LEG_LENGTH + 0.1, 0]);
   const legs = [];
   for (const [sx, sz] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
-    const pv = pivot(root, sx * 0.16, -0.12, sz * 0.3);
-    bake(pv, [placed(legGeo, [0, -LEG_LENGTH / 2, 0])], black);
-    bake(pv, [
-      placed(sockGeo, [0, -LEG_LENGTH + 0.1, 0]),
-      placed(pawGeo, [0, -LEG_LENGTH, 0], [1, 0.8, 1.25]),
-    ], white);
+    const hip = pivot(root, sx * 0.16, -0.12, sz * 0.3);
+    bake(hip, [placed(legGeo, [0, -LEG_LENGTH / 2, 0])], black);
+    bake(hip, [sockShape], white);
+    const paw = bake(group, [pawShape], white);
     // 对角步态：左前与右后同相
-    legs.push({ pivot: pv, front: sz > 0, sign: -sx * sz });
+    legs.push({
+      hip, paw, restZ: sz * 0.43, airAngle: sz > 0 ? -0.55 : 0.5,
+      phaseOffset: sx === sz ? 0.5 : 0, step: createFootstep(),
+    });
   }
 
   group.position.set(0, HIP_HEIGHT, 0);
   scene.add(group);
 
   const velocity = new THREE.Vector3();
+  const lastPosition = group.position.clone();
+  const contact = new THREE.Vector3();
+  const normal = new THREE.Vector3();
+  const airPaw = new THREE.Vector3();
+  const legDirection = new THREE.Vector3();
+  const groupToRoot = new THREE.Matrix4();
+  const worldToGroup = new THREE.Matrix4();
+  const heightAt = (x, z) => context.terrain?.getHeightAt(x, z) ?? 0;
   let yaw = 0;
   let onGround = true;
   let coyoteLeft = 0;
@@ -149,8 +166,13 @@ export function createDog(context) {
     velocity,
 
     update(dt) {
-      const { input, events, terrain } = context;
+      const { input, events } = context;
       const p = group.position;
+      const wasOnGround = onGround;
+      if (!p.equals(lastPosition)) {
+        for (const { step } of legs) step.mode = 'reset';
+        phase = 0;
+      }
 
       // 移动方向相对相机偏航
       const camYaw = context.dogCamera ? context.dogCamera.yaw : 0;
@@ -194,7 +216,7 @@ export function createDog(context) {
       p.x += velocity.x * dt;
       p.z += velocity.z * dt;
 
-      const groundY = (terrain ? terrain.getHeightAt(p.x, p.z) : 0) + HIP_HEIGHT;
+      const groundY = heightAt(p.x, p.z) + HIP_HEIGHT;
       if (onGround && velocity.y <= 0) {
         p.y = groundY;
         velocity.y = 0;
@@ -227,21 +249,14 @@ export function createDog(context) {
       // 程序化动画
       const run = saturate(planarSpeed / MOVE.sprint);
       const walkF = saturate(planarSpeed / MOVE.walk);
-      if (onGround && planarSpeed > 0.5) {
-        phase += (planarSpeed * dt) / (sprinting ? MOVE.stride.sprint : MOVE.stride.walk);
-      } else {
-        phase = damp(phase, Math.round(phase), 8, dt);
+      const stride = lerp(MOVE.stride.walk, MOVE.stride.sprint,
+        saturate((planarSpeed - MOVE.walk) / (MOVE.sprint - MOVE.walk)));
+      if (onGround) {
+        phase = wasOnGround && planarSpeed >= 0.1 ? (phase + planarSpeed * dt / stride) % 1 : 0;
       }
-
-      const amp = Math.min(0.95, planarSpeed * 0.14);
-      const swing = Math.sin(phase * Math.PI * 2) * amp;
       airBlend = damp(airBlend, onGround ? 0 : 1, 14, dt);
-      for (const leg of legs) {
-        const airPose = leg.front ? -0.55 : 0.5;
-        leg.pivot.rotation.x = lerp(swing * leg.sign, airPose, airBlend);
-      }
 
-      const bob = Math.abs(Math.sin(phase * Math.PI * 2)) * 0.045 * walkF;
+      const bob = onGround ? Math.abs(Math.sin(phase * Math.PI * 2)) * 0.045 * walkF : 0;
       squash = damp(squash, 0, 10, dt);
       root.position.y = bob - squash * 0.12;
       root.scale.set(1 + squash * 0.3, 1 - squash, 1 + squash * 0.3);
@@ -249,6 +264,50 @@ export function createDog(context) {
       const pitchTarget = onGround ? (sprinting ? 0.12 : 0) : -clamp(velocity.y * 0.05, -0.35, 0.35);
       pitch = damp(pitch, pitchTarget, 8, dt);
       root.rotation.x = pitch;
+
+      // 支撑脚保持落点，另一对脚抬起向前摆。
+      const stepBlend = saturate(planarSpeed / 2);
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+      root.updateWorldMatrix(true, false);
+      groupToRoot.copy(root.matrix).invert();
+      worldToGroup.copy(group.matrixWorld).invert();
+      for (const { hip, paw, restZ, airAngle, phaseOffset, step } of legs) {
+        const cycle = (phase + phaseOffset) % 1;
+        paw.position.set(hip.position.x, 0, restZ);
+        if (onGround) {
+          contact.copy(paw.position).applyMatrix4(group.matrixWorld);
+          const lift = updateFootstep(step, contact, velocity, cycle, stride * stepBlend,
+            lerp(0.11, 0.18, run) * stepBlend, dt);
+          const { x, z } = step.position;
+          const floor = heightAt(x, z);
+          const slopeX = heightAt(x + cosY * GROUND_SAMPLE, z - sinY * GROUND_SAMPLE) - floor;
+          const slopeZ = heightAt(x + sinY * GROUND_SAMPLE, z + cosY * GROUND_SAMPLE) - floor;
+          normal.set(-slopeX, GROUND_SAMPLE, -slopeZ).normalize();
+          paw.position.set(x, floor + lift, z).applyMatrix4(worldToGroup).addScaledVector(normal, PAW_HEIGHT);
+          paw.quaternion.setFromUnitVectors(UP, normal);
+        } else {
+          paw.position.y = PAW_HEIGHT - HIP_HEIGHT;
+          const legLength = LEG_LENGTH - airBlend * 0.07;
+          airPaw.set(hip.position.x, hip.position.y - Math.cos(airAngle) * legLength,
+            hip.position.z - Math.sin(airAngle) * legLength).applyMatrix4(root.matrix);
+          if (step.mode !== 'air') {
+            step.takeoff.copy(paw.position);
+            if (step.mode !== 'reset') step.takeoff.copy(step.position).applyMatrix4(worldToGroup);
+          }
+          contact.copy(step.takeoff).lerp(airPaw, airBlend).applyMatrix4(group.matrixWorld);
+          contact.y = Math.max(contact.y, heightAt(contact.x, contact.z) + PAW_HEIGHT);
+          paw.position.copy(contact).applyMatrix4(worldToGroup);
+          paw.quaternion.identity();
+          step.position.copy(contact);
+          step.mode = 'air';
+        }
+
+        // 从髋部指向脚掌，身体俯仰和落地压缩时脚掌仍能保持接地。
+        legDirection.copy(paw.position).applyMatrix4(groupToRoot).sub(hip.position);
+        hip.scale.y = legDirection.length() / LEG_LENGTH;
+        hip.quaternion.setFromUnitVectors(DOWN, legDirection.normalize());
+      }
+      lastPosition.copy(p);
 
       tailT += dt * (moving ? 14 : 7);
       tailLift = damp(tailLift, sprinting ? 0.25 : 0.7, 6, dt);

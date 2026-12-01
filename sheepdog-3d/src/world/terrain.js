@@ -1,14 +1,14 @@
 import * as THREE from 'three';
-import { createToonMaterial } from '../render/toon-material.js';
-import { getTextureSet } from '../render/textures.js';
+import { createWeatherMaterial } from '../render/base-material.js';
+import { registerMaterial } from '../weather/weather.js';
 import { smoothstep, lerp } from '../core/math.js';
+import { createGrazingMap, sampleMeadowColor } from './meadow.js';
+import { createMeadowCover } from './meadow-cover.js';
+import { FIELD_WIDTH as WIDTH, FIELD_DEPTH as DEPTH, FIELD_BOUNDS } from './field.js';
 
-const WIDTH  = 96;
-const DEPTH  = 62;
 const SEGS_X = 192;
 const SEGS_Z = 124;
 const AMPLITUDE = 0.55;
-const GRASS_TILE = 4;
 
 // [x, z, 全平半径, 过渡外径]：圈门与犬出生点压平，栅栏柱贴地
 const FLAT_ZONES = [
@@ -18,6 +18,9 @@ const FLAT_ZONES = [
 
 export function createTerrain(context) {
   const { scene } = context;
+  const bounds = FIELD_BOUNDS;
+  const grazing = createGrazingMap(bounds);
+  const cover = createMeadowCover(bounds);
   // fork 隔离：地形消耗的 rng 序列不影响羊群等后续模块
   const rng = context.rng.fork();
   const phase = Array.from({ length: 5 }, () => rng() * Math.PI * 2);
@@ -48,14 +51,72 @@ export function createTerrain(context) {
   pos.needsUpdate = true;
   geo.computeVertexNormals();
 
-  const uv = geo.attributes.uv;
-  for (let i = 0; i < uv.count; i++) {
-    uv.setXY(i, uv.getX(i) * (WIDTH / GRASS_TILE), uv.getY(i) * (DEPTH / GRASS_TILE));
+  const colors = new Float32Array(pos.count * 3);
+  const color = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    sampleMeadowColor(pos.getX(i), pos.getZ(i), color).toArray(colors, i * 3);
   }
-  uv.needsUpdate = true;
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-  const grass = getTextureSet('grass', 512, context.renderer.capabilities.getMaxAnisotropy());
-  const mesh = new THREE.Mesh(geo, createToonMaterial(0xffffff, { map: grass.albedo, normalMap: grass.normal }));
+  const material = createWeatherMaterial('grass', { roughness: 0.96, wetSpecular: 0.12 });
+  material.vertexColors = true;
+  const applyWeather = material.onBeforeCompile;
+  material.onBeforeCompile = (shader) => {
+    applyWeather(shader);
+    shader.uniforms.uGrazing = { value: grazing.texture };
+    shader.uniforms.uStaticCover = { value: cover.texture };
+    shader.uniforms.uMeadowRect = { value: grazing.rect };
+    shader.uniforms.uSoilColor = { value: new THREE.Color('#644c35') };
+    shader.uniforms.uMeadowOutlineMask = context.render?.outlineMask ?? { value: 0 };
+    shader.vertexShader = `varying vec2 vMeadowPosition;\n${shader.vertexShader}`.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\nvMeadowPosition = (modelMatrix * vec4(transformed, 1.0)).xz;'
+    );
+    shader.fragmentShader = `
+      uniform sampler2D uGrazing;
+      uniform sampler2D uStaticCover;
+      uniform vec4 uMeadowRect;
+      uniform vec3 uSoilColor;
+      uniform float uMeadowOutlineMask;
+      varying vec2 vMeadowPosition;
+
+      float groundHash(vec2 p) {
+        vec3 q = fract(vec3(p.xyx) * 0.1031);
+        q += dot(q, q.yzx + 33.33);
+        return fract((q.x + q.y) * q.z);
+      }
+
+      float groundNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(groundHash(i), groundHash(i + vec2(1.0, 0.0)), f.x),
+                   mix(groundHash(i + vec2(0.0, 1.0)), groundHash(i + 1.0), f.x), f.y);
+      }
+
+      ${shader.fragmentShader}
+    `
+      .replace('#include <color_fragment>', `
+        #include <color_fragment>
+        vec2 surfaceUv = (vMeadowPosition - uMeadowRect.xy) / uMeadowRect.zw;
+        float remainingGrass = texture2D(uGrazing, surfaceUv).r;
+        float covered = texture2D(uStaticCover, surfaceUv).r;
+        vec3 stubble = diffuseColor.rgb * vec3(0.57, 0.79, 0.68);
+        vec3 turf = mix(stubble, diffuseColor.rgb, smoothstep(0.12, 0.9, remainingGrass));
+        // 厘米级的草根和泥土间隙。像素覆盖不了细节时只保留草地综合色。
+        vec2 grain = vMeadowPosition * 8.0;
+        float flecks = groundNoise(grain + groundNoise(vMeadowPosition * 2.3));
+        float footprint = max(length(dFdx(grain)), length(dFdy(grain)));
+        float exposedSoil = smoothstep(0.68, 0.94, flecks) * 0.84;
+        vec3 groundDetail = mix(turf * mix(0.86, 1.08, flecks), uSoilColor, exposedSoil);
+        float grainDetail = 1.0 - smoothstep(0.35, 1.2, footprint);
+        vec3 soil = uSoilColor * (1.0 + (flecks - 0.5) * 0.32 * grainDetail);
+        diffuseColor.rgb = mix(mix(turf, groundDetail, grainDetail), soil, smoothstep(0.02, 0.62, covered));
+      `)
+      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a = 1.0 - uMeadowOutlineMask;');
+  };
+  registerMaterial(material);
+  const mesh = new THREE.Mesh(geo, material);
   mesh.receiveShadow = true;
   scene.add(mesh);
 
@@ -64,10 +125,10 @@ export function createTerrain(context) {
 
   // bilinear sample of terrain height at world (x, z)
   function getHeightAt(wx, wz) {
-    const fx = THREE.MathUtils.clamp(((wx + WIDTH / 2) / WIDTH) * (cols - 1), 0, cols - 2);
-    const fz = THREE.MathUtils.clamp(((wz + DEPTH / 2) / DEPTH) * (rows - 1), 0, rows - 2);
-    const ix = Math.floor(fx);
-    const iz = Math.floor(fz);
+    const fx = THREE.MathUtils.clamp((wx - bounds.minX) / WIDTH * (cols - 1), 0, cols - 1);
+    const fz = THREE.MathUtils.clamp((wz - bounds.minZ) / DEPTH * (rows - 1), 0, rows - 1);
+    const ix = Math.min(cols - 2, Math.floor(fx));
+    const iz = Math.min(rows - 2, Math.floor(fz));
     const tx = fx - ix;
     const tz = fz - iz;
 
@@ -86,7 +147,9 @@ export function createTerrain(context) {
     mesh,
     width: WIDTH,
     depth: DEPTH,
-    bounds: { minX: -WIDTH / 2, maxX: WIDTH / 2, minZ: -DEPTH / 2, maxZ: DEPTH / 2 },
+    bounds,
+    grazing,
+    cover,
     getHeightAt,
     rebuild(heightData) {
       for (let i = 0; i < pos.count; i++) {

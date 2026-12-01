@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createSheepModel, generateVariant } from './sheep-model.js';
 import { updateSheepAI } from './sheep-ai.js';
+import { updateSheepAnimation } from './sheep-animation.js';
 
 const DEFAULT_SPAWN = [
   { pos: [10, 10], personality: 'normal' },
@@ -20,6 +21,7 @@ const DEFAULT_SPAWN = [
 export function createSheepManager(context, spawnList) {
   const { scene, weather } = context;
   const list = [];
+  const mouthPosition = new THREE.Vector3();
 
   function spawn(pos, personality = 'normal') {
     const rng     = context.rng.fork();
@@ -59,18 +61,28 @@ export function createSheepManager(context, spawnList) {
     spawn,
 
     update(dt) {
+      const terrain = context.terrain;
+      const grazing = terrain?.grazing;
+      const state = context.flow?.state ?? 'playing';
+      const canGraze = state === 'playing' && !context.levelSelect?.overlay.isConnected;
       for (const sheep of list) {
-        if (sheep.state === 'penned') continue;
+        if (sheep.state !== 'penned') {
+          sheep.prevPosition.copy(sheep.position);
+          updateSheepAI(sheep, context, dt);
 
-        sheep.prevPosition.copy(sheep.position);
-        updateSheepAI(sheep, context, dt);
-
-        if (context.pen && context.pen.hasCrossed(sheep.position, sheep.prevPosition)) {
-          sheep.state = 'penned';
-          sheep.velocity.set(0, 0, 0);
-          context.events.emit('sheep:penned', { id: sheep.id });
+          if (context.pen && context.pen.hasCrossed(sheep.position, sheep.prevPosition)) {
+            sheep.state = 'penned';
+            sheep.velocity.set(0, 0, 0);
+            context.events.emit('sheep:penned', { id: sheep.id });
+          }
+        }
+        const bite = updateSheepAnimation(sheep, terrain, dt);
+        if (bite && grazing && canGraze) {
+          sheep.model.userData.mouth.getWorldPosition(mouthPosition);
+          grazing.bite(mouthPosition.x, mouthPosition.z);
         }
       }
+      grazing?.flush();
     }
   };
 }

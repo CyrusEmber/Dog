@@ -3,6 +3,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 import { createWeatherMaterial } from '../render/base-material.js';
 import { createWoolNormalMap, addRimLightToMaterial, addSSSToMaterial } from '../render/material-enhancements.js';
 import { applySheepFur } from '../render/shell-fur.js';
+import { createFootstep } from './footstep.js';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -39,6 +40,10 @@ function fluff(radius, detail, amp) {
 }
 
 const LEGS = [[-0.16, 0.18], [0.16, 0.18], [-0.16, -0.17], [0.16, -0.17]];
+const HEAD_ORIGIN = [0, 0.53, 0.32];
+export const UPPER_LEG_LENGTH = 0.2125;
+export const LOWER_LEG_LENGTH = 0.1275;
+export const HOOF_HEIGHT = 0.062 * 0.55;
 
 function buildGeometries() {
   const body = fluff(0.34, 4, 0.1);
@@ -57,7 +62,6 @@ function buildGeometries() {
     const s = 0.9 + 0.3 * Math.abs(Math.sin(i * 1.7));
     wool.push(placed(puff, [px, py, pz], [s, s, s], [i, i * 0.7, 0]));
   }
-  wool.push(placed(fluff(0.16, 3, 0.15), [0, 0.74, 0.4], [1, 0.8, 1]));
   wool.push(placed(puff, [0, 0.48, -0.46], [0.7, 0.7, 0.7]));
 
   const skin = [
@@ -66,7 +70,7 @@ function buildGeometries() {
   ];
   const white = [];
   const pupil = [];
-  const dark = [placed(sph(0.045, 12, 8), [0, 0.47, 0.765], [1.3, 0.75, 0.9])];
+  const nose = placed(sph(0.045, 12, 8), [0, 0.47, 0.765], [1.3, 0.75, 0.9]);
 
   const lid = new THREE.SphereGeometry(0.078, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.36);
   for (const sx of [-1, 1]) {
@@ -77,19 +81,25 @@ function buildGeometries() {
     pupil.push(placed(sph(0.038, 12, 10), [sx * 0.088, 0.555, 0.7]));
   }
 
-  const leg = new THREE.CylinderGeometry(0.05, 0.045, 0.34, 10);
-  const hoof = sph(0.062, 12, 8);
-  for (const [lx, lz] of LEGS) {
-    skin.push(placed(leg, [lx, 0.17, lz]));
-    dark.push(placed(hoof, [lx, 0.025, lz], [1.05, 0.55, 1.15]));
-  }
-
-  return {
-    wool: mergeGeometries(wool),
+  const head = {
+    wool: placed(fluff(0.16, 3, 0.15), [0, 0.74, 0.4], [1, 0.8, 1]),
     skin: mergeGeometries(skin),
     white: mergeGeometries(white),
     pupil: mergeGeometries(pupil),
-    dark: mergeGeometries(dark),
+    dark: nose,
+  };
+  const [hx, hy, hz] = HEAD_ORIGIN;
+  for (const geometry of Object.values(head)) geometry.translate(-hx, -hy, -hz);
+
+  const kneeRadius = 0.047;
+  return {
+    wool: mergeGeometries(wool),
+    head,
+    upperLeg: new THREE.CylinderGeometry(0.05, kneeRadius, UPPER_LEG_LENGTH, 10)
+      .translate(0, -UPPER_LEG_LENGTH / 2, 0),
+    lowerLeg: new THREE.CylinderGeometry(kneeRadius, 0.045, LOWER_LEG_LENGTH, 10)
+      .translate(0, -LOWER_LEG_LENGTH / 2, 0),
+    hoof: placed(sph(0.062, 12, 8), [0, 0, 0], [1.05, 0.55, 1.15]),
   };
 }
 
@@ -123,9 +133,11 @@ export function createSheepModel(variant) {
 
   const group = new THREE.Group();
   const body = new THREE.Group();
+  const torso = new THREE.Group();
   group.add(body);
+  body.add(torso);
   
-  const add = (geo, mat, parent = body) => {
+  const add = (geo, mat, parent) => {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.castShadow = true;
     parent.add(mesh);
@@ -144,33 +156,44 @@ export function createSheepModel(variant) {
   addRimLightToMaterial(woolMat);
   addSSSToMaterial(woolMat);
   
-  // 使用 Shell 毛发替代原始羊毛
   const furGroup = applySheepFur(geos.wool, woolMat, 'medium');
   furGroup.scale.setScalar(1);
   body.add(furGroup);
-  
-  add(geos.skin, mats.skin);
-  add(geos.white, mats.white);
-  add(geos.pupil, mats.pupil);
-  add(geos.dark, mats.dark);
 
-  const legs = [];
-  for (let i = 0; i < 4; i++) {
-    const leg = new THREE.Group();
-    leg.position.set(LEGS[i][0], 0.34, LEGS[i][1]);
-    body.add(leg);
-    legs.push(leg);
-  }
+  const legs = LEGS.map(([x, z]) => {
+    const hip = new THREE.Group();
+    hip.position.set(x, UPPER_LEG_LENGTH + LOWER_LEG_LENGTH, z);
+    body.add(hip);
+    add(geos.upperLeg, mats.skin, hip);
+
+    const knee = new THREE.Group();
+    knee.position.y = -UPPER_LEG_LENGTH;
+    hip.add(knee);
+    add(geos.lowerLeg, mats.skin, knee);
+    const hoof = add(geos.hoof, mats.dark, body);
+    hoof.position.set(x, HOOF_HEIGHT, z);
+    return { hip, knee, hoof, step: createFootstep() };
+  });
   
   const head = new THREE.Group();
-  head.position.set(0, 0.5, 0.52);
-  body.add(head);
+  head.position.set(...HEAD_ORIGIN);
+  torso.add(head);
+  add(geos.head.wool, woolMat, head);
+  add(geos.head.skin, mats.skin, head);
+  add(geos.head.white, mats.white, head);
+  add(geos.head.pupil, mats.pupil, head);
+  add(geos.head.dark, mats.dark, head);
+  const mouth = new THREE.Object3D();
+  mouth.position.set(-HEAD_ORIGIN[0], 0.41 - HEAD_ORIGIN[1], 0.755 - HEAD_ORIGIN[2]);
+  head.add(mouth);
 
   group.scale.setScalar(variant.scale);
   group.userData.materials = [woolMat, mats.skin, mats.white, mats.pupil, mats.dark];
   group.userData.legs = legs;
   group.userData.head = head;
+  group.userData.mouth = mouth;
   group.userData.body = body;
+  group.userData.torso = torso;
   return group;
 }
 

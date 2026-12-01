@@ -1,184 +1,322 @@
-import { getLevelNames, getLevel, exportLevel, importLevel, saveLevel } from './game/level-loader.js';
+import { getLevelNames, getLevel, parseLevel, saveLevel, savePreviewLevel } from './game/level-loader.js';
+import { createRandom } from './core/random.js';
+import { clamp } from './core/math.js';
+import { FIELD_BOUNDS, FIELD_WIDTH, FIELD_DEPTH, gatePosts } from './world/field.js';
+import { defaultProps, fenceLayout, FENCE_POST_RADIUS, makePropParts, PROP_TYPES } from './world/prop-layout.js';
+import { projectHull } from './world/meadow-cover.js';
 
-const FIELD_W = 80;
-const FIELD_H = 80;
-const CANVAS_W = 640;
-const CANVAS_H = 640;
-const SCALE = CANVAS_W / FIELD_W;
+const SCALE = 8;
+const WIDTH = FIELD_WIDTH * SCALE;
+const HEIGHT = FIELD_DEPTH * SCALE;
+const COLORS = { rock: '#9297a6', tree: '#99bc71', hay: '#ebc06c' };
+const SOIL = '#806044';
+const DEFAULT_SIZE = { rock: 0.38, tree: 1, hay: 1 };
 
-function worldToCanvas(wx, wz) {
-  return [(wx + FIELD_W / 2) * SCALE, (wz + FIELD_H / 2) * SCALE];
+function canvasPoint([x, z]) {
+  return [(x - FIELD_BOUNDS.minX) * SCALE, (z - FIELD_BOUNDS.minZ) * SCALE];
 }
 
-function canvasToWorld(cx, cy) {
-  return [cx / SCALE - FIELD_W / 2, cy / SCALE - FIELD_H / 2];
+function snapped(value, step = 0.5) {
+  return Math.round(value / step) * step;
+}
+
+function footprints(layout) {
+  return layout.map(prop => {
+    const path = new Path2D();
+    for (const [, geometry] of makePropParts(prop, 0)) {
+      const points = projectHull(geometry);
+      geometry.dispose();
+      if (!points.length) continue;
+      for (const [i, { x, z }] of points.entries()) {
+        const [cx, cy] = canvasPoint([x, z]);
+        if (i === 0) path.moveTo(cx, cy);
+        else path.lineTo(cx, cy);
+      }
+      path.closePath();
+    }
+    return path;
+  });
+}
+
+function paintSegment(ctx, a, b, stroke) {
+  const [ax, ay] = canvasPoint(a);
+  const [bx, by] = canvasPoint(b);
+  ctx.globalCompositeOperation = stroke.erase ? 'destination-out' : 'source-over';
+  ctx.fillStyle = ctx.strokeStyle = SOIL;
+  ctx.beginPath();
+  if (a === b) {
+    ctx.arc(ax, ay, stroke.radius * SCALE, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.lineWidth = stroke.radius * 2 * SCALE;
+    ctx.lineCap = 'round';
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
 }
 
 export function createEditor(canvas, outputEl) {
   const ctx = canvas.getContext('2d');
-  canvas.width  = CANVAS_W;
-  canvas.height = CANVAS_H;
+  const paintLayer = document.createElement('canvas');
+  paintLayer.width = canvas.width = WIDTH;
+  paintLayer.height = canvas.height = HEIGHT;
+  const paintCtx = paintLayer.getContext('2d');
+  let level = { ...getLevel('default'), sheep: [], seed: 123 };
+  let mode = 'sheep';
+  let radius = 1.2;
+  let size = DEFAULT_SIZE.rock;
+  let yaw = 0;
+  let activeStroke = null;
+  let pointer = null;
+  let cachedLegacyKey = '';
+  let cachedLegacyLayout;
+  let cachedLayout;
+  let cachedFootprints;
 
-  const state = {
-    mode: 'sheep',
-    sheep: [],
-    pen: { pos: [40, 0, -20], width: 3.0, rotation: 90 },
-    dogStart: [0, 0]
-  };
+  function visibleProps() {
+    if (level.props !== undefined) return level.props;
+    const key = JSON.stringify([level.seed, level.sheep.length, level.pen.pos]);
+    if (key !== cachedLegacyKey) {
+      const rng = createRandom(level.seed);
+      // 游戏先为地形和每只羊分出一个随机流，再为道具分流。
+      rng.fork();
+      for (const sheep of level.sheep) rng.fork();
+      cachedLegacyLayout = defaultProps(FIELD_BOUNDS, level.pen.pos, rng.fork());
+      cachedLegacyKey = key;
+    }
+    return cachedLegacyLayout;
+  }
+
+  function propPaths(layout) {
+    if (layout !== cachedLayout) {
+      cachedLayout = layout;
+      cachedFootprints = footprints(layout);
+    }
+    return cachedFootprints;
+  }
+
+  function drawPoint(pos, color, radius) {
+    const [x, y] = canvasPoint(pos);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   function draw() {
-    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.fillStyle = '#547a44';
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.drawImage(paintLayer, 0, 0);
 
-    // field background
-    ctx.fillStyle = '#5a8a3c';
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-    // grid
-    ctx.strokeStyle = 'rgba(255,255,255,0.1)';
-    ctx.lineWidth = 0.5;
-    for (let x = 0; x <= FIELD_W; x += 10) {
-      const cx = x * SCALE;
-      ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, CANVAS_H); ctx.stroke();
-    }
-    for (let z = 0; z <= FIELD_H; z += 10) {
-      const cy = z * SCALE;
-      ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(CANVAS_W, cy); ctx.stroke();
-    }
-
-    // pen
-    const [pcx, pcy] = worldToCanvas(state.pen.pos[0], state.pen.pos[2]);
-    const halfW = (state.pen.width / 2) * SCALE;
-    ctx.save();
-    ctx.translate(pcx, pcy);
-    ctx.rotate((state.pen.rotation * Math.PI) / 180);
-    ctx.strokeStyle = '#f0c040';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(-halfW, -4, halfW * 2, 8);
-    ctx.restore();
-    ctx.fillStyle = '#f0c040';
-    ctx.font = '10px monospace';
-    ctx.fillText('PEN', pcx + 4, pcy - 6);
-
-    // dog start
-    const [dcx, dcy] = worldToCanvas(state.dogStart[0], state.dogStart[1]);
     ctx.beginPath();
-    ctx.arc(dcx, dcy, 7, 0, Math.PI * 2);
-    ctx.fillStyle = '#3399ff';
-    ctx.fill();
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#ffffff2b';
+    ctx.lineWidth = 1;
+    for (let x = -40; x <= 40; x += 10) {
+      const [sx] = canvasPoint([x, 0]);
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, HEIGHT);
+    }
+    for (let z = -30; z <= 30; z += 10) {
+      const [, sy] = canvasPoint([0, z]);
+      ctx.moveTo(0, sy);
+      ctx.lineTo(WIDTH, sy);
+    }
     ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.font = '9px monospace';
-    ctx.fillText('D', dcx - 3, dcy + 3);
 
-    // sheep
-    for (const s of state.sheep) {
-      const [sx, sy] = worldToCanvas(s.pos[0], s.pos[1]);
-      ctx.beginPath();
-      ctx.arc(sx, sy, 5, 0, Math.PI * 2);
-      ctx.fillStyle = '#f5f5f5';
-      ctx.fill();
-      ctx.strokeStyle = '#888';
+    const { posts, rails } = fenceLayout(FIELD_BOUNDS, level.pen.pos);
+    ctx.strokeStyle = '#c6ad80';
+    ctx.beginPath();
+    for (const { x, z, length, yaw } of rails) {
+      const hx = Math.sin(yaw) * length / 2;
+      const hz = Math.cos(yaw) * length / 2;
+      ctx.moveTo(...canvasPoint([x - hx, z - hz]));
+      ctx.lineTo(...canvasPoint([x + hx, z + hz]));
+    }
+    ctx.stroke();
+    for (const post of posts) drawPoint(post, SOIL, FENCE_POST_RADIUS * SCALE + 0.8);
+
+    const layout = visibleProps();
+    const paths = propPaths(layout);
+    for (const [i, prop] of layout.entries()) {
+      ctx.fillStyle = SOIL;
+      ctx.strokeStyle = COLORS[prop.type];
+      ctx.lineWidth = 1.3;
+      ctx.fill(paths[i]);
+      ctx.stroke(paths[i]);
+    }
+
+    const [postA, postB] = gatePosts(level.pen);
+    ctx.strokeStyle = '#f0c040';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(...canvasPoint(postA));
+    ctx.lineTo(...canvasPoint(postB));
+    ctx.stroke();
+    drawPoint(postA, SOIL, 2.4);
+    drawPoint(postB, SOIL, 2.4);
+    drawPoint(level.dogStart, '#60bafa', 6);
+    for (const sheep of level.sheep) drawPoint(sheep.pos, '#fff9ea', 4.5);
+
+    if (pointer && mode === 'soil') {
+      const [x, y] = canvasPoint(pointer);
+      ctx.strokeStyle = '#fff9ea';
       ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(x, y, radius * SCALE, 0, Math.PI * 2);
       ctx.stroke();
     }
-
-    // count
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(4, 4, 120, 18);
-    ctx.fillStyle = '#fff';
-    ctx.font = '11px monospace';
-    ctx.fillText(`sheep: ${state.sheep.length}  mode: ${state.mode}`, 8, 16);
   }
 
-  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  function sync() {
+    if (outputEl) outputEl.value = JSON.stringify(level, null, 2);
+  }
 
-  canvas.addEventListener('mousedown', e => {
+  function redraw() {
+    draw();
+    sync();
+  }
+
+  function restore(snapshot) {
+    level = { ...snapshot, seed: Number.isInteger(snapshot.seed) ? snapshot.seed : 123 };
+    activeStroke = null;
+    paintCtx.clearRect(0, 0, WIDTH, HEIGHT);
+    for (const stroke of level.bareGround) {
+      for (const [i, p] of stroke.points.entries()) paintSegment(paintCtx, stroke.points[Math.max(0, i - 1)], p, stroke);
+    }
+    redraw();
+  }
+
+  function eventPoint(event) {
     const rect = canvas.getBoundingClientRect();
-    const cx = (e.clientX - rect.left) * (CANVAS_W / rect.width);
-    const cy = (e.clientY - rect.top)  * (CANVAS_H / rect.height);
-    const [wx, wz] = canvasToWorld(cx, cy);
+    return [
+      clamp((event.clientX - rect.left - canvas.clientLeft) / canvas.clientWidth, 0, 1) * FIELD_WIDTH + FIELD_BOUNDS.minX,
+      clamp((event.clientY - rect.top - canvas.clientTop) / canvas.clientHeight, 0, 1) * FIELD_DEPTH + FIELD_BOUNDS.minZ
+    ];
+  }
 
-    if (e.button === 2) {
-      // right click: remove nearest sheep
-      if (state.mode === 'sheep') {
-        let best = -1, bestDist = 10;
-        for (let i = 0; i < state.sheep.length; i++) {
-          const [sx, sz] = state.sheep[i].pos;
-          const d = Math.hypot(sx - wx, sz - wz);
-          if (d < bestDist) { bestDist = d; best = i; }
+  function removeProp(pos) {
+    const layout = visibleProps();
+    const paths = propPaths(layout);
+    const [x, y] = canvasPoint(pos);
+    const index = layout.findLastIndex((prop, i) => prop.type === mode &&
+      (ctx.isPointInPath(paths[i], x, y) || Math.hypot(prop.pos[0] - pos[0], prop.pos[1] - pos[1]) < 0.38));
+    if (index >= 0) level.props = layout.filter((_, i) => i !== index);
+  }
+
+  function freezeProps() {
+    level.props ??= visibleProps();
+  }
+
+  canvas.addEventListener('contextmenu', event => event.preventDefault());
+  canvas.addEventListener('pointerdown', event => {
+    if (event.button !== 0 && event.button !== 2) return;
+    const pos = eventPoint(event);
+    const rightClick = event.button === 2;
+    const spot = pos.map(value => snapped(value));
+    if (mode === 'soil') {
+      if (activeStroke) return;
+      activeStroke = { radius, erase: rightClick, points: [pos] };
+      level.bareGround.push(activeStroke);
+      canvas.setPointerCapture(event.pointerId);
+      paintSegment(paintCtx, pos, pos, activeStroke);
+    } else if (PROP_TYPES.includes(mode)) {
+      if (rightClick) removeProp(pos);
+      else level.props = [...visibleProps(), { type: mode, pos: spot, size, yaw }];
+    } else if (mode === 'sheep') {
+      if (rightClick) {
+        let nearest = -1;
+        let gap = 1.5;
+        for (const [i, sheep] of level.sheep.entries()) {
+          const distance = Math.hypot(pos[0] - sheep.pos[0], pos[1] - sheep.pos[1]);
+          if (distance < gap) {
+            nearest = i;
+            gap = distance;
+          }
         }
-        if (best >= 0) state.sheep.splice(best, 1);
+        if (nearest >= 0) {
+          freezeProps();
+          level.sheep.splice(nearest, 1);
+        }
+      } else if (level.sheep.length < 12) {
+        freezeProps();
+        level.sheep.push({ pos: spot, personality: 'normal' });
       }
-    } else {
-      if (state.mode === 'sheep') {
-        if (state.sheep.length < 12) {
-          state.sheep.push({ pos: [Math.round(wx * 2) / 2, Math.round(wz * 2) / 2], personality: 'normal' });
-        }
-      } else if (state.mode === 'pen') {
-        state.pen.pos = [Math.round(wx), 0, Math.round(wz)];
-      } else if (state.mode === 'dog') {
-        state.dogStart = [Math.round(wx * 2) / 2, Math.round(wz * 2) / 2];
+    } else if (!rightClick && mode === 'pen') {
+      freezeProps();
+      level.pen.pos = [spot[0], 0, spot[1]];
+    } else if (!rightClick && mode === 'dog') {
+      level.dogStart = spot;
+    }
+    redraw();
+  });
+
+  canvas.addEventListener('pointermove', event => {
+    pointer = eventPoint(event);
+    if (activeStroke && canvas.hasPointerCapture(event.pointerId)) {
+      const last = activeStroke.points.at(-1);
+      if (Math.hypot(pointer[0] - last[0], pointer[1] - last[1]) >= 0.12) {
+        activeStroke.points.push(pointer);
+        paintSegment(paintCtx, last, pointer, activeStroke);
       }
     }
     draw();
-    sync();
   });
 
-  function sync() {
-    if (outputEl) outputEl.value = JSON.stringify(getLevelData(), null, 2);
-  }
-
-  function getLevelData() {
-    return {
-      sheep:    state.sheep,
-      pen:      state.pen,
-      dogStart: state.dogStart
-    };
-  }
-
-  function setMode(m) {
-    state.mode = m;
-    draw();
-  }
-
-  function clear() {
-    state.sheep = [];
-    draw();
+  canvas.addEventListener('pointerup', event => {
+    if (!activeStroke || !canvas.hasPointerCapture(event.pointerId)) return;
+    const end = eventPoint(event);
+    const last = activeStroke.points.at(-1);
+    if (end[0] !== last[0] || end[1] !== last[1]) {
+      activeStroke.points.push(end);
+      paintSegment(paintCtx, last, end, activeStroke);
+    }
+    activeStroke = null;
+    redraw();
+  });
+  canvas.addEventListener('lostpointercapture', () => {
+    activeStroke = null;
     sync();
-  }
-
-  function saveAs(name) {
-    if (!name) return;
-    saveLevel(name, getLevelData());
-    console.log(`Saved level "${name}"`);
-  }
-
-  function loadFrom(name) {
-    const data = getLevel(name);
-    if (!data) return;
-    state.sheep    = (data.sheep    || []).map(s => ({ ...s, pos: [...s.pos] }));
-    state.pen      = data.pen      ? { ...data.pen, pos: [...data.pen.pos] } : state.pen;
-    state.dogStart = data.dogStart ? [...data.dogStart] : [0, 0];
+  });
+  canvas.addEventListener('pointerleave', () => {
+    pointer = null;
     draw();
-    sync();
-  }
+  });
 
-  function importFromJson(json) {
-    const ok = importLevel('__import__', json);
-    if (ok) loadFrom('__import__');
-  }
+  restore(level);
 
-  function setPenProp(key, value) {
-    if (key === 'width')    state.pen.width    = parseFloat(value) || 3.0;
-    if (key === 'rotation') state.pen.rotation = parseFloat(value) || 90;
-    draw();
-    sync();
-  }
-
-  draw();
-  sync();
-
-  return { setMode, clear, saveAs, loadFrom, importFromJson, setPenProp, getLevelData, getLevelNames };
+  return {
+    setMode(value) {
+      mode = value;
+      if (PROP_TYPES.includes(value)) size = DEFAULT_SIZE[value];
+      draw();
+      return size;
+    },
+    setBrushRadius(value) { if (Number.isFinite(value)) radius = clamp(value, 0.25, 12); },
+    setPropSize(value) { if (Number.isFinite(value)) size = clamp(value, 0.05, 12); },
+    setPropYaw(degrees) { if (Number.isFinite(degrees)) yaw = degrees * Math.PI / 180; },
+    setPenProp(key, value) {
+      if (!Number.isFinite(value) || (key === 'width' && value <= 0)) return;
+      level.pen[key] = value;
+      redraw();
+    },
+    clear() { if (level.sheep.length) freezeProps(); level.sheep = []; redraw(); },
+    clearProps() { level.props = []; redraw(); },
+    clearPaint() { restore({ ...level, bareGround: [] }); },
+    getLevelData() { return structuredClone(level); },
+    getLevelNames,
+    saveAs(name) { saveLevel(name, level); },
+    loadFrom(name) {
+      const data = getLevel(name);
+      if (data) restore(data);
+    },
+    importFromJson(json) { restore(parseLevel(json)); },
+    preview() {
+      savePreviewLevel(level);
+      const url = new URL('./', location.href);
+      url.searchParams.set('preview', '1');
+      if (!window.open(url.href, '_blank')) throw new Error('浏览器拦截了游戏预览窗口');
+    }
+  };
 }

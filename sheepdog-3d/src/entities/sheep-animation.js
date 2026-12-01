@@ -1,58 +1,89 @@
-import { damp } from '../core/math.js';
+import { Matrix4, Quaternion, Vector3 } from 'three';
+import { clamp, damp, lerp, saturate } from '../core/math.js';
+import { updateFootstep } from './footstep.js';
+import { HOOF_HEIGHT, UPPER_LEG_LENGTH, LOWER_LEG_LENGTH } from './sheep-model.js';
 
-export function updateSheepAnimation(sheep, dt) {
+const BARK_JUMP_DURATION = 0.15;
+const GRAZE_PERIOD = 0.88;
+const DOWN = new Vector3(0, -1, 0);
+const X_AXIS = new Vector3(1, 0, 0);
+const rest = new Vector3();
+const direction = new Vector3();
+const worldToBody = new Matrix4();
+const hipBend = new Quaternion();
+
+export function updateSheepAnimation(sheep, terrain, dt) {
   const model = sheep.model;
-  const legs = model.userData.legs;
-  const head = model.userData.head;
-  const body = model.userData.body;
+  const { legs, head, body, torso } = model.userData;
   
-  if (!legs || !head || !body) return;
+  const { x, z } = sheep.velocity;
+  const speed = Math.hypot(x, z);
+  const moving = speed > 0.1;
   
-  const speed = sheep.velocity.length();
-  sheep.animTime = (sheep.animTime || 0) + dt * speed * 3;
+  // 转弯时头部朝移动方向先转，身体随后跟上。
+  let headYaw = 0;
+  if (moving) {
+    const turn = Math.atan2(x, z) - model.rotation.y;
+    const yawDelta = Math.atan2(Math.sin(turn), Math.cos(turn));
+    const bodyTurn = damp(0, yawDelta, 8, dt);
+    model.rotation.y += bodyTurn;
+    headYaw = clamp(yawDelta - bodyTurn, -0.45, 0.45);
+  }
+  head.rotation.y = damp(head.rotation.y, headYaw, 14, dt);
   
-  // 四腿摆动
-  if (speed > 0.1) {
-    for (let i = 0; i < 4; i++) {
-      const offset = i % 2 === 0 ? 0 : Math.PI;
-      legs[i].rotation.x = Math.sin(sheep.animTime * 2.5 + offset) * 0.4 * Math.min(speed / 3, 1);
+  const grazing = sheep.state === 'graze' && !moving;
+  const previousGrazeTime = sheep.grazeTime ?? 0;
+  sheep.grazeTime = grazing ? previousGrazeTime + dt : 0;
+  const cycle = sheep.grazeTime / GRAZE_PERIOD;
+  const headPitch = grazing ? 0.97 - 0.13 * Math.cos(cycle * Math.PI * 2) : 0;
+  head.rotation.x = damp(head.rotation.x, headPitch, 8, dt);
+
+  const crouchTarget = sheep.state === 'flee' ? -0.08 : 0;
+  torso.position.y = damp(torso.position.y, crouchTarget, 10, dt);
+  sheep.barkJump = Math.max(0, (sheep.barkJump ?? 0) - dt);
+  body.position.y = Math.sin(sheep.barkJump / BARK_JUMP_DURATION * Math.PI) * 0.12;
+
+  const stride = lerp(0.54, 0.72, saturate((speed - 2) / 4));
+  const stepBlend = saturate(speed);
+  const jumping = sheep.barkJump > 0;
+  sheep.gaitPhase = jumping || !moving ? 0 : ((sheep.gaitPhase ?? 0) + speed * dt / stride) % 1;
+  body.updateWorldMatrix(true, false);
+  worldToBody.copy(body.matrixWorld).invert();
+  for (const [i, { hip, knee, hoof, step }] of legs.entries()) {
+    if (jumping) {
+      step.position.copy(hoof.position).applyMatrix4(body.matrixWorld);
+      step.mode = 'air';
+      continue;
     }
-  } else {
-    for (let i = 0; i < 4; i++) {
-      legs[i].rotation.x = damp(legs[i].rotation.x, 0, 8, dt);
-    }
+
+    const front = i < 2;
+    const cycle = (sheep.gaitPhase + (i === 0 || i === 3 ? 0 : 0.5)) % 1;
+    rest.set(hip.position.x, 0, hip.position.z + (front ? 0.065 : -0.065)).applyMatrix4(body.matrixWorld);
+    const lift = updateFootstep(step, rest, sheep.velocity, cycle, stride * stepBlend, 0.075 * stepBlend, dt);
+    const { x, z } = step.position;
+    const ground = terrain?.getHeightAt(x, z) ?? 0;
+    hoof.position.set(x, ground, z).applyMatrix4(worldToBody);
+    hoof.position.y += HOOF_HEIGHT + lift;
+
+    // 用两段腿连接髋与蹄，支撑和抬蹄时都保留膝关节。
+    direction.copy(hoof.position).sub(hip.position);
+    const distance = Math.max(direction.length(), 0.001);
+    const scale = Math.max(1, (distance + 0.001) / (UPPER_LEG_LENGTH + LOWER_LEG_LENGTH));
+    const upper = UPPER_LEG_LENGTH * scale;
+    const lower = LOWER_LEG_LENGTH * scale;
+    const angleAtHip = Math.acos(clamp((upper ** 2 + distance ** 2 - lower ** 2) / (2 * upper * distance), -1, 1));
+    const angleAtKnee = Math.acos(clamp((upper ** 2 + lower ** 2 - distance ** 2) / (2 * upper * lower), -1, 1));
+    const bend = front ? 1 : -1;
+    hip.scale.setScalar(scale);
+    hip.quaternion.setFromUnitVectors(DOWN, direction.normalize())
+      .multiply(hipBend.setFromAxisAngle(X_AXIS, -bend * angleAtHip));
+    knee.rotation.x = bend * (Math.PI - angleAtKnee);
   }
-  
-  // 头部跟随移动方向
-  if (speed > 0.1) {
-    const targetYaw = Math.atan2(sheep.velocity.x, sheep.velocity.z) - model.rotation.y;
-    head.rotation.y = damp(head.rotation.y, targetYaw * 0.3, 8, dt);
-  } else {
-    head.rotation.y = damp(head.rotation.y, 0, 5, dt);
-  }
-  
-  // 状态动画
-  if (sheep.state === 'flee') {
-    // 惊逃下蹲
-    body.position.y = damp(body.position.y, -0.08, 10, dt);
-  } else if (sheep.state === 'graze') {
-    // 吃草低头（只在 graze 状态累加时间）
-    sheep.grazeTime = (sheep.grazeTime || 0) + dt;
-    head.rotation.x = Math.sin(sheep.grazeTime * 0.5) * 0.3 - 0.4;
-  } else {
-    body.position.y = damp(body.position.y, 0, 8, dt);
-    head.rotation.x = damp(head.rotation.x, 0, 6, dt);
-  }
-  
-  // 吠叫惊跳
-  if (sheep.barkJump && sheep.barkJump > 0) {
-    sheep.barkJump -= dt;
-    const t = Math.max(0, sheep.barkJump) / 0.15;
-    body.position.y = Math.sin(t * Math.PI) * 0.12;
-  }
+  // 每个低头周期最深处咬一次，离开吃草状态立即取消下一口。
+  return grazing && Math.floor(cycle + 0.5) > Math.floor(previousGrazeTime / GRAZE_PERIOD + 0.5);
 }
 
 export function triggerBarkJump(sheep) {
-  sheep.barkJump = 0.15;
+  sheep.barkJump = BARK_JUMP_DURATION;
   sheep.grazeTime = 0;
 }
