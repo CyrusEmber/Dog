@@ -1,69 +1,118 @@
-import * as THREE from 'three';
-import { createToonMaterial } from '../render/toon-material.js';
-import { getTextureSet } from '../render/textures.js';
-import { gatePosts } from './field.js';
+import { Vector3 } from 'three';
+import { clamp, lerp } from '../core/math.js';
+import { createPenLayout, createStoneWallLayout } from './enclosure-layout.js';
+import { renderPen } from './enclosure-visuals.js';
 
 export function createPen(context, config = {}) {
-  const { scene, params } = context;
+  const bounds = context.terrain?.bounds;
+  const layout = createPenLayout(config, bounds, context.sheep?.list.length);
+  const stone = createStoneWallLayout(bounds);
+  const gatePosts = layout.posts.filter(post => post.gate).map(({ x, z }) =>
+    ({ x1: x, x2: x, z1: z, z2: z, thickness: 0.31 }));
+  const barriers = [...layout.segments, ...gatePosts, ...stone.segments];
+  const gap = layout.width / 2;
+  if (context.scene && context.terrain) renderPen(context, layout);
+  const [insideX, insideZ] = layout.toWorld(0, 1);
 
-  const px       = config.pos?.[0] ?? 40;
-  const py       = config.pos?.[1] ?? 0;
-  const pz       = config.pos?.[2] ?? -20;
-  const width    = config.width    ?? 3.0;
-  const rotation = ((config.rotation ?? 90) * Math.PI) / 180;
-
-  if (params.debug) {
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(width, 2, 0.5),
-      new THREE.MeshStandardMaterial({ color: 0x00ff00, transparent: true, opacity: 0.35 })
-    );
-    mesh.position.set(px, py + 1, pz);
-    mesh.rotation.y = rotation;
-    scene.add(mesh);
+  function cutAtGate(from, to) {
+    const [x1, z1] = layout.toLocal(from.x, from.z);
+    const [x2, z2] = layout.toLocal(to.x, to.z);
+    if ((z1 < 0) === (z2 < 0)) return null;
+    return { x: lerp(x1, x2, -z1 / (z2 - z1)), entering: z1 < 0 };
   }
-
-  // gate posts
-  const wood = getTextureSet('wood', 512, context.renderer.capabilities.getMaxAnisotropy());
-  const postMat = createToonMaterial(0xffffff, { map: wood.albedo, normalMap: wood.normal });
-  const postGeo = new THREE.CylinderGeometry(0.1, 0.1, 2.0, 8);
-  for (const [x, z] of gatePosts({ pos: [px, py, pz], width, rotation: config.rotation ?? 90 })) {
-    const post = new THREE.Mesh(postGeo, postMat);
-    post.position.set(x, py + 1, z);
-    post.castShadow = true;
-    post.receiveShadow = true;
-    scene.add(post);
-    context.terrain.cover.stamp(postGeo, post.position.x, post.position.z);
-  }
-
-  const penPos    = new THREE.Vector3(px, py, pz);
-  const invMatrix = new THREE.Matrix4()
-    .makeRotationY(rotation)
-    .setPosition(px, py, pz)
-    .invert();
-  const roamStart = new THREE.Vector3();
-  const roamEnd = new THREE.Vector3();
 
   return {
-    position: penPos,
+    layout,
+    barriers,
+    position: new Vector3(...layout.position),
+    forward: [insideX - layout.position[0], insideZ - layout.position[2]],
 
     blocksRoaming(from, to) {
-      const start = roamStart.copy(from).applyMatrix4(invMatrix);
-      const end = roamEnd.copy(to).applyMatrix4(invMatrix);
-      const halfWidth = width / 2 + 0.6;
-      if (start.z === 0 && end.z < 0) return false;
-      if (start.z * end.z > 0) return false;
-      if (start.z === end.z) {
-        return Math.min(start.x, end.x) <= halfWidth && Math.max(start.x, end.x) >= -halfWidth;
-      }
-      const crossX = start.x + (end.x - start.x) * (-start.z / (end.z - start.z));
-      return Math.abs(crossX) <= halfWidth;
+      const crossing = cutAtGate(from, to);
+      return crossing !== null && Math.abs(crossing.x) <= gap + 0.6;
     },
 
-    hasCrossed(sheepPos, prevPos) {
-      const local     = sheepPos.clone().applyMatrix4(invMatrix);
-      const prevLocal = prevPos.clone().applyMatrix4(invMatrix);
-      return prevLocal.z < 0 && local.z >= 0 &&
-             Math.abs(local.x) <= width / 2;
+    hasCrossed(to, from) {
+      const crossing = cutAtGate(from, to);
+      return crossing?.entering === true && Math.abs(crossing.x) < gap;
+    },
+
+    routeInside(current, index) {
+      const [x] = layout.toLocal(current.x, current.z);
+      const lane = clamp(x, -gap * 0.65, gap * 0.65);
+      return [layout.toWorld(lane, 3.15), layout.parking(index)];
+    },
+
+    inGateTraffic(position) {
+      const [x, z] = layout.toLocal(position.x, position.z);
+      return z > -8 && z < 3.5 && Math.abs(x) < gap + 2.7;
+    },
+
+    gatePressure(flock, dog) {
+      const pressed = new Set();
+      const [, dogZ] = layout.toLocal(dog.position.x, dog.position.z);
+      const order = [];
+      for (const sheep of flock) {
+        if (sheep.state === 'penned' || sheep === dog.ridingSheep) continue;
+        const [x, z] = layout.toLocal(sheep.position.x, sheep.position.z);
+        if (z <= -8 || z >= 0 || Math.abs(x) >= gap + 2.7) continue;
+        order.push({ sheep, x, z });
+        if (dogZ < z - 0.5 && (sheep.position.distanceTo(dog.position) <= 8 || sheep.state === 'flee')) {
+          pressed.add(sheep);
+        }
+      }
+      order.sort((a, b) => a.z - b.z);
+      for (const [index, entry] of order.entries()) {
+        if (!pressed.has(entry.sheep)) continue;
+        for (let j = index + 1; j < order.length; j++) {
+          const next = order[j];
+          if (next.z - entry.z > 2.2) break;
+          if (Math.abs(next.x - entry.x) < 1.25) pressed.add(next.sheep);
+        }
+      }
+      const waiting = new Set();
+      if (layout.width < 3) {
+        const throat = order.filter(entry => entry.z > -3.5 && Math.abs(entry.x) < gap + 1.2);
+        if (throat.some(({ sheep }) => pressed.has(sheep))) {
+          const leader = throat.pop().sheep;
+          pressed.add(leader);
+          for (const { sheep } of throat) {
+            if (pressed.has(sheep)) waiting.add(sheep);
+          }
+        }
+      }
+      return { pressed, waiting };
+    },
+
+    guideDriven(position, velocity) {
+      const [x, z] = layout.toLocal(position.x, position.z);
+      if (z < -16 || z >= 0 || Math.abs(x) > layout.halfWidth + 0.5) return;
+      const [, forward] = layout.toLocal(position.x + velocity.x, position.z + velocity.z);
+      if (forward - z <= 0.30) return;
+      const lateral = Math.abs(x);
+      const speed = Math.hypot(velocity.x, velocity.z);
+      if (z > -1.8 && lateral < gap) {
+        const clear = Math.max(0.1, gap - 0.78);
+        const sideSpeed = clamp(-x * 4, -speed, speed);
+        const forwardSpeed = lateral > clear ? speed * 0.58 : speed;
+        const [vx, vz] = layout.toWorld(x + sideSpeed, z + forwardSpeed);
+        velocity.set(vx - position.x, velocity.y, vz - position.z);
+        return layout.yaw;
+      }
+      const outsideWing = z > -4.5 && lateral > gap + Math.max(0, -z) * 0.48 - 0.25;
+      const alignOutside = z > -6.2 && lateral > gap + 1.25;
+      const [tx, tz] = outsideWing
+        ? layout.toWorld(Math.sign(x) * (gap + 2.65), -5.2)
+        : alignOutside ? layout.toWorld(0, -5.3) : layout.toWorld(0, 1.7);
+      const dx = tx - position.x;
+      const dz = tz - position.z;
+      const reach = Math.hypot(dx, dz);
+      if (reach < 0.001) return;
+      const weight = outsideWing || alignOutside ? 0.88 : lerp(0.40, 0.80, 1 + z / 16);
+      const vx = lerp(velocity.x, dx * speed / reach, weight);
+      const vz = lerp(velocity.z, dz * speed / reach, weight);
+      const length = Math.hypot(vx, vz);
+      velocity.set(vx * speed / length, velocity.y, vz * speed / length);
     }
   };
 }

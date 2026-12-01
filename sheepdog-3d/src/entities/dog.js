@@ -4,7 +4,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { createFootstep, updateFootstep } from './footstep.js';
 import {
-  deflectDogFromSheep, findAimedSheepBack, findSheepBack, isAboveSheepBack, moveDogNearSheep, overlapsSheepBody,
+  deflectDogFromSheep, findAimedSheepBack, findSheepBack, isAboveSheepBack, keepRiderClearOfBarrier,
+  moveDogNearSheep, overlapsSheepBody,
   sheepBackHeight, sheepBackSurface
 } from './animal-contact.js';
 
@@ -196,7 +197,7 @@ export function createDog(context) {
         carry(step.takeoff);
       }
     }
-    yaw += turn;
+    yaw = keepRiderClearOfBarrier(context, group.position, lastPosition, yaw, yaw + turn);
     group.rotation.y = yaw;
     rideOrigin.set(ridingSheep.position.x, top, ridingSheep.position.z);
     rideYaw = currentYaw;

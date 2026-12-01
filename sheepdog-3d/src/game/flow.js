@@ -21,7 +21,7 @@ export function createGameFlow(context) {
     get state()      { return gameState; },
 
     update(dt) {
-      if (gameState !== 'playing') return;
+      if (gameState !== 'playing' || context.levelSelect?.overlay.isConnected) return;
       timeLeft -= dt;
       if (timeLeft <= 0) {
         timeLeft  = 0;

@@ -3,6 +3,7 @@ import { clamp } from '../core/math.js';
 import { FIELD_BOUNDS } from '../world/field.js';
 import { triggerBarkJump } from './sheep-animation.js';
 import { bodyReach } from './animal-contact.js';
+import { resolveBarrierMotion } from '../world/barrier-contact.js';
 
 const YIELD_DIST  = 8;
 const FLEE_DIST   = 11;
@@ -98,6 +99,11 @@ function chooseGrazePoint(sheep, context) {
     const dz = target.z - sheep.position.z;
     const reach = Math.hypot(dx, dz);
     if (reach <= ARRIVAL_RADIUS || clearanceAhead(sheep, dx / reach, dz / reach, context.sheep.list) < 0.2) continue;
+    if (context.pen?.barriers) {
+      const clipped = resolveBarrierMotion(context.pen.barriers, sheep.position.x, sheep.position.z,
+        dx, dz, sheep.model.userData.contactBody, Math.atan2(dx, dz));
+      if (Math.hypot(clipped.x - target.x, clipped.z - target.z) > 0.03) continue;
+    }
     if (!context.terrain?.cover?.isCovered(target.x, target.z)) return target;
     bareTarget ??= target.clone();
   }
@@ -195,7 +201,7 @@ export function initSheepBarkListener(context) {
   });
 }
 
-export function updateSheepAI(sheep, context, dt) {
+export function updateSheepAI(sheep, context, dt, gatePressure = false, waitAtGate = false) {
   if (dt <= 0) return;
   const { dog } = context;
   const { position, velocity } = sheep;
@@ -208,7 +214,7 @@ export function updateSheepAI(sheep, context, dt) {
   } else if (sheep.state === 'yield' && distToDog > YIELD_DIST + 2) {
     sheep.state = 'recover';
   }
-  if (sheep.state !== 'flee' && distToDog <= YIELD_DIST) sheep.state = 'yield';
+  if (sheep.state !== 'flee' && (distToDog <= YIELD_DIST || gatePressure)) sheep.state = 'yield';
 
   if (sheep.state === 'yield' || sheep.state === 'flee') {
     const speed = sheep.state === 'flee' ? FLEE_SPEED : YIELD_SPEED;
@@ -218,6 +224,19 @@ export function updateSheepAI(sheep, context, dt) {
       velocity.set(Math.sin(heading) * speed, 0, Math.cos(heading) * speed);
     } else {
       velocity.subVectors(position, dog.position).normalize().multiplyScalar(speed);
+      if (gatePressure && distToDog > YIELD_DIST) {
+        const [x, z] = context.pen.forward;
+        velocity.set(x * speed, 0, z * speed);
+      }
+      if (waitAtGate) {
+        const [x, z] = context.pen.forward;
+        const [sideOffset] = context.pen.layout.toLocal(position.x, position.z);
+        const side = Math.sign(sideOffset) * 0.35;
+        velocity.set(-x * 0.85 + z * side, 0, -z * 0.85 - x * side);
+        sheep.gateHeading = context.pen.layout.yaw;
+      } else {
+        sheep.gateHeading = context.pen?.guideDriven?.(position, velocity);
+      }
     }
   } else if (sheep.state === 'recover') {
     recoverFromDog(sheep, context, dt);

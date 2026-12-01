@@ -1,23 +1,13 @@
 import { PROP_TYPES } from '../world/prop-layout.js';
+import { DEFAULT_PEN } from '../world/enclosure-layout.js';
 
 const LEVELS = {
   default: {
-    sheep: [
-      { pos: [10, 10], personality: 'normal' },
-      { pos: [12, 10], personality: 'normal' },
-      { pos: [14, 10], personality: 'normal' },
-      { pos: [10, 15], personality: 'normal' },
-      { pos: [12, 15], personality: 'normal' },
-      { pos: [14, 15], personality: 'normal' },
-      { pos: [20, 10], personality: 'normal' },
-      { pos: [22, 10], personality: 'normal' },
-      { pos: [20, 15], personality: 'normal' },
-      { pos: [22, 15], personality: 'normal' },
-      { pos: [30, 10], personality: 'normal' },
-      { pos: [30, 15], personality: 'normal' }
-    ],
-    pen: { pos: [40, 0, -20], width: 3.0, rotation: 90 },
-    dogStart: [0, 0]
+    sheep: [1, 3.6, 6.2, 8.8].flatMap(z => [15.6, 18, 20.4].map(x => ({
+      pos: [x, z], personality: 'normal'
+    }))),
+    pen: DEFAULT_PEN,
+    dogStart: [18, 22]
   },
 
   test: {

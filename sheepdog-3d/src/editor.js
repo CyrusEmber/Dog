@@ -1,8 +1,9 @@
 import { getLevelNames, getLevel, parseLevel, saveLevel, savePreviewLevel } from './game/level-loader.js';
 import { createRandom } from './core/random.js';
 import { clamp } from './core/math.js';
-import { FIELD_BOUNDS, FIELD_WIDTH, FIELD_DEPTH, gatePosts } from './world/field.js';
-import { defaultProps, fenceLayout, FENCE_POST_RADIUS, makePropParts, PROP_TYPES } from './world/prop-layout.js';
+import { FIELD_BOUNDS, FIELD_WIDTH, FIELD_DEPTH } from './world/field.js';
+import { clampGateWidth, createPenLayout, createStoneWallLayout, keepSpawnInsideStoneWall } from './world/enclosure-layout.js';
+import { defaultProps, makePropParts, PROP_TYPES } from './world/prop-layout.js';
 import { projectHull } from './world/meadow-cover.js';
 
 const SCALE = 8;
@@ -11,6 +12,7 @@ const HEIGHT = FIELD_DEPTH * SCALE;
 const COLORS = { rock: '#9297a6', tree: '#99bc71', hay: '#ebc06c' };
 const SOIL = '#806044';
 const DEFAULT_SIZE = { rock: 0.38, tree: 1, hay: 1 };
+const stoneWall = createStoneWallLayout();
 
 function canvasPoint([x, z]) {
   return [(x - FIELD_BOUNDS.minX) * SCALE, (z - FIELD_BOUNDS.minZ) * SCALE];
@@ -75,15 +77,15 @@ export function createEditor(canvas, outputEl) {
   let cachedLayout;
   let cachedFootprints;
 
-  function visibleProps() {
+  function visibleProps(penPosition = createPenLayout(level.pen, FIELD_BOUNDS, level.sheep.length).position) {
     if (level.props !== undefined) return level.props;
-    const key = JSON.stringify([level.seed, level.sheep.length, level.pen.pos]);
+    const key = JSON.stringify([level.seed, level.sheep.length, penPosition]);
     if (key !== cachedLegacyKey) {
       const rng = createRandom(level.seed);
       // 游戏先为地形和每只羊分出一个随机流，再为道具分流。
       rng.fork();
       for (const sheep of level.sheep) rng.fork();
-      cachedLegacyLayout = defaultProps(FIELD_BOUNDS, level.pen.pos, rng.fork());
+      cachedLegacyLayout = defaultProps(FIELD_BOUNDS, penPosition, rng.fork());
       cachedLegacyKey = key;
     }
     return cachedLegacyLayout;
@@ -103,6 +105,18 @@ export function createEditor(canvas, outputEl) {
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  function drawSegments(segments, color) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = segments[0].thickness * SCALE;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (const { x1, z1, x2, z2 } of segments) {
+      ctx.moveTo(...canvasPoint([x1, z1]));
+      ctx.lineTo(...canvasPoint([x2, z2]));
+    }
+    ctx.stroke();
   }
 
   function draw() {
@@ -125,19 +139,12 @@ export function createEditor(canvas, outputEl) {
     }
     ctx.stroke();
 
-    const { posts, rails } = fenceLayout(FIELD_BOUNDS, level.pen.pos);
-    ctx.strokeStyle = '#c6ad80';
-    ctx.beginPath();
-    for (const { x, z, length, yaw } of rails) {
-      const hx = Math.sin(yaw) * length / 2;
-      const hz = Math.cos(yaw) * length / 2;
-      ctx.moveTo(...canvasPoint([x - hx, z - hz]));
-      ctx.lineTo(...canvasPoint([x + hx, z + hz]));
-    }
-    ctx.stroke();
-    for (const post of posts) drawPoint(post, SOIL, FENCE_POST_RADIUS * SCALE + 0.8);
+    const pen = createPenLayout(level.pen, FIELD_BOUNDS, level.sheep.length);
+    drawSegments(stoneWall.segments, '#aba99d');
+    drawSegments(pen.segments, '#d1aa72');
+    for (const { x, z, gate } of pen.posts) drawPoint([x, z], SOIL, gate ? 2.6 : 1.7);
 
-    const layout = visibleProps();
+    const layout = visibleProps(pen.position);
     const paths = propPaths(layout);
     for (const [i, prop] of layout.entries()) {
       ctx.fillStyle = SOIL;
@@ -147,17 +154,13 @@ export function createEditor(canvas, outputEl) {
       ctx.stroke(paths[i]);
     }
 
-    const [postA, postB] = gatePosts(level.pen);
-    ctx.strokeStyle = '#f0c040';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(...canvasPoint(postA));
-    ctx.lineTo(...canvasPoint(postB));
-    ctx.stroke();
-    drawPoint(postA, SOIL, 2.4);
-    drawPoint(postB, SOIL, 2.4);
-    drawPoint(level.dogStart, '#60bafa', 6);
-    for (const sheep of level.sheep) drawPoint(sheep.pos, '#fff9ea', 4.5);
+    const [x1, z1] = pen.toWorld(-pen.width / 2, 0);
+    const [x2, z2] = pen.toWorld(pen.width / 2, 0);
+    ctx.setLineDash([4, 3]);
+    drawSegments([{ x1, z1, x2, z2, thickness: 0.24 }], '#f0c040');
+    ctx.setLineDash([]);
+    drawPoint(keepSpawnInsideStoneWall(level.dogStart, FIELD_BOUNDS, 0.7), '#60bafa', 6);
+    for (const sheep of level.sheep) drawPoint(keepSpawnInsideStoneWall(sheep.pos, FIELD_BOUNDS), '#fff9ea', 4.5);
 
     if (pointer && mode === 'soil') {
       const [x, y] = canvasPoint(pointer);
@@ -229,7 +232,8 @@ export function createEditor(canvas, outputEl) {
         let nearest = -1;
         let gap = 1.5;
         for (const [i, sheep] of level.sheep.entries()) {
-          const distance = Math.hypot(pos[0] - sheep.pos[0], pos[1] - sheep.pos[1]);
+          const [x, z] = keepSpawnInsideStoneWall(sheep.pos, FIELD_BOUNDS);
+          const distance = Math.hypot(pos[0] - x, pos[1] - z);
           if (distance < gap) {
             nearest = i;
             gap = distance;
@@ -298,7 +302,7 @@ export function createEditor(canvas, outputEl) {
     setPropYaw(degrees) { if (Number.isFinite(degrees)) yaw = degrees * Math.PI / 180; },
     setPenProp(key, value) {
       if (!Number.isFinite(value) || (key === 'width' && value <= 0)) return;
-      level.pen[key] = value;
+      level.pen[key] = key === 'width' ? clampGateWidth(value) : value;
       redraw();
     },
     clear() { if (level.sheep.length) freezeProps(); level.sheep = []; redraw(); },

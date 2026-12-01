@@ -1,5 +1,7 @@
 import { FIELD_BOUNDS } from '../world/field.js';
 import { lerp } from '../core/math.js';
+import { barrierAllows, bodyReach, limitBarrierTurn, resolveBarrierMotion } from '../world/barrier-contact.js';
+export { bodyReach } from '../world/barrier-contact.js';
 
 const DOG_FOOTPRINT = { side: 0.29, front: 0.62, back: 0.62 };
 const DOG_HEIGHT = 1.14;
@@ -7,12 +9,6 @@ const CONTACT_STEP = 0.10;
 const PUSH_SPEED = 2;
 const SLIDE_SPEED = 4;
 const EPSILON = 0.00001;
-
-export function bodyReach(footprint, angle) {
-  const forward = Math.cos(angle);
-  return Math.hypot(Math.sin(angle) * footprint.side,
-    forward * (forward >= 0 ? footprint.front : footprint.back));
-}
 
 function contact(first, firstYaw, second, secondYaw, dx, dz) {
   const angle = Math.atan2(dx, dz);
@@ -141,8 +137,11 @@ export function deflectDogFromSheep(context, position, yaw, previousFeet, nextFe
     if (blockers.some(sheep => overlapsSheepBody(sheep, candidate, yaw))) return false;
     const distance = Math.hypot(dx, dz);
     const fraction = Math.min(1, SLIDE_SPEED * dt / distance);
-    position.x += dx * fraction;
-    position.z += dz * fraction;
+    const x = position.x + dx * fraction;
+    const z = position.z + dz * fraction;
+    if (!barrierAllows(context.pen?.barriers, position.x, position.z, x, z, DOG_FOOTPRINT, yaw)) return false;
+    position.x = x;
+    position.z = z;
     cleared = fraction === 1;
     return true;
   }
@@ -159,11 +158,13 @@ export function deflectDogFromSheep(context, position, yaw, previousFeet, nextFe
   return false;
 }
 
-function canPushSheep(context, sheep, offsetX, offsetZ) {
+function canPushSheep(context, sheep, offsetX, offsetZ, torsoOnly = false) {
   const x = sheep.position.x + offsetX;
   const z = sheep.position.z + offsetZ;
-  const { footprint } = sheep.model.userData;
+  const { footprint, contactBody } = sheep.model.userData;
+  const shape = torsoOnly ? contactBody : footprint;
   const heading = sheep.model.rotation.y;
+  if (!barrierAllows(context.pen?.barriers, sheep.position.x, sheep.position.z, x, z, contactBody, heading)) return false;
   const bounds = context.terrain?.bounds ?? FIELD_BOUNDS;
   const left = bounds.minX + bodyReach(footprint, -Math.PI / 2 - heading);
   const right = bounds.maxX - bodyReach(footprint, Math.PI / 2 - heading);
@@ -177,9 +178,12 @@ function canPushSheep(context, sheep, offsetX, offsetZ) {
     const dz = neighbor.position.z - sheep.position.z;
     const nextX = neighbor.position.x - x;
     const nextZ = neighbor.position.z - z;
-    if (movingApart(dx, dz, nextX, nextZ)) continue;
-    if (contact(footprint, heading, neighbor.model.userData.footprint,
-      neighbor.model.rotation.y, nextX, nextZ).gap < -EPSILON) return false;
+    const neighborShape = torsoOnly ? neighbor.model.userData.contactBody : neighbor.model.userData.footprint;
+    const neighborHeading = neighbor.model.rotation.y;
+    const nextGap = contact(shape, heading, neighborShape, neighborHeading, nextX, nextZ).gap;
+    if (nextGap >= -EPSILON) continue;
+    if (!movingApart(dx, dz, nextX, nextZ) ||
+        nextGap <= contact(shape, heading, neighborShape, neighborHeading, dx, dz).gap) return false;
   }
   return true;
 }
@@ -198,10 +202,11 @@ function canPassSheep(sheep, dog, yaw, x, z, nextYaw, pushX = 0, pushZ = 0) {
 }
 
 export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, height, nextY, onGround, dt, riding) {
-  const flock = context.sheep?.list;
+  const flock = context.sheep?.list ?? [];
+  const barriers = context.pen?.barriers;
   const startX = position.x;
   const startZ = position.z;
-  if (!flock?.length || !(dt > 0)) {
+  if ((!flock.length && !barriers?.length) || !(dt > 0)) {
     position.x += velocity.x * dt;
     position.z += velocity.z * dt;
     return targetYaw;
@@ -226,6 +231,10 @@ export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, he
     let dz = z / steps;
     let plannedPush;
     const desiredHeading = yaw + turn * step / steps;
+    const wallPosition = resolveBarrierMotion(barriers, position.x, position.z, dx, dz,
+      DOG_FOOTPRINT, desiredHeading, heading);
+    dx = wallPosition.x - position.x;
+    dz = wallPosition.z - position.z;
     const feetAt = (px, pz) => riding ? previousFeet : onGround ? heightAt(px, pz) :
       Math.max(heightAt(px, pz), lerp(position.y, nextY, step / steps) - height);
     for (const sheep of flock) {
@@ -263,6 +272,7 @@ export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, he
       const px = position.x + dx * amount;
       const pz = position.z + dz * amount;
       const nextHeading = lerp(heading, desiredHeading, amount);
+      if (!barrierAllows(barriers, position.x, position.z, px, pz, DOG_FOOTPRINT, nextHeading, heading)) return false;
       const feet = feetAt(px, pz);
       const push = pushForMotion(amount);
       return flock.every(sheep => {
@@ -285,6 +295,46 @@ export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, he
   velocity.x = (position.x - startX) / dt;
   velocity.z = (position.z - startZ) / dt;
   return heading;
+}
+
+export function keepAnimalClearOfBarrier(context, position, start, footprint, yaw) {
+  const barriers = context.pen?.barriers;
+  if (!barriers?.length) return;
+  const moved = resolveBarrierMotion(barriers, start.x, start.z,
+    position.x - start.x, position.z - start.z, footprint, yaw);
+  position.x = moved.x;
+  position.z = moved.z;
+  position.y = context.terrain?.getHeightAt(moved.x, moved.z) ?? position.y;
+}
+
+export function keepRiderClearOfBarrier(context, position, start, oldYaw, yaw) {
+  const barriers = context.pen?.barriers;
+  const moved = resolveBarrierMotion(barriers, start.x, start.z,
+    position.x - start.x, position.z - start.z, DOG_FOOTPRINT, oldYaw);
+  position.x = moved.x;
+  position.z = moved.z;
+  return limitBarrierTurn(barriers, position, DOG_FOOTPRINT, oldYaw, yaw);
+}
+
+export function limitInsideSheepStep(context, sheep, dx, dz) {
+  return freeFraction(amount => canPushSheep(context, sheep, dx * amount, dz * amount, true));
+}
+
+export function limitGateSheepTurn(context, sheep, oldYaw, nextYaw) {
+  const { contactBody } = sheep.model.userData;
+  const fraction = freeFraction(amount => {
+    const yaw = lerp(oldYaw, nextYaw, amount);
+    return context.sheep.list.every(neighbor => {
+      if (neighbor === sheep) return true;
+      const dx = neighbor.position.x - sheep.position.x;
+      const dz = neighbor.position.z - sheep.position.z;
+      const shape = neighbor.model.userData.contactBody;
+      const heading = neighbor.model.rotation.y;
+      const nextGap = contact(contactBody, yaw, shape, heading, dx, dz).gap;
+      return nextGap >= -EPSILON || nextGap >= contact(contactBody, oldYaw, shape, heading, dx, dz).gap;
+    });
+  });
+  return lerp(oldYaw, nextYaw, fraction);
 }
 
 export function keepSheepClearOfDog(context, sheep, start, dt) {

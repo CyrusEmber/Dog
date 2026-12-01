@@ -1,5 +1,6 @@
 import { createEditor } from '/src/editor.js';
 import { isPreset } from '/src/game/level-loader.js';
+import { clampGateWidth } from '/src/world/enclosure-layout.js';
 
 const byId = id => document.getElementById(id);
 const editor = createEditor(byId('editor-canvas'), byId('json-out'));
@@ -27,7 +28,7 @@ function updatePresets() {
 
 function syncPen() {
   const { pen } = editor.getLevelData();
-  byId('pen-width').value = pen.width;
+  byId('pen-width').value = clampGateWidth(pen.width);
   byId('pen-rotation').value = pen.rotation;
 }
 
@@ -50,6 +51,7 @@ byId('prop-size').oninput = event => editor.setPropSize(event.target.valueAsNumb
 byId('prop-yaw').oninput = event => editor.setPropYaw(event.target.valueAsNumber);
 byId('brush-radius').oninput = event => editor.setBrushRadius(event.target.valueAsNumber);
 byId('pen-width').oninput = event => editor.setPenProp('width', event.target.valueAsNumber);
+byId('pen-width').onchange = syncPen;
 byId('pen-rotation').oninput = event => editor.setPenProp('rotation', event.target.valueAsNumber);
 byId('clear-sheep').onclick = () => run(editor.clear, '已清空羊群');
 byId('clear-props').onclick = () => run(editor.clearProps, '已清空可编辑道具');

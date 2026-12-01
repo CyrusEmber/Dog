@@ -8,12 +8,13 @@ import { initSheepBarkListener } from '../src/entities/sheep-ai.js';
 import { createSheepModel, HOOF_HEIGHT } from '../src/entities/sheep-model.js';
 import { createSheepManager } from '../src/entities/sheep.js';
 import { createGameFlow } from '../src/game/flow.js';
-import { getLevel } from '../src/game/level-loader.js';
+import { getLevel, parseLevel } from '../src/game/level-loader.js';
 import { runTests } from '../src/test/deterministic.js';
 import { FIELD_BOUNDS } from '../src/world/field.js';
 import { createGrazingMap } from '../src/world/meadow.js';
 import { createMeadowCover } from '../src/world/meadow-cover.js';
 import { createPen } from '../src/world/pen.js';
+import { createPenLayout, createStoneWallLayout, keepSpawnInsideStoneWall } from '../src/world/enclosure-layout.js';
 
 const DT = 1 / 60;
 const speed = sheep => Math.hypot(sheep.velocity.x, sheep.velocity.z);
@@ -406,13 +407,12 @@ test('a body shove through the gate counts once in the forward direction only', 
       assert((sheep.position.z - gateZ) * direction > 0, 'the dog did not push the sheep across the gate');
     });
     assert.deepEqual(pennings, expectedPennings);
-    const afterCrossing = sheep.position.toArray();
     for (let frame = 0; frame < 15; frame++) tick(game, dt);
     assert.deepEqual(pennings, expectedPennings, 'a crossing was recounted');
     assert.equal(game.flow.sheepInPen, expectedPennings.length);
     if (direction === 1) {
       assert.equal(sheep.state, 'penned');
-      assert.deepEqual(sheep.position.toArray(), afterCrossing, 'the counted sheep moved again');
+      assert(sheep.position.z > gateZ + 0.5, 'the counted sheep did not step clear of the gate');
     }
   }
 });
@@ -790,29 +790,204 @@ test('a narrow, rotated gate blocks a natural crossing and counts each driven cr
   let crossings = 0;
   game.events.on('sheep:penned', () => crossings++);
   sheep.position.copy(normal).multiplyScalar(-0.2);
+  sheep.model.rotation.y = rotation * Math.PI / 180;
   game.dog.position.copy(normal).multiplyScalar(-2);
   until(game, () => sheep.state === 'penned', 60, 'the first driven crossing was not counted');
   assert.equal(game.flow.state, 'playing');
-  const pennedPosition = sheep.position.clone();
   game.events.emit('dog:bark', { pos: game.dog.position });
-  for (let frame = 0; frame < 60; frame++) tick(game);
+  until(game, () => sheep.penRoute.length === 0, 12 * 60, 'the penned sheep did not reach its open spot');
   assert.equal(sheep.state, 'penned', 'the penned sheep reacted to a second bark');
-  assert.deepEqual(sheep.position.toArray(), pennedPosition.toArray(), 'the penned sheep changed position');
+  assert(sheep.position.dot(normal) > 5, 'the penned sheep did not move clear of the gate');
   assert.equal(speed(sheep), 0, 'the penned sheep kept moving');
   assert.equal(game.flow.sheepInPen, 1);
   assert.equal(crossings, 1);
   assert.equal(game.flow.state, 'playing');
 
-  const justOutside = new Vector3(normal.z, 0, -normal.x).multiplyScalar(1.1);
-  outsideSheep.position.copy(justOutside).addScaledVector(normal, -0.2);
+  const justOutside = new Vector3(normal.z, 0, -normal.x).multiplyScalar(4.8);
+  outsideSheep.position.copy(justOutside).addScaledVector(normal, -1.3);
   game.dog.position.copy(justOutside).addScaledVector(normal, -2);
-  until(game, () => outsideSheep.position.dot(normal) > 0, 60, 'the second sheep did not cross beside the gate');
+  for (let frame = 0; frame < 45; frame++) tick(game);
+  assert(outsideSheep.position.dot(normal) < -0.2, 'the sheep moved through the frontage beside the opening');
   assert.equal(game.flow.sheepInPen, 1, 'a crossing just beyond the post was counted');
 
   outsideSheep.position.copy(normal).multiplyScalar(-0.2);
+  outsideSheep.model.rotation.y = rotation * Math.PI / 180;
   game.dog.position.copy(normal).multiplyScalar(-2);
   until(game, () => game.flow.state === 'victory', 60, 'the second driven crossing did not win');
   assert.equal(outsideSheep.state, 'penned');
   assert.equal(game.flow.sheepInPen, 2);
   assert.equal(crossings, 2);
+});
+
+test('older edge layouts retain the rotated opening inside a closed stone perimeter', () => {
+  const pen = createPenLayout({ pos: [47, 0, -30], width: 2.4, rotation: 37 });
+  assert.equal(pen.rotation, 37);
+  assert.equal(pen.width, 2.4);
+  assert.notDeepEqual(pen.position, [47, 0, -30]);
+  const { segments } = createStoneWallLayout();
+  assert.equal(segments.length, 4);
+  for (const [index, wall] of segments.entries()) {
+    const next = segments[(index + 1) % segments.length];
+    assert.deepEqual([wall.x2, wall.z2], [next.x1, next.z1]);
+  }
+  for (const { x1, z1, x2, z2 } of pen.segments) {
+    for (const [x, z] of [[x1, z1], [x2, z2]]) assert(x > -46.5 && x < 46.5 && z > -29.5 && z < 29.5);
+  }
+  assert.deepEqual(keepSpawnInsideStoneWall([48, -31]), [45.075, -28.075]);
+});
+
+test('sprinting and jumping keeps the dog inside the stone corner, and wood only opens at the gate', () => {
+  const pen = { pos: [0, 0, 0], width: 4.2, rotation: 0 };
+  const perimeter = createGame([], { dogStart: [43, 26], pen });
+  perimeter.input.move.x = Math.SQRT1_2;
+  perimeter.input.move.y = -Math.SQRT1_2;
+  perimeter.input.sprint = true;
+  perimeter.input.pressed = action => action === 'jump';
+  tick(perimeter, 0.05);
+  perimeter.input.pressed = () => false;
+  for (let frame = 0; frame < 35; frame++) tick(perimeter, 0.05);
+  assert(perimeter.dog.position.x >= 45 && perimeter.dog.position.x < 46.3);
+  assert(perimeter.dog.position.z >= 28 && perimeter.dog.position.z < 29.3);
+
+  const game = createGame([], { dogStart: [5, -3], pen });
+  game.input.move.y = -1;
+  game.input.sprint = true;
+  for (let frame = 0; frame < 24; frame++) tick(game, 0.05);
+  assert(game.dog.position.z < -0.4, 'the dog crossed the closed wood frontage');
+  game.dog.position.set(0, 0.7, -2.5);
+  game.dog.velocity.set(0, 0, 0);
+  for (let frame = 0; frame < 20; frame++) tick(game, 0.05);
+  assert(game.dog.position.z > 3, 'the open gate did not let the dog into the enclosure');
+});
+
+test('the fence blocks a sheep under sustained dog pressure and physical pushing', () => {
+  const game = createGame([{ pos: [44, 0] }], {
+    dogStart: [39, 0], pen: { pos: [0, 0, 0], width: 4.2, rotation: 0 }
+  });
+  const [sheep] = game.sheep.list;
+  game.input.move.x = 1;
+  game.input.sprint = true;
+  let closest = Infinity;
+  for (let frame = 0; frame < 100; frame++) {
+    tick(game, 0.05);
+    closest = Math.min(closest, Math.hypot(game.dog.position.x - sheep.position.x,
+      game.dog.position.z - sheep.position.z));
+  }
+  assert(sheep.position.x > 44.5 && sheep.position.x < 46, 'dog pressure moved a sheep through the stone wall');
+  assert(game.dog.position.x < 46, 'the dog slipped through the stone wall');
+  assert(closest > 0.7 && closest < 1.6, 'the animals should touch and slide without their centers intersecting');
+});
+
+test('twelve consecutive sheep fit through a narrow opening and all leave the gate clear', () => {
+  const placements = Array.from({ length: 12 }, (_, index) => ({ pos: [0, -0.25 - index * 2.2] }));
+  for (const dt of [DT, 0.05]) {
+    const game = createGame(placements, { dogStart: [0, -28], pen: { pos: [0, 0, 0], width: 1.8, rotation: 0 } });
+    const events = [];
+    game.events.on('sheep:penned', ({ id }) => events.push(id));
+    for (const sheep of game.sheep.list) sheep.model.rotation.y = 0;
+    game.input.move.y = -1;
+    for (let frame = 0; frame < 40 / dt && game.flow.state === 'playing'; frame++) tick(game, dt);
+    assert.equal(game.flow.state, 'victory', 'the narrow entrance stopped the flock');
+    assert.equal(events.length, 12);
+    assert.equal(new Set(events).size, 12);
+    game.input.move.y = 0;
+    for (let frame = 0; frame < 12 / dt; frame++) tick(game, dt);
+    assert(game.sheep.list.every(sheep => sheep.position.z > 3.35 && sheep.position.z < 14),
+      'some counted sheep failed to leave the entry lane');
+  }
+});
+
+test('two driven sheep converging on a regular gate keep their torsos apart', () => {
+  const game = createGame([{ pos: [-1.1, -2.4] }, { pos: [1.1, -2.4] }], {
+    dogStart: [0, -8], pen: { pos: [0, 0, 0], width: 4.6, rotation: 0 }
+  });
+  for (const sheep of game.sheep.list) sheep.model.rotation.y = 0;
+  game.input.move.y = -1;
+  const [first, second] = game.sheep.list;
+  let closeToOpening = false;
+  for (let frame = 0; frame < 720 && game.flow.state === 'playing'; frame++) {
+    tick(game);
+    if (Math.abs(first.position.z) > 2.2 || Math.abs(second.position.z) > 2.2) continue;
+    closeToOpening = true;
+    assert(first.position.distanceTo(second.position) > 1.05, 'the sheep compressed into the same part of the opening');
+  }
+  assert(closeToOpening, 'the two animals never reached the opening together');
+  assert.equal(game.flow.state, 'victory');
+});
+
+test('a 25-sheep custom level assigns separate parking spots and leaves the entrance clear', () => {
+  const count = 25;
+  const level = parseLevel(JSON.stringify({
+    sheep: Array.from({ length: count }, (_, index) => ({ pos: [0, -0.25 - index] })),
+    pen: { pos: [0, 0, 0], width: 4.6, rotation: 0 }, dogStart: [0, -28]
+  }));
+  const game = createGame(level.sheep, { pen: level.pen, dogStart: level.dogStart });
+  assert(game.pen.layout.depth > createPenLayout(level.pen).depth, 'the imported level lacks interior space');
+  const parking = Array.from({ length: count }, (_, index) => game.pen.layout.parking(index));
+  assert.equal(new Set(parking.map(point => point.join(','))).size, count);
+  for (const sheep of game.sheep.list) sheep.model.rotation.y = 0;
+  game.input.move.y = -1;
+  const alreadyPenned = new Set();
+  game.events.on('sheep:penned', ({ id }) => {
+    assert(!alreadyPenned.has(id));
+    alreadyPenned.add(id);
+  });
+  for (let frame = 0; frame < 900 && game.flow.state === 'playing'; frame++) tick(game, 0.05);
+  assert.equal(game.flow.state, 'victory');
+  assert.equal(alreadyPenned.size, count);
+  game.input.move.y = 0;
+  for (let frame = 0; frame < 680 && game.sheep.list.some(sheep => sheep.penRoute.length); frame++) tick(game, 0.05);
+  assert(game.sheep.list.every(sheep => sheep.position.z > 5 && sheep.penRoute.length === 0));
+  for (const [index, sheep] of game.sheep.list.entries()) {
+    for (const neighbor of game.sheep.list.slice(index + 1)) {
+      assert(sheep.position.distanceTo(neighbor.position) > 2.45, 'parked sheep share the same spot');
+    }
+  }
+});
+
+test('a sheep rejects an unreachable grazing point beyond the wooden rails', () => {
+  const game = createGame([{ pos: [9.5, 6] }], { pen: { pos: [0, 0, 0], width: 4.2, rotation: 0 } });
+  const [sheep] = game.sheep.list;
+  const range = sheep.behavior.rng.range;
+  let attempts = 0;
+  sheep.behavior.rng.range = (min, max) => {
+    if (max === Math.PI * 2) return attempts++ === 0 ? Math.PI : 0;
+    if (min === 1.5 && max === 4) return 3;
+    return range(min, max);
+  };
+  sheep.behavior.timeLeft = 0;
+  tick(game);
+  assert(attempts > 1, 'the sheep accepted the first, blocked route');
+  assert(sheep.behavior.target.x > 9.5);
+  until(game, () => sheep.position.x > 10.5, 6 * 60, 'the sheep stayed trapped in the roaming state');
+});
+
+test('a sheep can turn back toward the meadow without rotating into the stone wall', () => {
+  const game = createGame([{ pos: [45.38, 0] }], { pen: { pos: [0, 0, 0], width: 4.2, rotation: 0 } });
+  const [sheep] = game.sheep.list;
+  const { side, front } = sheep.model.userData.contactBody;
+  const range = sheep.behavior.rng.range;
+  sheep.model.rotation.y = 0;
+  sheep.behavior.timeLeft = 0;
+  sheep.behavior.rng.range = (min, max) => {
+    if (max === Math.PI * 2) return Math.PI;
+    if (min === 1.5 && max === 4) return 3;
+    return range(min, max);
+  };
+  for (let frame = 0; frame < 120; frame++) {
+    tick(game);
+    const angle = Math.PI / 2 - sheep.model.rotation.y;
+    const radius = Math.hypot(Math.sin(angle) * side, Math.cos(angle) * front);
+    assert(sheep.position.x + radius + 0.425 < 46.501, 'the turning sheep clipped the stone wall');
+  }
+  assert(sheep.position.x < 44.7, 'the sheep did not escape the wall after turning');
+});
+
+test('the 180-second timer starts only after dismissing level selection', () => {
+  const game = createGame([{ pos: [0, 0] }], { menuOpen: true });
+  for (let frame = 0; frame < 180; frame++) tick(game);
+  assert.equal(game.flow.timeLeft, 180);
+  game.levelSelect.overlay.isConnected = false;
+  tick(game);
+  assertClose(game.flow.timeLeft, 180 - DT, 'countdown after choosing the level');
 });

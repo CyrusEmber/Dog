@@ -2,6 +2,7 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { updateFootstep } from './footstep.js';
 import { HOOF_HEIGHT, UPPER_LEG_LENGTH, LOWER_LEG_LENGTH } from './sheep-model.js';
+import { limitBarrierTurn } from '../world/barrier-contact.js';
 
 const BARK_JUMP_DURATION = 0.15;
 const GRAZE_PERIOD = 0.88;
@@ -44,7 +45,7 @@ export function initializeSheepAnimation(sheep, rng, terrain) {
   poseGrazingHead(sheep, terrain, true, pitch, 1);
 }
 
-export function updateSheepAnimation(sheep, terrain, dt) {
+export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
   const model = sheep.model;
   const { legs, head, body, torso } = model.userData;
   
@@ -55,13 +56,16 @@ export function updateSheepAnimation(sheep, terrain, dt) {
   // 转弯时头部朝移动方向先转，身体随后跟上。
   let headYaw = 0;
   const target = sheep.state === 'roam' ? sheep.behavior.target : null;
-  if (moving || target) {
-    const heading = moving ? Math.atan2(x, z) :
-      Math.atan2(target.x - sheep.position.x, target.z - sheep.position.z);
+  const intendedHeading = sheep.gateHeading ?? (moving ? Math.atan2(x, z) : sheep.motionHeading);
+  if (intendedHeading != null || target) {
+    const heading = intendedHeading ?? Math.atan2(target.x - sheep.position.x, target.z - sheep.position.z);
     const turn = heading - model.rotation.y;
     const yawDelta = Math.atan2(Math.sin(turn), Math.cos(turn));
-    const bodyTurn = damp(0, yawDelta, 8, dt);
-    model.rotation.y += bodyTurn;
+    const oldYaw = model.rotation.y;
+    const nextYaw = limitBarrierTurn(barriers, sheep.position, model.userData.contactBody,
+      oldYaw, oldYaw + damp(0, yawDelta, 8, dt));
+    model.rotation.y = limitTurn?.(oldYaw, nextYaw) ?? nextYaw;
+    const bodyTurn = model.rotation.y - oldYaw;
     headYaw = clamp(yawDelta - bodyTurn, -0.45, 0.45);
   }
   head.rotation.y = damp(head.rotation.y, headYaw, 14, dt);

@@ -9,6 +9,7 @@ import { createDog } from './entities/dog.js';
 import { createSheepManager } from './entities/sheep.js';
 import { initSheepBarkListener } from './entities/sheep-ai.js';
 import { createPen } from './world/pen.js';
+import { keepSpawnInsideStoneWall } from './world/enclosure-layout.js';
 import { createGameFlow } from './game/flow.js';
 import { createGameOverUI } from './ui/game-over.js';
 import { createHUD } from './ui/hud.js';
@@ -105,14 +106,17 @@ initializeSystem('terrain', () => createTerrain(context), true);
 initializeSystem('dog', () => {
   const dog = createDog(context);
   if (levelData.dogStart) {
-    const [dx, dz] = levelData.dogStart;
+    const [dx, dz] = keepSpawnInsideStoneWall(levelData.dogStart, context.terrain.bounds, 0.7);
     dog.group.position.set(dx, context.terrain.getHeightAt(dx, dz) + 0.7, dz);
   }
   return dog;
 });
 
 initializeSystem('sheep', () => {
-  const mgr = createSheepManager(context, levelData.sheep);
+  const spawnList = levelData.sheep.map(sheep => ({
+    ...sheep, pos: keepSpawnInsideStoneWall(sheep.pos, context.terrain.bounds)
+  }));
+  const mgr = createSheepManager(context, spawnList);
   initSheepBarkListener(context);
   return mgr;
 });
