@@ -3,104 +3,114 @@ import math
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bmesh
 import bpy
+from mathutils.bvhtree import BVHTree
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from refine_mesh import Mesh, save
 
-# The first graybox predates the eye slot.
 if bpy.data.materials.get('eye') is None:
     bpy.data.materials.new('eye').use_nodes = True
-# The swatches are authored in sRGB and stored in scene-linear space.
-for name, rgb in [('dark',(77,60,66)),('cream',(249,220,196)),('pink',(225,139,129)),('eye',(26,20,24))]:
+for name, rgb in [('dark',(91,71,80)),('cream',(254,226,202)),('pink',(236,152,142)),('eye',(34,25,28))]:
     color = tuple(((v/255+.055)/1.055)**2.4 for v in rgb)+(1,)
     mat = bpy.data.materials[name]
     mat.diffuse_color = color
     mat.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = color
 eye = bpy.data.materials['eye'].node_tree.nodes['Principled BSDF']
-eye.inputs['Roughness'].default_value = .55
-eye.inputs['Specular IOR Level'].default_value = .12
+eye.inputs['Roughness'].default_value = .74
+eye.inputs['Specular IOR Level'].default_value = .115
+
+# Sculpt front planes in joint-local space. Every row runs from the blaze
+# through the muzzle or brow to an outer lock, then folds around the nape.
 head = Mesh('Head', add_material='eye')
-# Each half-contour runs from nose bridge to nape. The two flared courses
-# form the overlapping cheek tufts in the silhouette of the skull itself.
-# z, radius, front y, rear y, width of blaze, drop of lateral fur tips
-levels = [
-    (-.241, .063, -.160, .145, .028, .005),
-    (-.173, .275, -.307, .238, .040, .010),
-    (-.090, .385, -.287, .305, .046, .012),
-    ( .040, .479, -.337, .396, .078, .108),
-    ( .115, .399, -.236, .342, .038, .048),
-    ( .177, .442, -.192, .404, .056, .088),
-    ( .265, .365, -.176, .332, .092, .023),
-    ( .359, .291, -.116, .264, .066, .005),
-    ( .416, .147, -.042, .174, .011, .000),
+profiles = [
+    [(0,-.215,-.223),(.051,-.208,-.220),(.107,-.182,-.208),(.162,-.121,-.196),(.194,-.046,-.179),(.201,.073,-.155)],
+    [(0,-.336,-.164),(.072,-.335,-.157),(.169,-.301,-.144),(.279,-.229,-.124),(.349,-.121,-.110),(.384,.065,-.094)],
+    [(0,-.372,-.078),(.085,-.388,-.077),(.181,-.336,-.107),(.276,-.246,-.112),(.381,-.116,-.098),(.443,.105,-.096)],
+    [(0,-.420,-.004),(.094,-.431,-.005),(.180,-.359,-.045),(.283,-.237,-.055),(.374,-.112,-.093),(.470,.119,-.070)],
+    [(0,-.410,.122),(.083,-.382,.120),(.166,-.252,.034),(.278,-.217,.022),(.362,-.100,-.075),(.515,.147,-.036)],
+    [(0,-.306,.158),(.043,-.290,.153),(.160,-.210,.104),(.283,-.159,.109),(.367,-.039,.119),(.407,.106,.063)],
+    [(0,-.242,.250),(.095,-.234,.252),(.186,-.178,.204),(.299,-.112,.196),(.367,-.002,.190),(.482,.168,.132)],
+    [(0,-.169,.351),(.072,-.162,.360),(.183,-.132,.321),(.278,-.066,.295),(.342,.012,.275),(.367,.113,.250)],
+    [(0,-.065,.445),(.012,-.063,.445),(.116,-.038,.435),(.205,.012,.398),(.244,.072,.374),(.250,.146,.357)],
 ]
+nape = [(.14,-.150),(.251,-.117),(.293,-.091),(.312,-.072),(.384,-.041),
+        (.289,.075),(.373,.146),(.277,.259),(.219,.363)]
 rings = []
-for z, r, front, back, blaze, drop in levels:
-    span = back - front
-    # The cream muzzle rises centrally to the bridge. The tufts turn down and
-    # back from the temples, while the rear of the skull stays convex.
-    muzzle = z == .040
-    half = [(0,front,z + (.044 if muzzle else 0)),
-            (blaze,front+.014*span,z + (.029 if muzzle else 0)),
-            (.55*r,front+.103*span,z-(.025 if muzzle else .008)),
-            (.82*r,front+.263*span,z-(.042 if muzzle else .014)),
-            (r,front+.60*span,z-drop),
-            (.82*r,front+.84*span,z-drop*1.18),
-            (.44*r,back-.029,z-drop*.77), (0,back,z-drop*.70)]
+for half, (back, height) in zip(profiles,nape):
+    x,y,z = half[-1]
+    half = half + [(.92*x, y+(back-y)*.60, z-.009),
+                   (.66*x,back-.009,height-.014),(.32*x,back,height),(0,back+.009,height+.008)]
     rings.append(half + [(-x,y,h) for x,y,h in half[-2:0:-1]])
 
-def coat(band, k):
-    side = min(k, 13-k)
-    if (band < 3 and side <= 2) or (band < 2 and side == 3) or side == 0:
-        return 'cream'
-    return 'dark'
+def coat(band, side):
+    k = min(side,17-side)
+    return 'cream' if k==0 or (band<=3 and k<=3) or (band<=2 and k<=4) else 'dark'
 
-head.loft(rings, 'dark', coat)
-
-# The brow rests above a separate oval eye, both tangent to the face.
-for sign in (-1,1):
-    def mirrored(points):
-        return [(sign*x,y,z) for x,y,z in points]
-
-    eye_rings = []
-    for depth, scale in ((.028,.72), (.001,1), (-.009,.83), (-.012,.48)):
-        rim = []
-        for i in range(12):
-            angle = math.tau*i/12
-            x = .206 + .047*math.cos(angle)*scale
-            z = .129 + .063*math.sin(angle)*scale
-            rim.append((x,-.188 + .54*(x-.206) + .30*(z-.129) + depth,z))
-        eye_rings.append(mirrored(rim))
-    head.loft(eye_rings,'eye')
-    head.hull(mirrored([(x,y+.052,z) for x,y,z in [(.125,-.283,.168),(.133,-.280,.195),(.249,-.222,.236),
-                        (.278,-.186,.227),(.256,-.221,.207),(.145,-.287,.164),
-                        (.187,-.181,.186)]]),'eye')
-
-# The bridge and the jowls make one tapered cream volume. Its upper ridge
-# projects ahead of the eye sockets in profile and supports the leather nose.
-muzzle = []
-for y, width, base, top in [(-.162,.280,-.159,.025),(-.283,.232,-.151,.065),
-                             (-.349,.170,-.130,.086),(-.386,.099,-.080,.077)]:
-    half = [(0,y,top),(.62*width,y+.007,top-.010),(width,y+.010,(top+base)/2),
-            (.86*width,y+.011,base+.022),(.37*width,y,base),(0,y,base+.009)]
-    muzzle.append(half + [(-x,depth,z) for x,depth,z in half[-2:0:-1]])
-head.loft(muzzle,'cream')
-# Lip ridges meet just below the nose.
-for sign in (-1,1):
-    # Lip line slopes down from a common center under the nose.
-    head.hull([(sign*x,y,z) for x,y,z in [(0,-.390,-.075),(.053,-.376,-.102),
-              (.113,-.345,-.131),(.066,-.363,-.119),(0,-.385,-.090),(.049,-.349,-.105)]],'eye')
-nose = [(-.064,.051),(-.048,.066),(.048,.066),(.064,.051),(.052,.018),(0,-.014),(-.052,.018)]
-head.loft([[(x*s,y,z*s+.023) for x,z in nose] for s,y in ((.82,-.326),(1,-.369),(.82,-.410))],'eye')
-# Fit the face to the frontal outline while tucking the chin up under the
-# jowls. Keep the mouth socket within the lip and the fixed ear pivots buried.
-for vertex in head.bm.verts:
-    point = vertex.co
-    point.x *= 1.035
-    point.y += .018
-    if point.z >= 0:
-        point.z *= 1.09
-    elif point.z < -.135:
-        point.z = -.135 + (point.z+.135)*.66
+head.loft(rings,'cream',coat,end='dark')
 head.finish()
+# Project the eyes, brows, nose and lip onto the finished skin. This keeps
+# each attachment seated on the changing curvature at the side of the head.
+skin = bmesh.new()
+skin.from_mesh(head.data)
+surface = BVHTree.FromBMesh(skin)
+features = Mesh('Head')
+def point(x,z,relief):
+    hit = surface.ray_cast((x,-1,z),(0,1,0))[0]
+    if hit is None:
+        raise ValueError(f'Facial landmark outside skull at {x}, {z}')
+    return (x,hit.y-relief,z)
+
+for sign in (-1,1):
+    rings = []
+    # Fit a planar oval just ahead of the socket. Only the back rim follows
+    # the skin, keeping the eye from stretching down the slope of the muzzle.
+    rim = [(math.cos(i*math.tau/14),math.sin(i*math.tau/14)) for i in range(14)]
+    cx,cz,rx,rz = .189,.153,.047,.062
+    eye_y = min(point(sign*(cx+rx*c),cz+rz*h,0)[1]-.56*rx*c-.30*rz*h for c,h in rim)
+    for size,relief in [(.84,-.018),(1,.002),(.94,.010),(.71,.015)]:
+        ring = []
+        for c,h in rim:
+            x,z = cx+rx*c*size,cz+rz*h*size
+            y = point(sign*x,z,0)[1] if relief<0 else eye_y+.56*(x-cx)+.30*(z-cz)
+            ring.append((sign*x,y-relief,z))
+        rings.append(ring)
+    features.loft(rings,'eye')
+    # The brow is a tapered chisel shape with a broad front plane.
+    brow = []
+    for x,z,r in [(.111,.179,.006),(.126,.187,.014),(.214,.215,.016),(.251,.227,.009)]:
+        brow.append([point(sign*x,z+r*dz,relief) for dz,relief in
+                     [(-.82,-.005),(-1,.014),(.54,.016),(1,.005),(.63,-.008)]])
+    features.loft(brow,'eye')
+
+# A single broad face on the triangular nose, with narrow bevels at the
+# top and wings, keeps the dark shape readable against the cream bridge.
+outline = [(0,.087),(.046,.086),(.068,.078),(.074,.060),(.067,.044),
+           (.024,.010),(0,.003)]
+outline = [(x,z+.033) for x,z in outline]
+outline += [(-x,z) for x,z in outline[-2:0:-1]]
+nose = []
+nose_y = min(point(x,z,0)[1] for x,z in outline)
+for size,relief in [(.87,-.018),(1,.008),(.85,.024)]:
+    rim = []
+    for x,z in outline:
+        x,z = x*size,.088+(z-.088)*size
+        y = point(x,z,0)[1] if relief<0 else nose_y+.15*(z-.088)
+        rim.append((x,y-relief,z))
+    nose.append(rim)
+features.loft(nose,'eye')
+# A single shallow curved lip runs beneath both muzzle lobes.
+lip = []
+for u in (-1,-.72,-.31,0,.31,.72,1):
+    x,z = .098*u,-.038-.039*abs(u)**1.1
+    thickness = .002+.007*(1-abs(u)**2)
+    lip.append([point(x,z+thickness*math.sin(a*math.tau/8),
+                      .002+.009*math.cos(a*math.tau/8)) for a in range(8)])
+features.loft(lip,'eye')
+features.finish()
+skin.from_mesh(features.data)
+skin.to_mesh(features.data)
+skin.free()
+features.data.update()
 save()

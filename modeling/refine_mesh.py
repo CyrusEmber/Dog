@@ -1,13 +1,52 @@
 """Closed cross-sections for sculpting faceted volumes in joint-local space."""
-import math
-
 import bmesh
 import bpy
 
 
-def oval(rx, ry, z, y=0, sides=12):
-    return [(rx * math.cos(a * math.tau / sides), y + ry * math.sin(a * math.tau / sides), z)
-            for a in range(sides)]
+# Scene-linear paint multipliers. Fur warms toward the crown and goes plummy
+# in shadow; ivory takes on peach under the jaw and inside the paw.
+WASH = {'dark': ((.62,.66,.85), (1,.97,.92)),
+        'cream': ((.89,.72,.64), (1,.99,.98)),
+        'pink': ((.82,.62,.66), (1,.96,.88))}
+
+
+def paint_fur(mesh):
+    painted = {i: mat for i,mat in enumerate(mesh.materials) if mat.name in WASH}
+    if not painted:
+        return
+    for mat in painted.values():
+        tree = mat.node_tree
+        bsdf = tree.nodes.get('Principled BSDF')
+        mix = tree.nodes.get('Coat wash')
+        if mix is None:
+            attribute = tree.nodes.new('ShaderNodeVertexColor')
+            attribute.layer_name = 'Coat wash'
+            mix = tree.nodes.new('ShaderNodeMix')
+            mix.name = 'Coat wash'
+            mix.data_type = 'RGBA'
+            mix.blend_type = 'MULTIPLY'
+            mix.inputs[0].default_value = 1
+            tree.links.new(attribute.outputs['Color'],mix.inputs[7])
+            tree.links.new(mix.outputs[2],bsdf.inputs['Base Color'])
+        mix.inputs[6].default_value = mat.diffuse_color
+        bsdf.inputs['Roughness'].default_value = .91
+        bsdf.inputs['Specular IOR Level'].default_value = .15
+
+    colors = mesh.color_attributes.get('Coat wash')
+    if colors is None:
+        colors = mesh.color_attributes.new(name='Coat wash', type='BYTE_COLOR', domain='CORNER')
+    zs = [v.co.z for v in mesh.vertices]
+    bottom, height = min(zs), max(zs)-min(zs)
+    for face in mesh.polygons:
+        mat = painted.get(face.material_index)
+        if mat is None:
+            continue
+        shadow, light = WASH[mat.name]
+        for loop in face.loop_indices:
+            x,y,z = mesh.vertices[mesh.loops[loop].vertex_index].co
+            t = max(0,min(1,(z-bottom)/height - .08*y + .035*x))
+            t = t*t*(3-2*t)
+            colors.data[loop].color = tuple(a+(b-a)*t for a,b in zip(shadow,light))+(1,)
 
 
 class Mesh:
@@ -36,13 +75,6 @@ class Mesh:
         if not closed:
             face(rings[-1], end or material)
 
-    def hull(self, points, material):
-        vertices = [self.bm.verts.new(p) for p in points]
-        result = bmesh.ops.convex_hull(self.bm, input=vertices)
-        for face in result['geom']:
-            if isinstance(face, bmesh.types.BMFace):
-                face.material_index = self.slots[material]
-
     def finish(self):
         bm = self.bm
         bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
@@ -51,6 +83,7 @@ class Mesh:
         bm.to_mesh(self.data)
         bm.free()
         self.data.update()
+        paint_fur(self.data)
 
 
 def save():

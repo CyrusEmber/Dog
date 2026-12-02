@@ -3,35 +3,34 @@ import math
 import sys
 from pathlib import Path
 
+from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from refine_mesh import Mesh, save
 
 tail = Mesh('Tail')
-# Elliptical sections descend over the croup and sweep back toward the tip.
-# A staggered ring gives the cream tip a feathered boundary on the rump side.
-sections = [(.017,-.105,.062,.076),(-.022,-.044,.132,.126),
-            (-.104,.004,.181,.159),(-.172,.053,.208,.162),
-            (-.255,.091,.199,.153),(-.374,.128,.169,.147),
-            (-.445,.178,.107,.106),(-.458,.249,.029,.036)]
+# Only the bend of the brush gets a new cross-section. The cream boundary
+# sweeps between two sections so its lightning-shaped edge cuts across planes.
+centers = [Vector(p) for p in [(0,-.171,-.120),(-.066,-.060,-.157),
+           (-.183,.015,-.166),(-.271,.075,-.095),(-.337,.123,.043),
+           (-.367,.151,.188)]]
+widths = [(.067,.075),(.139,.129),(.180,.174),(.210,.185),(.149,.140),(.009,.012)]
+seam = [.26,.10,.57,.79,.33,.52,.86,.48,.18,.59]
 rings = []
-for band,(z,y,rx,ry) in enumerate(sections):
-    rim = []
-    for i in range(12):
-        a = i*math.tau/12
-        rear = math.cos(a)
-        offset = 0
-        if band in (3,4,5):
-            # On the back the white rises in one point, as on the reference.
-            offset = (.065*max(0,rear)**3 - (.031 if i%2 else 0)) * (1 if band==4 else .45)
-        sweep = band / (len(sections)-1)
-        rim.append((rx*math.sin(a)-.103*sweep, .78*(y+ry*rear)-.067, z+offset))
-    rings.append(rim)
-
-def coat(band, side):
-    rearward = min(side,11-side)
-    transition = (2,3,3,4,4,5)[rearward]
-    return 'cream' if band>=transition else 'dark'
-
-tail.loft(rings,'dark',coat,end='cream')
+for band in range(6):
+    ring = []
+    for k, offset in enumerate(seam):
+        a = k*math.tau/len(seam)
+        # The color change cuts through the broad flank between stations 2 and 4.
+        station = (0,1,2,2+2*offset,4.19,5)[band]
+        j = min(int(station),len(centers)-2)
+        t = station-j
+        center = centers[j].lerp(centers[j+1],t)
+        tangent = (centers[min(j+2,5)]-centers[max(j-1,0)]).normalized()
+        across = tangent.cross(Vector((1,0,0))).normalized()
+        radial = tangent.cross(across).normalized()
+        width,depth = [a0+(a1-a0)*t for a0,a1 in zip(widths[j],widths[j+1])]
+        ring.append(center + across*width*math.cos(a) + radial*depth*math.sin(a))
+    rings.append(ring)
+tail.loft(rings,'dark',lambda band,k: 'cream' if band>=3 else 'dark',end='cream')
 tail.finish()
 save()

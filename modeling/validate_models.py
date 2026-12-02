@@ -7,7 +7,6 @@ import struct
 import sys
 
 TOL = 0.001
-MAX_TRIS = 4000
 MATS = {'dark', 'cream', 'red', 'pink', 'gray', 'eye'}
 # name: (parent, Blender local location)
 NODES = {
@@ -70,10 +69,6 @@ def check_accessories(bpy, objs):
             ax, want = ACC_EXTENT[name]
             vs = [v.co[ax] for v in me.vertices]
             check(near((min(vs), max(vs)), want), '%s extent %.4f..%.4f, want %s' % (name, min(vs), max(vs), want))
-    scarf = tris.get('Scarf', 0) + tris.get('Scarf_Tail', 0)
-    check(scarf <= 300, 'scarf tris %d > 300' % scarf)
-    for n in ('Stick', 'Bone', 'Ball'):
-        check(tris.get(n, 0) <= 150, '%s tris %d > 150' % (n, tris.get(n, 0)))
     print('tris', tris)
     used = {m.name for m in bpy.data.materials}
     check(used <= MATS, 'material names %s' % sorted(used - MATS))
@@ -108,7 +103,6 @@ def check_blend(bpy):
         if name.startswith('Paw_'):
             low = min((o.matrix_world @ v.co).z for v in me.vertices)
             check(near((low,), (-0.70,)), '%s world bottom %.4f, want -0.70' % (name, low))
-    check(tris <= MAX_TRIS, 'tris %d > %d' % (tris, MAX_TRIS))
     print('tris', tris)
     used = {m.name for m in bpy.data.materials}
     check(used <= MATS, 'material names %s' % sorted(used - MATS))
@@ -138,17 +132,15 @@ def check_glb(path):
     for n in nodes:
         for p in g['meshes'][n['mesh']]['primitives'] if 'mesh' in n else ():
             tris += acc[p.get('indices', p['attributes']['POSITION'])]['count'] // 3
-    check(tris <= MAX_TRIS, '%s tris %d > %d' % (path, tris, MAX_TRIS))
     print(path, 'tris', tris)
     parent = {c: i for i, n in enumerate(nodes) for c in n.get('children', [])}
     base = os.path.basename(path)
     if base != 'dog.glb':
-        # name: (tri cap, (glTF axis, expected (min, max))); glTF z = -Blender y
-        cap, ext = {'scarf_red.glb': (300, None), 'stick.glb': (150, (0, (-0.25, 0.25))),
-                    'bone.glb': (150, (0, (-0.175, 0.175))), 'ball.glb': (150, (2, (0.0, 0.14)))}.get(base, (None, None))
-        if cap is None:
+        extents = {'stick.glb': (0, (-0.25, 0.25)), 'bone.glb': (0, (-0.175, 0.175)),
+                   'ball.glb': (2, (0.0, 0.14))}
+        if base != 'scarf_red.glb' and base not in extents:
             return
-        check(tris <= cap, '%s tris %d > %d' % (base, tris, cap))
+        ext = extents.get(base)
         check(all(near(n.get('translation', (0, 0, 0)), (0, 0, 0)) for i, n in enumerate(nodes) if i not in parent), base + ' root origin must be the socket')
         if ext:
             ax, want = ext

@@ -9,9 +9,9 @@ from refine_mesh import Mesh, save
 body = Mesh('Body')
 # Transverse sections run from brisket to croup. A raised waist separates
 # the two supporting masses; pale fur follows only the underside.
-sections = [(-.625,.137,.10,-.28),(-.49,.269,.16,-.389),(-.31,.310,.14,-.421),
-            (-.12,.278,.085,-.365),(.075,.244,.076,-.292),(.245,.287,.093,-.330),
-            (.35,.286,.075,-.344),(.435,.236,.012,-.265),(.489,.143,-.052,-.188)]
+sections = [(-.625,.137,.10,-.28),(-.49,.269,.16,-.389),(-.31,.326,.151,-.421),
+            (-.12,.278,.085,-.365),(.075,.254,.057,-.292),(.245,.309,.111,-.348),
+            (.35,.307,.093,-.359),(.435,.236,.012,-.265),(.489,.143,-.052,-.188)]
 def section(y, width, top, base):
     mid, depth = (top+base)/2, (top-base)/2
     return [(width*math.cos(i*math.tau/12),y,mid+depth*math.sin(i*math.tau/12))
@@ -34,5 +34,23 @@ for width, length, cy, high, fall, jag in [
         rim.append((width*math.sin(a)*(1-.26*front**2),cy+length*math.cos(a),z))
     mane.append(rim)
 body.loft(mane,'cream')
+# Overlapping, broad throat locks follow the chest rather than ending at
+# one circular hem. The outer pair rolls over the shoulder.
+for angle, length, width in [(0,.308,.129),(-.64,.245,.113),(.64,.245,.113),
+                             (-1.21,.170,.095),(1.21,.170,.095)]:
+    sa,ca = math.sin(angle),math.cos(angle)
+    loops = []
+    for t, size in [(0,.45),(.29,1),(.62,.83),(.85,.44),(1,.035)]:
+        x = (.285-.056*t)*sa
+        y = -.422-(.228+.022*math.sin(math.pi*t)-.033*t)*ca
+        z = -.077+.08*(1-ca)-length*t
+        ring = []
+        for k in range(6):
+            a = k*math.tau/6
+            tangent = width*size*math.cos(a)
+            normal = .047*size*math.sin(a)
+            ring.append((x+tangent*ca+normal*sa,y+tangent*sa-normal*ca,z))
+        loops.append(ring)
+    body.loft(loops,'cream')
 body.finish()
 save()
