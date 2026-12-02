@@ -1,8 +1,9 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
 body { background: #1a1a2e; color: #e0e0e0; font: 13px monospace; display: flex; height: 100vh; overflow: hidden; }
 
 #sidebar {
-  width: 220px; min-width: 220px; background: #16213e;
+  width: 248px; min-width: 248px; background: #16213e;
   padding: 12px; display: flex; flex-direction: column; gap: 10px;
   overflow-y: auto; border-right: 1px solid #0f3460;
 }
@@ -35,14 +36,14 @@ textarea {
   padding: 6px; border-radius: 3px;
 }
 
-#canvas-wrap { flex: 1; display: flex; align-items: center; justify-content: center; background: #0d0d1a; }
+#canvas-wrap { flex: 1; min-width: 0; padding: 16px; display: flex; align-items: center; justify-content: center; background: #0d0d1a; }
 
 canvas {
   border: 1px solid #0f3460;
   cursor: crosshair;
   touch-action: none;
-  max-width: 100%;
-  max-height: 100%;
+  width: min(100%, calc((100vh - 32px) * 768 / 496));
+  height: auto;
 }
 
 #hint {
@@ -54,3 +55,16 @@ select {
   background: #0a1628; border: 1px solid #0f3460; color: #ccc;
   padding: 5px 8px; font: 12px monospace; width: 100%; border-radius: 3px;
 }
+
+#prop-controls, #selection-controls {
+  background: #111b33; border: 1px solid #234065; border-radius: 4px; padding: 8px;
+}
+#selection-details { display: grid; gap: 8px; }
+#selection-name { color: #fff1c4; font-weight: 600; }
+#prop-controls > div, #edit-piece-fields > .field-grid, #edit-support-row { margin-bottom: 8px; }
+#selection-controls > h2 { margin: 0 0 6px; }
+#selection-help { margin-bottom: 6px; }
+#edit-support-row { display: grid; gap: 4px; margin: 8px 0 0; }
+#edit-support-preview { color: #81ecf4; }
+.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.help-text { margin-top: 5px; color: #a9b6c9; font-size: 11px; line-height: 1.45; }

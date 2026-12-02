@@ -1,55 +1,146 @@
-import { getLevelNames, loadLevel } from '../game/level-loader.js';
+import defaultCover from '../assets/menu/default.webp';
+import testCover from '../assets/menu/test.webp';
+import { createLevelPreview } from './level-preview.js';
 
-export function createLevelSelect(context) {
-  const overlay = document.createElement('div');
-  overlay.style.cssText =
-    'position:fixed;top:0;left:0;width:100%;height:100%;' +
-    'background:rgba(0,0,0,0.88);display:flex;flex-direction:column;' +
-    'justify-content:center;align-items:center;gap:24px;z-index:400;' +
-    'font-family:sans-serif';
+const PRESET_CARDS = new Map([
+  ['default', { title: '默认草场', cover: defaultCover }],
+  ['test', { title: '测试草场', cover: testCover }]
+]);
 
-  const title = document.createElement('h1');
-  title.textContent = '🐕 牧羊犬模拟器 3D';
-  title.style.cssText = 'color:#fff;margin:0 0 8px;font-size:32px';
-  overlay.appendChild(title);
-
-  const grid = document.createElement('div');
-  grid.style.cssText = 'display:flex;gap:20px;flex-wrap:wrap;justify-content:center';
-  overlay.appendChild(grid);
-
-  for (const name of getLevelNames()) {
-    const data = loadLevel(name);
-    const card = document.createElement('div');
-    card.style.cssText =
-      'background:#fff;border-radius:10px;padding:20px 28px;cursor:pointer;' +
-      'min-width:160px;text-align:center;transition:transform 0.15s;' +
-      'box-shadow:0 4px 16px rgba(0,0,0,0.4)';
-    const caption = document.createElement('div');
-    caption.style.cssText = 'font-size:18px;font-weight:bold;margin-bottom:8px';
-    caption.textContent = name;
-    const detail = document.createElement('div');
-    detail.style.cssText = 'font-size:14px;color:#555';
-    detail.textContent = data.sheep.length + ' 只羊';
-    card.append(caption, detail);
-
-    card.onmouseenter = () => { card.style.transform = 'scale(1.06)'; };
-    card.onmouseleave = () => { card.style.transform = 'scale(1)'; };
-
-    card.onclick = () => {
-      if (name !== context.params.level) {
-        const url = new URL(location.href);
-        url.searchParams.delete('preview');
-        url.searchParams.set('level', name);
-        location.assign(url);
-        return;
-      }
-      overlay.remove();
-      context.events.emit('game:start', { level: name });
-    };
-
-    grid.appendChild(card);
+function createLevelCard(name, level, onSelect) {
+  const preset = PRESET_CARDS.get(name);
+  const cover = preset ? document.createElement('img') : createLevelPreview(level);
+  cover.className = 'menu-level-cover';
+  if (preset) {
+    cover.src = preset.cover;
+    cover.alt = '';
   }
 
-  document.body.appendChild(overlay);
-  return { overlay };
+  const title = document.createElement('b');
+  title.textContent = preset?.title ?? name;
+  const count = document.createElement('small');
+  count.textContent = `${level.sheep.length} 只羊`;
+  const caption = document.createElement('span');
+  caption.className = 'menu-level-caption';
+  caption.append(title, count);
+
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'menu-level-card';
+  card.title = title.textContent;
+  card.dataset.levelName = name;
+  card.append(cover, caption);
+  card.addEventListener('click', () => onSelect(name));
+  return card;
+}
+
+export function createStartMenu({ onSelect, onSettings, onScreenChange, screen = 'title' }) {
+  const root = document.getElementById('start-menu');
+  const title = root.querySelector('#menu-title');
+  const modes = root.querySelector('#menu-modes');
+  const drawer = root.querySelector('#menu-levels');
+  const start = root.querySelector('#menu-start');
+  const custom = root.querySelector('#menu-custom');
+  const back = root.querySelector('#menu-back');
+  const close = root.querySelector('#menu-levels-close');
+  const settings = root.querySelector('#menu-settings');
+  const total = root.querySelector('#menu-level-count');
+  const grid = root.querySelector('#menu-level-grid');
+  let activeScreen = 'title';
+  let levelRequest = 0;
+
+  async function refreshLevels() {
+    const request = ++levelRequest;
+    if (!grid.childElementCount) total.textContent = '正在读取关卡…';
+    try {
+      const { getLevelNames, getLevel } = await import('../game/level-loader.js');
+      if (request !== levelRequest || activeScreen !== 'levels' || root.hidden) return;
+      const focusedName = grid.contains(document.activeElement) ? document.activeElement.dataset.levelName : undefined;
+      const scrollTop = grid.scrollTop;
+      const cards = document.createDocumentFragment();
+      let nextFocus = close;
+      for (const name of getLevelNames()) {
+        if (typeof name !== 'string' || !name.trim()) continue;
+        const level = getLevel(name);
+        if (!level) continue;
+        const card = createLevelCard(name, level, onSelect);
+        cards.append(card);
+        if (name === focusedName) nextFocus = card;
+      }
+
+      grid.replaceChildren(cards);
+      grid.scrollTop = scrollTop;
+      total.textContent = `${grid.childElementCount} 个关卡`;
+      if (focusedName !== undefined && !root.inert) nextFocus.focus({ preventScroll: true });
+    } catch (error) {
+      if (request !== levelRequest || activeScreen !== 'levels' || root.hidden) return;
+      total.textContent = '关卡读取失败';
+      console.error('无法打开关卡列表', error);
+    }
+  }
+
+  function setScreen(next, moveFocus = true) {
+    activeScreen = next === 'mode' || next === 'levels' ? next : 'title';
+    const atTitle = activeScreen === 'title';
+    const levelsOpen = activeScreen === 'levels';
+    root.dataset.screen = activeScreen;
+    if (moveFocus) delete root.dataset.intro;
+    title.hidden = !atTitle;
+    modes.hidden = atTitle;
+    drawer.inert = !levelsOpen;
+    custom.setAttribute('aria-expanded', String(levelsOpen));
+    if (levelsOpen) {
+      grid.scrollTop = 0;
+      refreshLevels();
+    } else {
+      // Clear previous buttons so a new visit cannot activate an old save while loading.
+      grid.replaceChildren();
+      total.textContent = '';
+    }
+
+    if (moveFocus && !root.inert) {
+      const target = levelsOpen ? close : atTitle ? start : custom;
+      target.focus({ preventScroll: levelsOpen });
+      if (levelsOpen && root.scrollHeight > root.clientHeight) {
+        target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    }
+    onScreenChange?.(activeScreen);
+  }
+
+  function goBack() {
+    if (activeScreen === 'levels') setScreen('mode');
+    else if (activeScreen === 'mode') setScreen('title');
+  }
+
+  start.addEventListener('click', () => setScreen('mode'));
+  custom.addEventListener('click', () => setScreen(activeScreen === 'levels' ? 'mode' : 'levels'));
+  back.addEventListener('click', goBack);
+  close.addEventListener('click', goBack);
+  settings.addEventListener('click', () => onSettings(settings));
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.repeat || event.defaultPrevented || root.hidden || root.inert) return;
+    if (activeScreen === 'title' || (event.target !== document.body && !root.contains(event.target))) return;
+    event.preventDefault();
+    goBack();
+  });
+  window.addEventListener('storage', () => {
+    if (activeScreen === 'levels' && !root.hidden) refreshLevels();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && activeScreen === 'levels' && !root.hidden) refreshLevels();
+  });
+
+  setScreen(screen, screen !== 'title');
+  if (screen === 'title') {
+    const revealTitle = () => {
+      if (root.dataset.intro === 'pending') root.dataset.intro = 'ready';
+    };
+    start.addEventListener('focus', () => { delete root.dataset.intro; }, { once: true });
+    const timeout = window.setTimeout(revealTitle, 650);
+    root.querySelector('.menu-backdrop').decode().catch(() => {}).then(() => {
+      window.clearTimeout(timeout);
+      revealTitle();
+    });
+  }
 }

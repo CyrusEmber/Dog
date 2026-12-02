@@ -8,7 +8,7 @@ export function createPerfMonitor(context) {
   if (params.debug) {
     panel = document.createElement('div');
     panel.style.cssText =
-      'position:fixed;top:10px;left:10px;background:rgba(0,0,0,.85);' +
+      'position:fixed;top:calc(94px + env(safe-area-inset-top, 0px));left:10px;background:rgba(0,0,0,.85);' +
       'color:#0f0;font:12px monospace;padding:8px 10px;pointer-events:none;white-space:pre;' +
       'border-radius:4px;line-height:1.5';
     document.body.appendChild(panel);

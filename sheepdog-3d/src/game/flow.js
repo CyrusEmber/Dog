@@ -7,6 +7,7 @@ export function createGameFlow(context) {
   const totalSheep = context.sheep.list.length;
 
   events.on('sheep:penned', () => {
+    if (gameState !== 'playing') return;
     sheepInPen++;
     if (sheepInPen >= totalSheep) {
       gameState = 'victory';
@@ -21,7 +22,7 @@ export function createGameFlow(context) {
     get state()      { return gameState; },
 
     update(dt) {
-      if (gameState !== 'playing' || context.levelSelect?.overlay.isConnected) return;
+      if (gameState !== 'playing') return;
       timeLeft -= dt;
       if (timeLeft <= 0) {
         timeLeft  = 0;

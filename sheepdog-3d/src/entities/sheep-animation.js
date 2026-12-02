@@ -2,7 +2,7 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { updateFootstep } from './footstep.js';
 import { HOOF_HEIGHT, UPPER_LEG_LENGTH, LOWER_LEG_LENGTH } from './sheep-model.js';
-import { limitBarrierTurn } from '../world/barrier-contact.js';
+import { groundBarrierFilter, limitBarrierTurn } from '../world/barrier-contact.js';
 
 const BARK_JUMP_DURATION = 0.15;
 const GRAZE_PERIOD = 0.88;
@@ -63,7 +63,8 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
     const yawDelta = Math.atan2(Math.sin(turn), Math.cos(turn));
     const oldYaw = model.rotation.y;
     const nextYaw = limitBarrierTurn(barriers, sheep.position, model.userData.contactBody,
-      oldYaw, oldYaw + damp(0, yawDelta, 8, dt));
+      oldYaw, oldYaw + damp(0, yawDelta, 8, dt),
+      groundBarrierFilter(terrain, model.userData.footprint.height));
     model.rotation.y = limitTurn?.(oldYaw, nextYaw) ?? nextYaw;
     const bodyTurn = model.rotation.y - oldYaw;
     headYaw = clamp(yawDelta - bodyTurn, -0.45, 0.45);

@@ -1,4 +1,4 @@
-import { PROP_TYPES } from '../world/prop-layout.js';
+import { defaultObstacleProps, PROP_TYPES } from '../world/prop-layout.js';
 import { DEFAULT_PEN } from '../world/enclosure-layout.js';
 
 const LEVELS = {
@@ -7,7 +7,8 @@ const LEVELS = {
       pos: [x, z], personality: 'normal'
     }))),
     pen: DEFAULT_PEN,
-    dogStart: [18, 22]
+    dogStart: [18, 22],
+    props: defaultObstacleProps()
   },
 
   test: {
@@ -61,7 +62,12 @@ export function parseLevel(json) {
   if (data.props !== undefined) {
     level.props = shapeList(data.props, prop => prop && PROP_TYPES.includes(prop.type) && point(prop.pos, 2) &&
       (prop.size === undefined || (Number.isFinite(prop.size) && prop.size > 0 && prop.size <= 12)) &&
-      (prop.yaw === undefined || Number.isFinite(prop.yaw)), '道具');
+      (prop.yaw === undefined || Number.isFinite(prop.yaw)) &&
+      (prop.elevation === undefined || (Number.isFinite(prop.elevation) && Math.abs(prop.elevation) <= 36)) &&
+      (prop.id === undefined || (typeof prop.id === 'string' && prop.id.trim().length > 0)) &&
+      (prop.group === undefined || (typeof prop.group === 'string' && prop.group.trim().length > 0)), '道具');
+    const ids = level.props.flatMap(prop => prop.id === undefined ? [] : [prop.id]);
+    if (new Set(ids).size !== ids.length) throw new Error('道具 ID 重复');
   }
   return level;
 }

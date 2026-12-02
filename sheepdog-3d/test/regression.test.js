@@ -4,6 +4,7 @@ import { Box3, Color, Raycaster, Scene, Vector3 } from 'three';
 import { createEventBus } from '../src/core/events.js';
 import { createRandom } from '../src/core/random.js';
 import { createDog } from '../src/entities/dog.js';
+import { clearObstacleSpawns } from '../src/entities/animal-contact.js';
 import { initSheepBarkListener } from '../src/entities/sheep-ai.js';
 import { createSheepModel, HOOF_HEIGHT } from '../src/entities/sheep-model.js';
 import { createSheepManager } from '../src/entities/sheep.js';
@@ -14,6 +15,9 @@ import { FIELD_BOUNDS } from '../src/world/field.js';
 import { createGrazingMap } from '../src/world/meadow.js';
 import { createMeadowCover } from '../src/world/meadow-cover.js';
 import { createPen } from '../src/world/pen.js';
+import { createProps } from '../src/world/props.js';
+import { createPropPreset } from '../src/world/prop-layout.js';
+import { createTerrain } from '../src/world/terrain.js';
 import { createPenLayout, createStoneWallLayout, keepSpawnInsideStoneWall } from '../src/world/enclosure-layout.js';
 
 const DT = 1 / 60;
@@ -46,7 +50,7 @@ after(() => {
   delete globalThis.document;
 });
 
-function createGame(spawnList, { menuOpen = false, pen, dogStart, seed = 12345, getHeightAt = () => 0 } = {}) {
+function createGame(spawnList, { pen, dogStart, seed = 12345, getHeightAt = () => 0, useTerrain = false } = {}) {
   const context = {
     scene: new Scene(),
     renderer: { capabilities: { getMaxAnisotropy: () => 1 } },
@@ -59,14 +63,14 @@ function createGame(spawnList, { menuOpen = false, pen, dogStart, seed = 12345, 
       getHeightAt,
       cover: createMeadowCover(FIELD_BOUNDS),
       grazing: createGrazingMap(FIELD_BOUNDS)
-    },
-    levelSelect: { overlay: { isConnected: menuOpen } }
+    }
   };
+  if (useTerrain) context.terrain = createTerrain(context);
   if (dogStart) {
     context.input = { move: { x: 0, y: 0 }, sprint: false, down: () => false, pressed: () => false };
     context.dog = createDog(context);
     const [x, z] = dogStart;
-    context.dog.position.set(x, getHeightAt(x, z) + context.dog.position.y, z);
+    context.dog.position.set(x, context.terrain.getHeightAt(x, z) + context.dog.position.y, z);
   }
   context.sheep = createSheepManager(context, spawnList);
   initSheepBarkListener(context);
@@ -565,23 +569,12 @@ test('the seeded flock has centered torso variation independent of size and pres
   }
 });
 
-test('the menu holds sheep still, then the default flock grazes and walks on staggered schedules', () => {
+test('the default flock grazes and walks on staggered schedules', () => {
   const spawnList = getLevel('default').sheep;
-  const game = createGame(spawnList, { menuOpen: true });
-  const replay = createGame(spawnList, { menuOpen: true });
+  const game = createGame(spawnList);
+  const replay = createGame(spawnList);
   const flock = game.sheep.list;
-  const startingPositions = flock.map(sheep => sheep.position.toArray());
-  const startingTimers = flock.map(sheep => sheep.behavior.timeLeft);
-  for (let frame = 0; frame < 8 * 60; frame++) {
-    tick(game);
-    tick(replay);
-  }
-  assert.deepEqual(flock.map(sheep => sheep.position.toArray()), startingPositions);
-  assert.deepEqual(flock.map(sheep => sheep.behavior.timeLeft), startingTimers);
   assert(!grassWasEaten(game));
-
-  game.levelSelect.overlay.isConnected = false;
-  replay.levelSelect.overlay.isConnected = false;
   const firstWalk = new Map();
   const phases = new Set();
   const tripSpeeds = new Set();
@@ -983,11 +976,260 @@ test('a sheep can turn back toward the meadow without rotating into the stone wa
   assert(sheep.position.x < 44.7, 'the sheep did not escape the wall after turning');
 });
 
-test('the 180-second timer starts only after dismissing level selection', () => {
-  const game = createGame([{ pos: [0, 0] }], { menuOpen: true });
-  for (let frame = 0; frame < 180; frame++) tick(game);
+test('a newly launched game starts with a full 180-second timer', () => {
+  const game = createGame([{ pos: [0, 0] }]);
   assert.equal(game.flow.timeLeft, 180);
-  game.levelSelect.overlay.isConnected = false;
   tick(game);
-  assertClose(game.flow.timeLeft, 180 - DT, 'countdown after choosing the level');
+  assertClose(game.flow.timeLeft, 180 - DT, 'countdown after the first gameplay update');
+});
+
+
+function prop(x, z, { radiusX = 0.75, radiusZ = 0.75, yaw = 0, bottom = 0, top = 2.8 } = {}) {
+  return { x, z, yaw, radiusX, radiusZ, bottom, top };
+}
+
+test('the dog can sprint past a glancing rock and through an open gap, while a direct sprint stops', () => {
+  for (const dt of [DT, 0.05]) {
+    const game = createGame([], { dogStart: [0, -4] });
+    const rock = prop(0, 0, { radiusX: 0.65, radiusZ: 1.35, yaw: 0.45 });
+    game.props = { colliders: [prop(0, 0, { radiusX: 0.65, radiusZ: 1.35 })] };
+    game.input.move.y = -1;
+    game.input.sprint = true;
+    for (let time = 0; time < 2; time += dt) game.dog.update(dt);
+    assert.ok(game.dog.position.z < -1.45, 'a direct approach must stay on the near side');
+
+    for (const [startX, pieces] of [
+      [1.0, [rock]],
+      [0, [prop(-1.15, 0), prop(1.15, 0)]]
+    ]) {
+      const route = createGame([], { dogStart: [startX, -4] });
+      route.props = { colliders: pieces };
+      route.input.move.y = -1;
+      route.input.sprint = true;
+      for (let time = 0; time < 2; time += dt) route.dog.update(dt);
+      assert.ok(route.dog.position.z > 4, 'a glancing hit or gap must leave forward progress');
+    }
+  }
+});
+
+test('a jump clears a low rock on a slope, lands and leaves a high obstacle impassable', () => {
+  for (const dt of [DT, 0.05]) {
+    for (const top of [0.4, 2.8]) {
+      const ground = (_x, z) => z * 0.1;
+      const game = createGame([], { dogStart: [0, -2.15], getHeightAt: ground });
+      game.props = { colliders: [prop(0, 0, { radiusX: 0.8, radiusZ: 0.53, bottom: -0.15, top })] };
+      game.input.move.y = -1;
+      let press = true;
+      game.input.pressed = () => press;
+      let minimumOverRock = Infinity;
+      for (let time = 0; time < 1.8; time += dt) {
+        game.dog.update(dt);
+        press = false;
+        if (Math.abs(game.dog.position.z) < 0.53) minimumOverRock = Math.min(minimumOverRock, game.dog.feetY);
+      }
+      assert.equal(game.dog.onGround, true);
+      assert.ok(Math.abs(game.dog.feetY - ground(game.dog.position.x, game.dog.position.z)) < 0.01);
+      if (top < 1) {
+        assert.ok(game.dog.position.z > 2, 'the same jump must clear the small rock');
+        assert.ok(minimumOverRock >= top - 0.01 && Number.isFinite(minimumOverRock));
+      } else {
+        assert.ok(game.dog.position.z < -0.9, 'the rock must stop the jump');
+      }
+    }
+  }
+});
+
+test('an elevated obstacle permits a dog underneath but stops a jump into its underside', () => {
+  const game = createGame([], { dogStart: [0, -2.4] });
+  game.props = { colliders: [prop(0, 0, { radiusX: 1.1, radiusZ: 0.8, bottom: 1.5, top: 2.25 })] };
+  game.input.move.y = -1;
+  for (let frames = 0; frames < 40 && game.dog.position.z < -0.2; frames++) game.dog.update(DT);
+  assert.ok(game.dog.position.z > -0.5);
+  game.input.move.y = 0;
+  for (let frames = 0; frames < 14; frames++) game.dog.update(DT);
+  game.input.pressed = () => true;
+  game.dog.update(DT);
+  game.input.pressed = () => false;
+  let apex = 0;
+  for (let frames = 0; frames < 45; frames++) {
+    game.dog.update(DT);
+    apex = Math.max(apex, game.dog.feetY);
+  }
+  assert.ok(apex > 0.2 && apex <= 0.361);
+  assert.equal(game.dog.onGround, true);
+});
+
+test('a sheep reroutes around props under dog pressure and never moves through their footprint', () => {
+  for (const dt of [DT, 0.05]) {
+    const game = createGame([{ pos: [0, -2.4] }], { dogStart: [0, -5] });
+    const [sheep] = game.sheep.list;
+    sheep.model.rotation.y = 0;
+    game.props = { colliders: [prop(0, 0, { radiusX: 0.8, radiusZ: 0.8 })] };
+    let sideDistance = 0;
+    for (let time = 0; time < 5; time += dt) {
+      tick(game, dt);
+      if (Math.abs(sheep.position.z) <= 0.7) assert.ok(Math.abs(sheep.position.x) > 1.04);
+      sideDistance = Math.max(sideDistance, Math.abs(sheep.position.x));
+    }
+    assert.ok(sideDistance > 1.25);
+    assert.ok(sheep.position.z > 0.8, 'sheep should make it around the solid rock');
+  }
+});
+
+test('the game moves an animal spawned inside an obstacle to a nearby free position', () => {
+  const game = createGame([{ pos: [6, 0] }], { dogStart: [0, 0] });
+  game.props = { colliders: [prop(0, 0), prop(6, 0)] };
+  clearObstacleSpawns(game);
+  const [sheep] = game.sheep.list;
+  assert.ok(game.dog.position.length() > 1.05 && game.dog.position.length() < 1.9);
+  assert.ok(Math.hypot(sheep.position.x - 6, sheep.position.z) > 1.15);
+  assert.deepEqual(sheep.prevPosition, sheep.position);
+});
+
+
+
+test('a body shove cannot push a sheep through an obstacle at either frame step', () => {
+  for (const dt of [DT, 0.05]) {
+    const game = createGame([{ pos: [0, -3] }], { dogStart: [0, -6] });
+    const [sheep] = game.sheep.list;
+    sheep.model.rotation.y = 0;
+    game.props = { colliders: [prop(0, 0, { radiusX: 1.1, radiusZ: 1.1 })] };
+    game.input.move.y = -1;
+    game.input.sprint = true;
+    // Advance the dog only. Any sheep movement here must be a body shove, not a response to pressure.
+    for (let time = 0; time < 3; time += dt) game.dog.update(dt);
+    assert.ok(sheep.position.z > -2.4, 'the dog should physically move the sheep toward the rock');
+    assert.ok(sheep.position.z < -1.8 && game.dog.position.z < sheep.position.z - 1.1);
+    assert.ok(game.dog.speed < 0.1);
+  }
+});
+
+test('natural grazing skips a grass point beyond a rock and resumes at a reachable point', () => {
+  const pen = { pos: [25, 0, -15], width: 4.2, rotation: 0 };
+  const game = createGame([{ pos: [0, -1.7] }], { pen });
+  const [sheep] = game.sheep.list;
+  game.props = createProps(game, { props: createPropPreset('rock-medium', [0, 0], 0.5) });
+  sheep.state = 'roam';
+  sheep.behavior.timeLeft = 0;
+  let directions = 0;
+  sheep.behavior.rng = {
+    range(min, max) {
+      if (min === 0 && max === Math.PI * 2) return ++directions === 1 ? Math.PI / 2 : 3 * Math.PI / 2;
+      if (min === 1.5 && max === 4) return 3.7;
+      return (min + max) / 2;
+    }
+  };
+  tick(game);
+  assert.equal(directions, 2);
+  assert.ok(sheep.behavior.target.z < -3);
+  for (let frame = 0; frame < 600 && sheep.state !== 'graze'; frame++) tick(game);
+  assert.equal(sheep.state, 'graze');
+  assert.ok(sheep.position.z < -4.8);
+  for (let frame = 0; frame < 60; frame++) tick(game);
+  assert.ok(game.terrain.grazing.texture.image.data.some(depth => depth < 255));
+});
+
+
+test('real rock models block the large body, let the dog skirt its tip, and support a low jump on their surface', () => {
+  const pen = { pos: [25, 0, -15], width: 4.2, rotation: 0 };
+  for (const dt of [DT, 0.05]) {
+    const rock = createPropPreset('rock-large', [0, 0], 0.4);
+    for (const [x, shouldPass] of [[0, false], [2.25, true]]) {
+      const game = createGame([], { pen, dogStart: [x, -5] });
+      game.props = createProps(game, { props: rock });
+      game.input.move.y = -1;
+      game.input.sprint = true;
+      const [large] = game.props.colliders;
+      let turnedAside = false;
+      for (let time = 0; time < 2.4; time += dt) {
+        game.dog.update(dt);
+        const { x: dogX, z } = game.dog.position;
+        assert.equal(large.surfaceAt(dogX, z), null, 'the dog’s center must never enter the rock');
+        if (z > -0.7 && Math.abs(dogX) > 1.8) turnedAside = true;
+      }
+      if (shouldPass) assert.ok(game.dog.position.z > 3, 'the narrow end must not collide like a bounding box');
+      else assert.ok(game.dog.position.z < -1.25 || turnedAside, 'the approach must stop or deflect around a side');
+    }
+
+    const game = createGame([], { pen, dogStart: [0, -2.25], getHeightAt: (_x, z) => z * 0.12 });
+    game.props = createProps(game, { props: createPropPreset('rock-small', [0, 0], 0.4) });
+    const [small] = game.props.colliders;
+    let press = true;
+    game.input.pressed = () => press;
+    game.input.move.y = -1;
+    const landings = [];
+    game.events.on('dog:land', ({ pos }) => {
+      landings.push({ feet: game.dog.feetY, ground: game.terrain.getHeightAt(pos.x, pos.z) });
+    });
+    for (let time = 0; time < 1.6; time += dt) {
+      game.dog.update(dt);
+      press = false;
+      const { x, z } = game.dog.position;
+      const top = small.surfaceAt(x, z);
+      if (top != null) assert.ok(game.dog.feetY >= top - 0.015);
+    }
+    assert.equal(landings.length, 2, 'the dog must land on stone and then step down onto terrain');
+    assert.ok(landings[0].feet > landings[0].ground + 0.08 && landings[0].feet <= small.top);
+    assert.ok(Math.abs(landings[1].feet - landings[1].ground) < 0.001);
+    assert.ok(game.dog.position.z > 2 && game.dog.onGround);
+  }
+});
+
+test('the rendered two-layer hay preset has independent footprints and a raised member leaves headroom', () => {
+  const pen = { pos: [25, 0, -15], width: 4.2, rotation: 0 };
+  const hay = createPropPreset('hay-3', [0, 0], 0, 'stack');
+  const raisedTop = { ...hay.at(-1), elevation: hay.at(-1).elevation + 0.60 };
+  for (const [items, shouldPass] of [[hay, false], [[raisedTop], true]]) {
+    const game = createGame([], { pen, dogStart: [0, -4] });
+    game.props = createProps(game, { props: items });
+    assert.equal(game.props.colliders.length, items.length);
+    assert.ok(!shouldPass || !game.terrain.cover.isCovered(0, 0));
+    game.input.move.y = -1;
+    game.input.sprint = true;
+    for (let time = 0; time < 2; time += 0.05) game.dog.update(0.05);
+    if (shouldPass) assert.ok(game.dog.position.z > 3);
+    else assert.ok(game.dog.position.z < -0.55);
+  }
+});
+
+test('the default meadow with rendered obstacles, real terrain and normal input can win with twelve sheep', () => {
+  const level = getLevel('default');
+  const game = createGame(level.sheep, { dogStart: level.dogStart, pen: level.pen, useTerrain: true });
+  game.props = createProps(game, level);
+  clearObstacleSpawns(game);
+  assert.ok(game.props.colliders.length >= 9);
+  const dt = 0.05;
+  let finish = 0;
+  for (let frame = 0; frame < 180 / dt && game.flow.state === 'playing'; frame++) {
+    const collected = game.flow.getState().sheepInPen;
+    game.input.move.y = collected < 11 ? 1 : -Math.SQRT1_2;
+    game.input.move.x = collected < 11 ? 0 : Math.SQRT1_2;
+    tick(game, dt);
+    finish += dt;
+  }
+  assert.equal(game.flow.getState().sheepInPen, 12);
+  assert.equal(game.flow.state, 'victory');
+  assert.ok(finish < 180);
+});
+
+
+test('local clearance under a bale beside the stone wall differs from its lowest point', () => {
+  const pen = { pos: [15, 0, -12], width: 4.2, rotation: 0 };
+  for (const dt of [DT, 0.05]) {
+    for (const elevation of [1.12, 0.70]) {
+      const game = createGame([], { pen, dogStart: [45.65, -4] });
+      const [bale] = createPropPreset('hay-1', [45.01, 0]);
+      game.props = createProps(game, { props: [{ ...bale, elevation }] });
+      const [collider] = game.props.colliders;
+      assert.ok(collider.bottom < 1.14, 'the whole-bale minimum cannot distinguish the approaches');
+      game.input.move.y = -1;
+      game.input.sprint = true;
+      for (let time = 0; time < 2; time += dt) game.dog.update(dt);
+      if (elevation === 1.12) {
+        assert.ok(game.dog.position.z > 3 && game.dog.position.x > 45.5, 'the dog should run under the raised edge');
+      } else {
+        assert.ok(game.dog.position.z < -0.4, 'the lowered edge and stone wall should stop the dog');
+      }
+    }
+  }
 });
