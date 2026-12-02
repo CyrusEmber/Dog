@@ -4,7 +4,7 @@ import { Box3, Color, Raycaster, Scene, Vector3 } from 'three';
 import { createEventBus } from '../src/core/events.js';
 import { createRandom } from '../src/core/random.js';
 import { createDog } from '../src/entities/dog.js';
-import { clearObstacleSpawns } from '../src/entities/animal-contact.js';
+import { clearObstacleSpawns, overlapsSheepBody } from '../src/entities/animal-contact.js';
 import { initSheepBarkListener } from '../src/entities/sheep-ai.js';
 import { createSheepModel, HOOF_HEIGHT } from '../src/entities/sheep-model.js';
 import { createSheepManager } from '../src/entities/sheep.js';
@@ -12,6 +12,7 @@ import { createGameFlow } from '../src/game/flow.js';
 import { getLevel, parseLevel } from '../src/game/level-loader.js';
 import { runTests } from '../src/test/deterministic.js';
 import { FIELD_BOUNDS } from '../src/world/field.js';
+import { bodyReach } from '../src/world/barrier-contact.js';
 import { createGrazingMap } from '../src/world/meadow.js';
 import { createMeadowCover } from '../src/world/meadow-cover.js';
 import { createPen } from '../src/world/pen.js';
@@ -149,6 +150,67 @@ test('an off-center approach slides around a rotated sheep without changing the 
   until(game, () => game.dog.position.z > 0.5, 90, 'glancing against the torso stopped the dog');
   assert(game.dog.position.x > 0.8, 'the dog went through the oblique torso instead of sliding out');
   assert.deepEqual(sheep.position.toArray(), [0, 0, 0]);
+});
+
+test('a grounded dog can retreat diagonally from a stationary sheep while turning', () => {
+  for (const dt of [DT, 0.05]) {
+    const game = createGame([{ pos: [0, 0] }], { dogStart: [0, 0] });
+    const { dog, input } = game;
+    const [sheep] = game.sheep.list;
+    sheep.model.rotation.y = 0;
+    dog.position.x = -(sheep.model.userData.contactBody.side + 0.29 + 0.001);
+    const startX = dog.position.x;
+    input.move.x = -Math.SQRT1_2;
+    input.move.y = Math.SQRT1_2;
+
+    for (let frame = 0; frame < Math.round(0.5 / dt); frame++) {
+      // Leave the sheep in place, as when the flock has no room to yield.
+      dog.update(dt);
+      assert(!overlapsSheepBody(sheep, dog.position, dog.yaw), `the dog clipped the sheep at dt=${dt}`);
+      assert(dog.onGround, `the dog left the ground at dt=${dt}`);
+    }
+
+    assert(dog.position.x < startX - 0.3 && dog.position.z < -0.3, `diagonal retreat stalled at dt=${dt}`);
+    assert(Math.abs(dog.yaw + 3 * Math.PI / 4) < 0.25, `the dog did not turn toward the exit at dt=${dt}`);
+    assert.deepEqual(sheep.position.toArray(), [0, 0, 0]);
+  }
+});
+
+test('a standalone fence allows retreat toward the open side and blocks an approach', () => {
+  const angle = 2 * Math.PI / 3;
+  const nx = Math.sin(angle);
+  const nz = Math.cos(angle);
+  const dogBody = { side: 0.29, front: 0.62, back: 0.62 };
+  const thickness = 0.24;
+  const centerDistance = bodyReach(dogBody, angle) + thickness / 2 + 0.01;
+  const wall = {
+    x1: nx * centerDistance + nz * 8,
+    z1: nz * centerDistance - nx * 8,
+    x2: nx * centerDistance - nz * 8,
+    z2: nz * centerDistance + nx * 8,
+    thickness,
+  };
+
+  for (const dt of [DT, 0.05]) {
+    const retreat = createGame([], { dogStart: [0, 0] });
+    retreat.pen = { barriers: [wall] };
+    retreat.input.move.x = -nx;
+    retreat.input.move.y = nz;
+    for (let frame = 0; frame < Math.round(0.5 / dt); frame++) retreat.dog.update(dt);
+    assert(retreat.dog.position.x * nx + retreat.dog.position.z * nz < -0.5, `retreat from the fence stalled at dt=${dt}`);
+
+    const approach = createGame([], { dogStart: [-2 * nx, -2 * nz] });
+    approach.pen = { barriers: [wall] };
+    approach.input.move.x = nx;
+    approach.input.move.y = -nz;
+    for (let frame = 0; frame < Math.round(1 / dt); frame++) {
+      approach.dog.update(dt);
+      const towardWall = approach.dog.position.x * nx + approach.dog.position.z * nz;
+      const clearance = centerDistance - thickness / 2 - towardWall - bodyReach(dogBody, angle - approach.dog.yaw);
+      assert(clearance >= -0.00002, `the dog clipped the fence at dt=${dt}`);
+    }
+    assert(approach.dog.position.x * nx + approach.dog.position.z * nz > -0.5, `the dog stopped before reaching the fence at dt=${dt}`);
+  }
 });
 
 test('a large height difference keeps a dog and sheep out of contact', () => {
