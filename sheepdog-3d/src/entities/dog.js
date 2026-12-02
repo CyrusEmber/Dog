@@ -511,6 +511,7 @@ export function createDog(context) {
     get rotation() { return group.rotation; },
     get yaw() { return yaw; },
     get speed() { return planarSpeed; },
+    get barkCooldownRemaining() { return Math.max(0, barkLeft); },
     get onGround() { return onGround && !ridingSheep; }
   };
 }

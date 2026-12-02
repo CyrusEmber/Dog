@@ -26,6 +26,7 @@ import { loadLevel, loadPreviewLevel } from './game/level-loader.js';
 import { runTestsAndLog } from './test/deterministic.js';
 import { createSettings, readSettings } from './ui/settings.js';
 import { createTimeSystem } from './world/time-of-day.js';
+import './ui/hud.css';
 
 // --- FALLBACKS: noop stubs so single-system failures don't cascade ---
 const FALLBACKS = {
