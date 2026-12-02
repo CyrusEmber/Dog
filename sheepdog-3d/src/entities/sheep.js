@@ -154,11 +154,11 @@ export function createSheepManager(context, spawnList) {
       checkPen(sheep);
     },
     get active() {
-      return (context.flow?.state ?? 'playing') === 'playing' && !context.levelSelect?.overlay.isConnected;
+      return (context.flow?.state ?? 'playing') === 'playing';
     },
 
     update(dt) {
-      if (context.levelSelect?.overlay.isConnected || !(dt > 0)) return;
+      if (!(dt > 0)) return;
       const playing = this.active;
       const pressure = playing ? context.pen?.gatePressure?.(list, context.dog) : null;
       const terrain = context.terrain;

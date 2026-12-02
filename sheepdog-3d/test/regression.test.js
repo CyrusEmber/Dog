@@ -50,7 +50,7 @@ after(() => {
   delete globalThis.document;
 });
 
-function createGame(spawnList, { menuOpen = false, pen, dogStart, seed = 12345, getHeightAt = () => 0, useTerrain = false } = {}) {
+function createGame(spawnList, { pen, dogStart, seed = 12345, getHeightAt = () => 0, useTerrain = false } = {}) {
   const context = {
     scene: new Scene(),
     renderer: { capabilities: { getMaxAnisotropy: () => 1 } },
@@ -63,8 +63,7 @@ function createGame(spawnList, { menuOpen = false, pen, dogStart, seed = 12345, 
       getHeightAt,
       cover: createMeadowCover(FIELD_BOUNDS),
       grazing: createGrazingMap(FIELD_BOUNDS)
-    },
-    levelSelect: { overlay: { isConnected: menuOpen } }
+    }
   };
   if (useTerrain) context.terrain = createTerrain(context);
   if (dogStart) {
@@ -570,23 +569,12 @@ test('the seeded flock has centered torso variation independent of size and pres
   }
 });
 
-test('the menu holds sheep still, then the default flock grazes and walks on staggered schedules', () => {
+test('the default flock grazes and walks on staggered schedules', () => {
   const spawnList = getLevel('default').sheep;
-  const game = createGame(spawnList, { menuOpen: true });
-  const replay = createGame(spawnList, { menuOpen: true });
+  const game = createGame(spawnList);
+  const replay = createGame(spawnList);
   const flock = game.sheep.list;
-  const startingPositions = flock.map(sheep => sheep.position.toArray());
-  const startingTimers = flock.map(sheep => sheep.behavior.timeLeft);
-  for (let frame = 0; frame < 8 * 60; frame++) {
-    tick(game);
-    tick(replay);
-  }
-  assert.deepEqual(flock.map(sheep => sheep.position.toArray()), startingPositions);
-  assert.deepEqual(flock.map(sheep => sheep.behavior.timeLeft), startingTimers);
   assert(!grassWasEaten(game));
-
-  game.levelSelect.overlay.isConnected = false;
-  replay.levelSelect.overlay.isConnected = false;
   const firstWalk = new Map();
   const phases = new Set();
   const tripSpeeds = new Set();
@@ -988,13 +976,11 @@ test('a sheep can turn back toward the meadow without rotating into the stone wa
   assert(sheep.position.x < 44.7, 'the sheep did not escape the wall after turning');
 });
 
-test('the 180-second timer starts only after dismissing level selection', () => {
-  const game = createGame([{ pos: [0, 0] }], { menuOpen: true });
-  for (let frame = 0; frame < 180; frame++) tick(game);
+test('a newly launched game starts with a full 180-second timer', () => {
+  const game = createGame([{ pos: [0, 0] }]);
   assert.equal(game.flow.timeLeft, 180);
-  game.levelSelect.overlay.isConnected = false;
   tick(game);
-  assertClose(game.flow.timeLeft, 180 - DT, 'countdown after choosing the level');
+  assertClose(game.flow.timeLeft, 180 - DT, 'countdown after the first gameplay update');
 });
 
 
