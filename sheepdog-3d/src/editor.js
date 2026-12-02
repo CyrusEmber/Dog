@@ -1,43 +1,20 @@
 import { getLevelNames, getLevel, parseLevel, saveLevel, savePreviewLevel } from './game/level-loader.js';
 import { createRandom } from './core/random.js';
 import { clamp } from './core/math.js';
+import { createPropEditor, snapped } from './editor-props.js';
 import { FIELD_BOUNDS, FIELD_WIDTH, FIELD_DEPTH } from './world/field.js';
 import { clampGateWidth, createPenLayout, createStoneWallLayout, keepSpawnInsideStoneWall } from './world/enclosure-layout.js';
-import { defaultProps, makePropParts, PROP_TYPES } from './world/prop-layout.js';
-import { projectHull } from './world/meadow-cover.js';
+import { defaultProps } from './world/prop-layout.js';
+import { createTerrainHeights } from './world/terrain-heights.js';
 
 const SCALE = 8;
 const WIDTH = FIELD_WIDTH * SCALE;
 const HEIGHT = FIELD_DEPTH * SCALE;
-const COLORS = { rock: '#9297a6', tree: '#99bc71', hay: '#ebc06c' };
 const SOIL = '#806044';
-const DEFAULT_SIZE = { rock: 0.38, tree: 1, hay: 1 };
 const stoneWall = createStoneWallLayout();
 
 function canvasPoint([x, z]) {
   return [(x - FIELD_BOUNDS.minX) * SCALE, (z - FIELD_BOUNDS.minZ) * SCALE];
-}
-
-function snapped(value, step = 0.5) {
-  return Math.round(value / step) * step;
-}
-
-function footprints(layout) {
-  return layout.map(prop => {
-    const path = new Path2D();
-    for (const [, geometry] of makePropParts(prop, 0)) {
-      const points = projectHull(geometry);
-      geometry.dispose();
-      if (!points.length) continue;
-      for (const [i, { x, z }] of points.entries()) {
-        const [cx, cy] = canvasPoint([x, z]);
-        if (i === 0) path.moveTo(cx, cy);
-        else path.lineTo(cx, cy);
-      }
-      path.closePath();
-    }
-    return path;
-  });
 }
 
 function paintSegment(ctx, a, b, stroke) {
@@ -59,7 +36,7 @@ function paintSegment(ctx, a, b, stroke) {
   ctx.globalCompositeOperation = 'source-over';
 }
 
-export function createEditor(canvas, outputEl) {
+export function createEditor(canvas, outputEl, onChange = () => {}) {
   const ctx = canvas.getContext('2d');
   const paintLayer = document.createElement('canvas');
   paintLayer.width = canvas.width = WIDTH;
@@ -68,14 +45,21 @@ export function createEditor(canvas, outputEl) {
   let level = { ...getLevel('default'), sheep: [], seed: 123 };
   let mode = 'sheep';
   let radius = 1.2;
-  let size = DEFAULT_SIZE.rock;
+  let size = 1;
   let yaw = 0;
+  let preset = 'rock-small';
   let activeStroke = null;
   let pointer = null;
   let cachedLegacyKey = '';
   let cachedLegacyLayout;
-  let cachedLayout;
-  let cachedFootprints;
+  let terrainHeight;
+  const props = createPropEditor({
+    ctx,
+    toCanvas: canvasPoint,
+    getLayout: visibleProps,
+    setLayout: layout => { level.props = layout; },
+    ground: (x, z) => terrainHeight(x, z)
+  });
 
   function visibleProps(penPosition = createPenLayout(level.pen, FIELD_BOUNDS, level.sheep.length).position) {
     if (level.props !== undefined) return level.props;
@@ -89,14 +73,6 @@ export function createEditor(canvas, outputEl) {
       cachedLegacyKey = key;
     }
     return cachedLegacyLayout;
-  }
-
-  function propPaths(layout) {
-    if (layout !== cachedLayout) {
-      cachedLayout = layout;
-      cachedFootprints = footprints(layout);
-    }
-    return cachedFootprints;
   }
 
   function drawPoint(pos, color, radius) {
@@ -144,15 +120,7 @@ export function createEditor(canvas, outputEl) {
     drawSegments(pen.segments, '#d1aa72');
     for (const { x, z, gate } of pen.posts) drawPoint([x, z], SOIL, gate ? 2.6 : 1.7);
 
-    const layout = visibleProps(pen.position);
-    const paths = propPaths(layout);
-    for (const [i, prop] of layout.entries()) {
-      ctx.fillStyle = SOIL;
-      ctx.strokeStyle = COLORS[prop.type];
-      ctx.lineWidth = 1.3;
-      ctx.fill(paths[i]);
-      ctx.stroke(paths[i]);
-    }
+    props.draw(visibleProps(pen.position), mode, pointer, preset, size, yaw);
 
     const [x1, z1] = pen.toWorld(-pen.width / 2, 0);
     const [x2, z2] = pen.toWorld(pen.width / 2, 0);
@@ -179,10 +147,13 @@ export function createEditor(canvas, outputEl) {
   function redraw() {
     draw();
     sync();
+    onChange();
   }
 
   function restore(snapshot) {
     level = { ...snapshot, seed: Number.isInteger(snapshot.seed) ? snapshot.seed : 123 };
+    terrainHeight = createTerrainHeights(createRandom(level.seed).fork()).getHeightAt;
+    props.reset();
     activeStroke = null;
     paintCtx.clearRect(0, 0, WIDTH, HEIGHT);
     for (const stroke of level.bareGround) {
@@ -197,15 +168,6 @@ export function createEditor(canvas, outputEl) {
       clamp((event.clientX - rect.left - canvas.clientLeft) / canvas.clientWidth, 0, 1) * FIELD_WIDTH + FIELD_BOUNDS.minX,
       clamp((event.clientY - rect.top - canvas.clientTop) / canvas.clientHeight, 0, 1) * FIELD_DEPTH + FIELD_BOUNDS.minZ
     ];
-  }
-
-  function removeProp(pos) {
-    const layout = visibleProps();
-    const paths = propPaths(layout);
-    const [x, y] = canvasPoint(pos);
-    const index = layout.findLastIndex((prop, i) => prop.type === mode &&
-      (ctx.isPointInPath(paths[i], x, y) || Math.hypot(prop.pos[0] - pos[0], prop.pos[1] - pos[1]) < 0.38));
-    if (index >= 0) level.props = layout.filter((_, i) => i !== index);
   }
 
   function freezeProps() {
@@ -224,9 +186,11 @@ export function createEditor(canvas, outputEl) {
       level.bareGround.push(activeStroke);
       canvas.setPointerCapture(event.pointerId);
       paintSegment(paintCtx, pos, pos, activeStroke);
-    } else if (PROP_TYPES.includes(mode)) {
-      if (rightClick) removeProp(pos);
-      else level.props = [...visibleProps(), { type: mode, pos: spot, size, yaw }];
+    } else if (mode === 'select') {
+      if (!rightClick && props.start(pos)) canvas.setPointerCapture(event.pointerId);
+    } else if (['rock', 'tree', 'hay'].includes(mode)) {
+      if (rightClick) props.removeAt(mode, pos);
+      else props.add(mode, preset, spot, size, yaw);
     } else if (mode === 'sheep') {
       if (rightClick) {
         let nearest = -1;
@@ -265,23 +229,28 @@ export function createEditor(canvas, outputEl) {
         paintSegment(paintCtx, last, pointer, activeStroke);
       }
     }
+    if (mode === 'select' && canvas.hasPointerCapture(event.pointerId)) props.move(pointer);
     draw();
   });
 
   canvas.addEventListener('pointerup', event => {
-    if (!activeStroke || !canvas.hasPointerCapture(event.pointerId)) return;
+    if (!canvas.hasPointerCapture(event.pointerId)) return;
     const end = eventPoint(event);
-    const last = activeStroke.points.at(-1);
-    if (end[0] !== last[0] || end[1] !== last[1]) {
-      activeStroke.points.push(end);
-      paintSegment(paintCtx, last, end, activeStroke);
+    if (activeStroke) {
+      const last = activeStroke.points.at(-1);
+      if (end[0] !== last[0] || end[1] !== last[1]) {
+        activeStroke.points.push(end);
+        paintSegment(paintCtx, last, end, activeStroke);
+      }
+      activeStroke = null;
     }
-    activeStroke = null;
+    props.end(end);
     redraw();
   });
   canvas.addEventListener('lostpointercapture', () => {
     activeStroke = null;
-    sync();
+    props.end();
+    redraw();
   });
   canvas.addEventListener('pointerleave', () => {
     pointer = null;
@@ -293,21 +262,31 @@ export function createEditor(canvas, outputEl) {
   return {
     setMode(value) {
       mode = value;
-      if (PROP_TYPES.includes(value)) size = DEFAULT_SIZE[value];
-      draw();
-      return size;
+      if (value === 'rock') preset = 'rock-small';
+      if (value === 'hay') preset = 'hay-1';
+      size = 1;
+      props.clearSelection();
+      redraw();
     },
+    setPropPreset(value) { preset = value; draw(); },
     setBrushRadius(value) { if (Number.isFinite(value)) radius = clamp(value, 0.25, 12); },
-    setPropSize(value) { if (Number.isFinite(value)) size = clamp(value, 0.05, 12); },
-    setPropYaw(degrees) { if (Number.isFinite(degrees)) yaw = degrees * Math.PI / 180; },
+    setPropSize(value) { if (Number.isFinite(value)) { size = clamp(value, 0.05, 12); draw(); } },
+    setPropYaw(degrees) { if (Number.isFinite(degrees)) { yaw = (degrees % 360) * Math.PI / 180; draw(); } },
+    getPropView() { return mode === 'select' ? props.view() : null; },
+    editProps(edit) { edit(props); redraw(); },
     setPenProp(key, value) {
       if (!Number.isFinite(value) || (key === 'width' && value <= 0)) return;
       level.pen[key] = key === 'width' ? clampGateWidth(value) : value;
       redraw();
     },
     clear() { if (level.sheep.length) freezeProps(); level.sheep = []; redraw(); },
-    clearProps() { level.props = []; redraw(); },
-    clearPaint() { restore({ ...level, bareGround: [] }); },
+    clearProps() { level.props = []; props.clearSelection(); redraw(); },
+    clearPaint() {
+      level.bareGround = [];
+      activeStroke = null;
+      paintCtx.clearRect(0, 0, WIDTH, HEIGHT);
+      redraw();
+    },
     getLevelData() { return structuredClone(level); },
     getLevelNames,
     saveAs(name) { saveLevel(name, level); },

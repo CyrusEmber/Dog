@@ -6,6 +6,7 @@ import { createEventBus } from './core/events.js';
 import { createInput } from './input/input.js';
 import { createTerrain } from './world/terrain.js';
 import { createDog } from './entities/dog.js';
+import { clearObstacleSpawns } from './entities/animal-contact.js';
 import { createSheepManager } from './entities/sheep.js';
 import { initSheepBarkListener } from './entities/sheep-ai.js';
 import { createPen } from './world/pen.js';
@@ -123,6 +124,7 @@ initializeSystem('sheep', () => {
 
 initializeSystem('pen',         () => createPen(context, levelData.pen));
 initializeSystem('props',       () => createProps(context, levelData));
+clearObstacleSpawns(context);
 initializeSystem('weather',     () => createWeatherSystem(context));
 initializeSystem('timeOfDay',   () => createTimeSystem(context));
 initializeSystem('grass',       () => createGrass(context));

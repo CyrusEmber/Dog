@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { createFootstep, updateFootstep } from './footstep.js';
 import {
-  deflectDogFromSheep, findAimedSheepBack, findSheepBack, isAboveSheepBack, keepRiderClearOfBarrier,
+  deflectDogFromSheep, dogObstacleCeiling, dogObstacleSupport, findAimedSheepBack, findSheepBack, isAboveSheepBack, keepRiderClearOfBarrier,
   moveDogNearSheep, overlapsSheepBody,
   sheepBackHeight, sheepBackSurface
 } from './animal-contact.js';
@@ -47,6 +47,9 @@ const MOVE = {
 const JUMP_SPEED = Math.sqrt(2 * MOVE.gravity * MOVE.jumpApex);
 const HIP_HEIGHT = 0.7;
 const LEG_LENGTH = 0.5;
+const MAX_LEG_REACH = LEG_LENGTH * 2;
+const LOWER_PAW_REACH = LEG_LENGTH * 1.6;
+const PAW_STEP_HEIGHT = 0.12;
 const PAW_RADIUS = 0.085;
 const PAW_HEIGHT = PAW_RADIUS * 0.8;
 const GROUND_SAMPLE = 0.08;
@@ -55,6 +58,13 @@ const BACK_STEP_OFF_TIME = 0.30;
 const HEAD_Z = 0.6;
 const UP = new THREE.Vector3(0, 1, 0);
 const DOWN = new THREE.Vector3(0, -1, 0);
+
+function surfaceRise(surfaceAt, x, z, floor, dx, dz) {
+  const ahead = surfaceAt(x + dx, z + dz);
+  if (ahead != null) return ahead - floor;
+  const behind = surfaceAt(x - dx, z - dz);
+  return behind == null ? 0 : floor - behind;
+}
 
 function dampAngle(current, target, rate, dt) {
   const d = Math.atan2(Math.sin(target - current), Math.cos(target - current));
@@ -175,6 +185,10 @@ export function createDog(context) {
   const rideOrigin = new THREE.Vector3();
   let rideYaw = 0;
 
+  function tuckPaw(target, hip, angle, length) {
+    target.set(hip.x, hip.y - Math.cos(angle) * length, hip.z - Math.sin(angle) * length).applyMatrix4(root.matrix);
+  }
+
   function syncRide() {
     if (!ridingSheep) return;
     const currentYaw = ridingSheep.model.rotation.y;
@@ -197,7 +211,7 @@ export function createDog(context) {
         carry(step.takeoff);
       }
     }
-    yaw = keepRiderClearOfBarrier(context, group.position, lastPosition, yaw, yaw + turn);
+    yaw = keepRiderClearOfBarrier(context, group.position, lastPosition, yaw, yaw + turn, group.position.y - HIP_HEIGHT);
     group.rotation.y = yaw;
     rideOrigin.set(ridingSheep.position.x, top, ridingSheep.position.z);
     rideYaw = currentYaw;
@@ -213,6 +227,9 @@ export function createDog(context) {
       const { input, events } = context;
       const p = group.position;
       const wasOnGround = onGround;
+      const priorGround = heightAt(p.x, p.z);
+      const standingOn = onGround && !ridingSheep
+        ? dogObstacleSupport(context, p.x, p.z, yaw, p.y - HIP_HEIGHT, priorGround).prop : null;
       if (!p.equals(lastPosition)) {
         for (const { step } of legs) step.mode = 'reset';
         phase = 0;
@@ -299,10 +316,20 @@ export function createDog(context) {
       const targetYaw = intendedSpeed > 0.5
         ? dampAngle(yaw, Math.atan2(velocity.x, velocity.z), MOVE.turnRate, dt)
         : yaw;
-      const nextY = p.y + velocity.y * dt;
-      yaw = moveDogNearSheep(context, p, velocity, yaw, targetYaw, HIP_HEIGHT, nextY, onGround, dt, ridingSheep);
+      let nextY = p.y + velocity.y * dt;
+      yaw = moveDogNearSheep(context, p, velocity, yaw, targetYaw, HIP_HEIGHT, nextY, onGround, dt, ridingSheep, onGround ? standingOn : null);
+      if (!onGround && nextY > p.y) {
+        const ceiling = dogObstacleCeiling(context, p.x, p.z, yaw, p.y - HIP_HEIGHT, nextY - HIP_HEIGHT);
+        if (ceiling < nextY - HIP_HEIGHT) {
+          nextY = ceiling + HIP_HEIGHT;
+          velocity.y = 0;
+        }
+      }
 
-      let groundY = heightAt(p.x, p.z) + HIP_HEIGHT;
+      const groundAtDog = () => dogObstacleSupport(context, p.x, p.z, yaw, p.y - HIP_HEIGHT,
+        heightAt(p.x, p.z), onGround ? standingOn : null);
+      let support = groundAtDog();
+      let groundY = support.height + HIP_HEIGHT;
       if (ridingSheep && !isAboveSheepBack(ridingSheep, p.x, p.z)) {
         departingSheep = ridingSheep;
         stepOffLeft = BACK_STEP_OFF_TIME;
@@ -311,10 +338,12 @@ export function createDog(context) {
       }
       if (ridingSheep) {
         p.y = sheepBackHeight(ridingSheep) + HIP_HEIGHT;
-      } else if (onGround && velocity.y <= 0) {
+      } else if (onGround && velocity.y <= 0 && (!standingOn || support.prop || p.y <= groundY + 0.02)) {
         p.y = groundY;
         velocity.y = 0;
       } else {
+        // 走出道具边缘后开始下落。
+        if (onGround) onGround = false;
         const back = velocity.y <= 0 && !slidingOff
           ? findSheepBack(context, p, p.y - HIP_HEIGHT, nextY - HIP_HEIGHT) : null;
         if (back && sheepBackHeight(back) + HIP_HEIGHT > groundY) {
@@ -340,7 +369,8 @@ export function createDog(context) {
           slidingOff = velocity.y < 0 &&
             !deflectDogFromSheep(context, p, yaw, p.y - HIP_HEIGHT, nextY - HIP_HEIGHT, dt);
           if (!slidingOff) {
-            groundY = heightAt(p.x, p.z) + HIP_HEIGHT;
+            support = groundAtDog();
+            groundY = support.height + HIP_HEIGHT;
             p.y = nextY;
           } else {
             velocity.set(0, 0, 0);
@@ -394,26 +424,39 @@ export function createDog(context) {
       root.updateWorldMatrix(true, false);
       groupToRoot.copy(root.matrix).invert();
       worldToGroup.copy(group.matrixWorld).invert();
-      const pawFloor = ridingSheep ? (x, z) => sheepBackSurface(ridingSheep, x, z) : heightAt;
+      const onProp = onGround && !ridingSheep && support.prop;
+      const pawSurfaces = onProp ? context.props.colliders : [];
       for (const { hip, paw, restZ, airAngle, phaseOffset, step } of legs) {
         const cycle = (phase + phaseOffset) % 1;
+        let belowSupport = false;
         paw.position.set(hip.position.x, 0, restZ);
         if (onGround) {
           contact.copy(paw.position).applyMatrix4(group.matrixWorld);
           const lift = updateFootstep(step, contact, velocity, cycle, stride * stepBlend,
             lerp(0.11, 0.18, run) * stepBlend, dt);
           const { x, z } = step.position;
-          const floor = pawFloor(x, z);
-          const slopeX = ridingSheep ? 0 : heightAt(x + cosY * GROUND_SAMPLE, z - sinY * GROUND_SAMPLE) - floor;
-          const slopeZ = ridingSheep ? 0 : heightAt(x + sinY * GROUND_SAMPLE, z + cosY * GROUND_SAMPLE) - floor;
+          let floor = ridingSheep ? sheepBackSurface(ridingSheep, x, z) : heightAt(x, z);
+          let sample = heightAt;
+          for (const prop of pawSurfaces) {
+            if (!prop.surfaceAt || prop.top <= floor || prop.top < support.height - LOWER_PAW_REACH) continue;
+            const span = Math.hypot(prop.radiusX, prop.radiusZ);
+            if (Math.abs(x - prop.x) > span || Math.abs(z - prop.z) > span) continue;
+            const surface = prop.surfaceAt(x, z);
+            if (surface != null && surface > floor && (prop === support.prop || surface <= support.height + PAW_STEP_HEIGHT)) {
+              floor = surface;
+              sample = prop.surfaceAt;
+            }
+          }
+          belowSupport = onProp && floor < support.height - PAW_STEP_HEIGHT;
+          const slopeX = ridingSheep ? 0 : surfaceRise(sample, x, z, floor, cosY * GROUND_SAMPLE, -sinY * GROUND_SAMPLE);
+          const slopeZ = ridingSheep ? 0 : surfaceRise(sample, x, z, floor, sinY * GROUND_SAMPLE, cosY * GROUND_SAMPLE);
           normal.set(-slopeX, GROUND_SAMPLE, -slopeZ).normalize();
           paw.position.set(x, floor + lift, z).applyMatrix4(worldToGroup).addScaledVector(normal, PAW_HEIGHT);
           paw.quaternion.setFromUnitVectors(UP, normal);
         } else {
           paw.position.y = PAW_HEIGHT - HIP_HEIGHT;
           const legLength = LEG_LENGTH - airBlend * 0.07;
-          airPaw.set(hip.position.x, hip.position.y - Math.cos(airAngle) * legLength,
-            hip.position.z - Math.sin(airAngle) * legLength).applyMatrix4(root.matrix);
+          tuckPaw(airPaw, hip.position, airAngle, legLength);
           if (step.mode !== 'air') {
             step.takeoff.copy(paw.position);
             if (step.mode !== 'reset') step.takeoff.copy(step.position).applyMatrix4(worldToGroup);
@@ -428,7 +471,20 @@ export function createDog(context) {
 
         // 从髋部指向脚掌，身体俯仰和落地压缩时脚掌仍能保持接地。
         legDirection.copy(paw.position).applyMatrix4(groupToRoot).sub(hip.position);
-        hip.scale.y = legDirection.length() / LEG_LENGTH;
+        let reach = legDirection.length();
+        if (belowSupport && reach > LOWER_PAW_REACH) {
+          // 爪下的表面超出伸腿范围时，沿用跳跃时的收腿姿势。
+          tuckPaw(paw.position, hip.position, airAngle, LEG_LENGTH - 0.045);
+          paw.quaternion.identity();
+          legDirection.copy(paw.position).applyMatrix4(groupToRoot).sub(hip.position);
+          reach = legDirection.length();
+        }
+        if (reach > MAX_LEG_REACH) {
+          legDirection.multiplyScalar(MAX_LEG_REACH / reach);
+          paw.position.copy(hip.position).add(legDirection).applyMatrix4(root.matrix);
+          reach = MAX_LEG_REACH;
+        }
+        hip.scale.y = reach / LEG_LENGTH;
         hip.quaternion.setFromUnitVectors(DOWN, legDirection.normalize());
       }
       lastPosition.copy(p);

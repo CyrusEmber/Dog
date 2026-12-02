@@ -1,14 +1,16 @@
 import { createEditor } from '/src/editor.js';
 import { isPreset } from '/src/game/level-loader.js';
 import { clampGateWidth } from '/src/world/enclosure-layout.js';
+import { PROP_PRESETS } from '/src/world/prop-layout.js';
 
 const byId = id => document.getElementById(id);
-const editor = createEditor(byId('editor-canvas'), byId('json-out'));
-window.editor = editor;
 const status = byId('editor-status');
 const modes = document.querySelectorAll('[data-mode]');
 const presets = byId('preset-select');
 const nameInput = byId('level-name');
+const propPreset = byId('prop-preset');
+let selection;
+let editor;
 
 function run(action, success) {
   try {
@@ -32,23 +34,79 @@ function syncPen() {
   byId('pen-rotation').value = pen.rotation;
 }
 
+function syncPlacement(mode) {
+  byId('prop-controls').hidden = !['rock', 'tree', 'hay'].includes(mode);
+  byId('prop-preset-row').hidden = mode === 'tree';
+  byId('prop-size-row').hidden = false;
+  byId('prop-size').value = 1;
+  propPreset.replaceChildren(...PROP_PRESETS.filter(({ id }) => id.startsWith(mode + '-'))
+    .map(({ id, label }) => new Option(label, id)));
+}
+
+function syncSelection() {
+  selection = editor?.getPropView();
+  byId('selection-details').hidden = !selection;
+  if (!selection) return;
+  const { label, type, position, yaw, size, elevation, wholeGroup, grouped, entries, supports, support } = selection;
+  byId('selection-name').textContent = label;
+  byId('edit-scope-row').hidden = !grouped;
+  byId('edit-scope').value = wholeGroup ? 'group' : 'piece';
+  byId('edit-piece-row').hidden = entries.length < 2;
+  byId('edit-piece').replaceChildren(...entries.map((text, i) => new Option(text, i)));
+  byId('edit-x').value = Number(position[0].toFixed(3));
+  byId('edit-z').value = Number(position[1].toFixed(3));
+  byId('edit-yaw').value = Number(yaw.toFixed(3));
+  byId('edit-size').value = size;
+  byId('edit-size-label').textContent = type === 'rock' ? '半径（m）' : '缩放倍率';
+  byId('edit-elevation').value = Number(elevation.toFixed(3));
+  byId('edit-piece-fields').hidden = wholeGroup;
+  byId('edit-group-turn').hidden = !wholeGroup;
+  byId('edit-split').hidden = !grouped;
+  byId('edit-support-row').hidden = supports.length === 0;
+  byId('edit-support').replaceChildren(...supports.map(({ label }, i) => new Option(label, i)));
+  byId('edit-support').value = support;
+  const target = supports[support];
+  byId('edit-support-preview').textContent = target
+    ? `贴合后离地 ${target.elevation.toFixed(2)} m${target.prop ? ' · 青色轮廓' : ''}`
+    : '';
+}
+
+editor = createEditor(byId('editor-canvas'), byId('json-out'), syncSelection);
+window.editor = editor;
+
 for (const button of modes) {
   button.addEventListener('click', () => {
     const mode = button.dataset.mode;
-    const size = editor.setMode(mode);
+    editor.setMode(mode);
     for (const item of modes) {
       const active = item === button;
       item.classList.toggle('active', active);
       item.setAttribute('aria-pressed', String(active));
     }
-    byId('prop-controls').hidden = !['rock', 'tree', 'hay'].includes(mode);
+    syncPlacement(mode);
+    byId('selection-controls').hidden = mode !== 'select';
     byId('brush-controls').hidden = mode !== 'soil';
-    byId('prop-size').value = size;
   });
 }
 
+propPreset.onchange = () => {
+  editor.setPropPreset(propPreset.value);
+  byId('prop-size-row').hidden = ['hay-2', 'hay-3', 'rock-cluster'].includes(propPreset.value);
+};
 byId('prop-size').oninput = event => editor.setPropSize(event.target.valueAsNumber);
 byId('prop-yaw').oninput = event => editor.setPropYaw(event.target.valueAsNumber);
+for (const key of ['x', 'z', 'yaw', 'size', 'elevation']) {
+  byId('edit-' + key).onchange = event => editor.editProps(props => props.setValue(key, event.target.valueAsNumber));
+}
+byId('edit-scope').onchange = event => editor.editProps(props => props.setScope(event.target.value === 'group'));
+byId('edit-piece').onchange = event => editor.editProps(() => selection?.pick(Number(event.target.value)));
+byId('edit-support').onchange = event => editor.editProps(() => selection?.chooseSupport(Number(event.target.value)));
+byId('edit-snap').onclick = () => editor.editProps(props => props.snapToSupport());
+byId('edit-turn-left').onclick = () => editor.editProps(props => props.turn(15));
+byId('edit-turn-right').onclick = () => editor.editProps(props => props.turn(-15));
+byId('edit-copy').onclick = () => editor.editProps(props => props.duplicate());
+byId('edit-delete').onclick = () => editor.editProps(props => props.remove());
+byId('edit-split').onclick = () => editor.editProps(props => props.split());
 byId('brush-radius').oninput = event => editor.setBrushRadius(event.target.valueAsNumber);
 byId('pen-width').oninput = event => editor.setPenProp('width', event.target.valueAsNumber);
 byId('pen-width').onchange = syncPen;

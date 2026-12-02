@@ -3,7 +3,7 @@ import { clamp } from '../core/math.js';
 import { FIELD_BOUNDS } from '../world/field.js';
 import { triggerBarkJump } from './sheep-animation.js';
 import { bodyReach } from './animal-contact.js';
-import { resolveBarrierMotion } from '../world/barrier-contact.js';
+import { barrierPathAllows, groundBarrierFilter, worldBarriers } from '../world/barrier-contact.js';
 
 const YIELD_DIST  = 8;
 const FLEE_DIST   = 11;
@@ -84,6 +84,8 @@ function chooseGrazePoint(sheep, context) {
   const startZ = clamp(sheep.position.z, minZ, maxZ);
   const target = new Vector3();
   let bareTarget = null;
+  const barriers = worldBarriers(context);
+  const vertical = groundBarrierFilter(context.terrain, sheep.model.userData.footprint.height);
   for (let attempt = 0; attempt < 12; attempt++) {
     const direction = rng.range(0, 2 * Math.PI);
     const distance = rng.range(1.5, 4);
@@ -99,10 +101,10 @@ function chooseGrazePoint(sheep, context) {
     const dz = target.z - sheep.position.z;
     const reach = Math.hypot(dx, dz);
     if (reach <= ARRIVAL_RADIUS || clearanceAhead(sheep, dx / reach, dz / reach, context.sheep.list) < 0.2) continue;
-    if (context.pen?.barriers) {
-      const clipped = resolveBarrierMotion(context.pen.barriers, sheep.position.x, sheep.position.z,
-        dx, dz, sheep.model.userData.contactBody, Math.atan2(dx, dz));
-      if (Math.hypot(clipped.x - target.x, clipped.z - target.z) > 0.03) continue;
+    if (barriers?.length) {
+      const yaw = Math.atan2(dx, dz);
+      if (!barrierPathAllows(barriers, sheep.position.x, sheep.position.z,
+        dx, dz, sheep.model.userData.contactBody, yaw, vertical)) continue;
     }
     if (!context.terrain?.cover?.isCovered(target.x, target.z)) return target;
     bareTarget ??= target.clone();
@@ -201,6 +203,34 @@ export function initSheepBarkListener(context) {
   });
 }
 
+function steerAroundProps(sheep, context) {
+  const props = context.props?.colliders;
+  const { position, velocity, model, id } = sheep;
+  const speed = Math.hypot(velocity.x, velocity.z);
+  if (!props?.length || speed < 0.1) return;
+  const heading = Math.atan2(velocity.x, velocity.z);
+  const distance = Math.min(1.4, speed * 0.55);
+  const vertical = groundBarrierFilter(context.terrain, model.userData.footprint.height);
+  const { contactBody } = model.userData;
+  const clear = (barriers, yaw) => {
+    const dx = Math.sin(yaw) * distance;
+    const dz = Math.cos(yaw) * distance;
+    return barrierPathAllows(barriers, position.x, position.z, dx, dz, contactBody, yaw, vertical);
+  };
+  if (clear(props, heading)) return;
+  const side = id % 2 === 0 ? 1 : -1;
+  const barriers = worldBarriers(context);
+  for (const offset of [0.40, 0.75, 1.1, 1.45, 1.75]) {
+    for (const sign of [side, -side]) {
+      const angle = heading + sign * offset;
+      if (clear(barriers, angle)) {
+        velocity.set(Math.sin(angle) * speed, 0, Math.cos(angle) * speed);
+        return;
+      }
+    }
+  }
+}
+
 export function updateSheepAI(sheep, context, dt, gatePressure = false, waitAtGate = false) {
   if (dt <= 0) return;
   const { dog } = context;
@@ -238,6 +268,7 @@ export function updateSheepAI(sheep, context, dt, gatePressure = false, waitAtGa
         sheep.gateHeading = context.pen?.guideDriven?.(position, velocity);
       }
     }
+    if (!waitAtGate) steerAroundProps(sheep, context);
   } else if (sheep.state === 'recover') {
     recoverFromDog(sheep, context, dt);
   } else {
