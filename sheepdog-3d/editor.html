@@ -12,22 +12,88 @@
   <h1>🐑 关卡编辑器</h1>
 
   <div class="section-title">放置模式</div>
-  <div class="btn-group">
+  <div class="field-grid">
     <button data-mode="sheep" class="active" aria-pressed="true">放置羊</button>
     <button data-mode="pen" aria-pressed="false">移动圈门</button>
     <button data-mode="dog" aria-pressed="false">设置犬起点</button>
     <button data-mode="rock" aria-pressed="false">放置石头</button>
     <button data-mode="tree" aria-pressed="false">放置树</button>
     <button data-mode="hay" aria-pressed="false">放置草捆</button>
+    <button data-mode="select" aria-pressed="false">编辑道具</button>
     <button data-mode="soil" aria-pressed="false">裸土画笔</button>
   </div>
 
   <div id="prop-controls" hidden>
-    <label for="prop-size">尺寸（石头半径 / 树和草捆倍率）</label>
-    <input type="number" id="prop-size" min="0.05" max="12" step="0.1" value="1">
+    <div id="prop-preset-row">
+      <label for="prop-preset">摆放样式</label>
+      <select id="prop-preset"></select>
+    </div>
+    <div id="prop-size-row">
+      <label for="prop-size">缩放倍率</label>
+      <input type="number" id="prop-size" min="0.05" max="12" step="0.05" value="1">
+    </div>
     <label for="prop-yaw">朝向（°）</label>
     <input type="number" id="prop-yaw" step="15" value="0">
+    <p class="help-text">左键放置，右键删除一件。「编辑道具」可移位或叠放。</p>
   </div>
+
+  <section id="selection-controls" hidden>
+    <h2 class="section-title">道具属性</h2>
+    <p id="selection-help" class="help-text">点击道具选中，拖动移位。重复点击重叠处可切换道具。</p>
+    <div id="selection-details" hidden>
+      <p id="selection-name" aria-live="polite"></p>
+      <div id="edit-scope-row">
+        <label for="edit-scope">操作范围</label>
+        <select id="edit-scope">
+          <option value="group">整个组合</option>
+          <option value="piece">单件</option>
+        </select>
+      </div>
+      <div id="edit-piece-row">
+        <label for="edit-piece">切换重叠件或组内件</label>
+        <select id="edit-piece"></select>
+      </div>
+      <div class="field-grid">
+        <div>
+          <label for="edit-x">X（m）</label>
+          <input type="number" id="edit-x" step="0.5">
+        </div>
+        <div>
+          <label for="edit-z">Z（m）</label>
+          <input type="number" id="edit-z" step="0.5">
+        </div>
+      </div>
+      <div id="edit-piece-fields">
+        <div class="field-grid">
+          <div>
+            <label for="edit-yaw">朝向（°）</label>
+            <input type="number" id="edit-yaw" step="15">
+          </div>
+          <div>
+            <label for="edit-size" id="edit-size-label">缩放倍率</label>
+            <input type="number" id="edit-size" min="0.05" max="12" step="0.05">
+          </div>
+        </div>
+        <label for="edit-elevation">离地偏移（m，负值埋入）</label>
+        <input type="number" id="edit-elevation" min="-36" max="36" step="0.05">
+        <div id="edit-support-row">
+          <label for="edit-support">支撑面</label>
+          <select id="edit-support"></select>
+          <output id="edit-support-preview" class="help-text"></output>
+          <button id="edit-snap">贴合支撑面</button>
+        </div>
+      </div>
+      <div id="edit-group-turn" class="field-grid">
+        <button id="edit-turn-left">↺ 15°</button>
+        <button id="edit-turn-right">↻ 15°</button>
+      </div>
+      <div class="field-grid">
+        <button id="edit-copy">复制</button>
+        <button id="edit-delete">删除</button>
+      </div>
+      <button id="edit-split">拆分组合</button>
+    </div>
+  </section>
 
   <div id="brush-controls" hidden>
     <label for="brush-radius">笔刷半径（米）</label>
@@ -70,8 +136,8 @@
   <button id="import-level">导入 JSON</button>
 
   <div id="hint">
-    左键放置或绘制，右键删除或擦除。<br>
-    棕色为无草区。X 向右，Z 向下。
+    放置或绘制时，左键新增，右键删除或擦除。<br>
+    X 向右，Z 向下。棕色为地面无草区。
   </div>
 </div>
 

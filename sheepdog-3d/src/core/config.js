@@ -1,5 +1,8 @@
+export const DAYLIGHT = { dawn: 0.25, morning: 0.35, noon: 0.5, afternoon: 0.65, dusk: 0.75, night: 0.95 };
+
 export function parseParams(search = location.search) {
   const url = new URLSearchParams(search);
+  const dt = parseFloat(url.get('dt'));
   return {
     seed:    parseInt(url.get('seed'))        || Date.now(),
     debug:   url.has('debug'),
@@ -10,6 +13,6 @@ export function parseParams(search = location.search) {
     fov:     parseFloat(url.get('fov'))       || 75,
     q:       url.get('q')                     || undefined,
     post:    url.get('post')                  || undefined,
-    dt:      url.has('dt') ? parseFloat(url.get('dt')) : undefined
+    dt:      Number.isFinite(dt) && dt >= 0 ? Math.min(dt, 0.05) : undefined
   };
 }

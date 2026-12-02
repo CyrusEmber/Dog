@@ -21,6 +21,7 @@ export function createInput(context) {
   const canvas = context.renderer.domElement;
   const down = new Set();
   const pressedSet = new Set();
+  let enabled = true;
 
   const api = {
     move: { x: 0, y: 0 },
@@ -54,8 +55,17 @@ export function createInput(context) {
       api.look.dy = 0;
     },
 
+    setEnabled(active) {
+      enabled = active;
+      if (!enabled) {
+        releaseAll();
+        api.endFrame();
+        if (api.locked) document.exitPointerLock();
+      }
+    },
+
     requestLock() {
-      if (api.locked || !canvas.requestPointerLock) return;
+      if (!enabled || api.locked || !canvas.requestPointerLock) return;
       try {
         const p = canvas.requestPointerLock();
         if (p && p.catch) p.catch(() => {});
@@ -80,7 +90,7 @@ export function createInput(context) {
 
   function onKeyDown(e) {
     const action = KEY_BINDINGS[e.code];
-    if (!action || isTypingTarget(e.target)) return;
+    if (!enabled || !action || isTypingTarget(e.target)) return;
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     if (e.repeat) return;
     if (!down.has(action)) pressedSet.add(action);
@@ -95,10 +105,13 @@ export function createInput(context) {
   function releaseAll() {
     down.clear();
     pressedSet.clear();
+    api.move.x = 0;
+    api.move.y = 0;
+    api.sprint = false;
   }
 
   function onMouseMove(e) {
-    if (!api.locked) return;
+    if (!enabled || !api.locked) return;
     const mx = e.movementX || 0;
     const my = e.movementY || 0;
     if (Math.abs(mx) > MAX_MOUSE_STEP || Math.abs(my) > MAX_MOUSE_STEP) return;
@@ -107,8 +120,14 @@ export function createInput(context) {
   }
 
   function onLockChange() {
-    api.locked = document.pointerLockElement === canvas;
-    context.events.emit('input:lock', { locked: api.locked });
+    const locked = document.pointerLockElement === canvas;
+    if (locked && !enabled) {
+      document.exitPointerLock();
+      return;
+    }
+    if (api.locked === locked) return;
+    api.locked = locked;
+    context.events.emit('input:lock', { locked });
   }
 
   addEventListener('keydown', onKeyDown);

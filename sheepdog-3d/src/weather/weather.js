@@ -44,6 +44,9 @@ export function createWeatherSystem(context) {
 					scene.fog = new THREE.Fog(0xc0d0e0, 20, 140);
 					particles = createSnowParticles(context);
 					break;
+				case 'fog':
+					scene.fog = new THREE.Fog(0xa6b0a9, 14, 65);
+					break;
 		}
 	}
 

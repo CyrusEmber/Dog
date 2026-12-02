@@ -2,7 +2,7 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { updateFootstep } from './footstep.js';
 import { HOOF_HEIGHT, UPPER_LEG_LENGTH, LOWER_LEG_LENGTH } from './sheep-model.js';
-import { limitBarrierTurn } from '../world/barrier-contact.js';
+import { groundBarrierFilter, limitBarrierTurn } from '../world/barrier-contact.js';
 
 const BARK_JUMP_DURATION = 0.15;
 const GRAZE_PERIOD = 0.88;
@@ -50,25 +50,31 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
   const { legs, head, body, torso } = model.userData;
   
   const { x, z } = sheep.velocity;
+  const { x: pushX = 0, z: pushZ = 0 } = sheep.contactStep ?? {};
   const speed = Math.hypot(x, z);
   const moving = speed > 0.1;
+  const pushSpeed = Math.hypot(pushX, pushZ);
+  const pushed = pushSpeed > 0.05;
   
-  // 转弯时头部朝移动方向先转，身体随后跟上。
+  // 自己走时头先转。接触补步仍朝向原来的行进目标。
   let headYaw = 0;
-  const target = sheep.state === 'roam' ? sheep.behavior.target : null;
-  const intendedHeading = sheep.gateHeading ?? (moving ? Math.atan2(x, z) : sheep.motionHeading);
+  const target = !pushed && sheep.state === 'roam' ? sheep.behavior.target : null;
+  const intendedHeading = sheep.gateHeading ?? (moving && !pushed ? Math.atan2(x, z) : sheep.motionHeading);
   if (intendedHeading != null || target) {
     const heading = intendedHeading ?? Math.atan2(target.x - sheep.position.x, target.z - sheep.position.z);
     const turn = heading - model.rotation.y;
     const yawDelta = Math.atan2(Math.sin(turn), Math.cos(turn));
     const oldYaw = model.rotation.y;
     const nextYaw = limitBarrierTurn(barriers, sheep.position, model.userData.contactBody,
-      oldYaw, oldYaw + damp(0, yawDelta, 8, dt));
+      oldYaw, oldYaw + damp(0, yawDelta, 8, dt),
+      groundBarrierFilter(terrain, model.userData.footprint.height));
     model.rotation.y = limitTurn?.(oldYaw, nextYaw) ?? nextYaw;
     const bodyTurn = model.rotation.y - oldYaw;
     headYaw = clamp(yawDelta - bodyTurn, -0.45, 0.45);
   }
   head.rotation.y = damp(head.rotation.y, headYaw, 14, dt);
+  const lateralPush = pushX * Math.cos(model.rotation.y) - pushZ * Math.sin(model.rotation.y);
+  body.rotation.z = damp(body.rotation.z, -clamp(lateralPush * 0.16, -0.16, 0.16), pushed ? 18 : 10, dt);
   
   const grazing = sheep.state === 'graze' && !moving;
   const previousGrazeTime = sheep.grazeTime ?? 0;
@@ -83,10 +89,14 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
   sheep.barkJump = Math.max(0, (sheep.barkJump ?? 0) - dt);
   body.position.y = Math.sin(sheep.barkJump / BARK_JUMP_DURATION * Math.PI) * 0.12;
 
-  const stride = lerp(0.54, 0.72, saturate((speed - 2) / 4));
+  const walkStride = lerp(0.54, 0.72, saturate((speed - 2) / 4));
+  const pushBlend = saturate(pushSpeed / Math.max(speed, 0.1));
+  const stride = lerp(walkStride, 0.36, pushBlend);
   const stepBlend = saturate(speed);
   const jumping = sheep.barkJump > 0;
-  sheep.gaitPhase = jumping || !moving ? 0 : ((sheep.gaitPhase ?? 0) + speed * dt / stride) % 1;
+  // 从站定开始侧移时，先抬受推方向的前蹄，另一只前蹄继续支撑。
+  const firstPhase = pushed && lateralPush < -0.05 ? 0.5 : 0;
+  sheep.gaitPhase = jumping || !moving ? null : ((sheep.gaitPhase ?? firstPhase) + speed * dt / stride) % 1;
   body.updateWorldMatrix(true, false);
   worldToBody.copy(body.matrixWorld).invert();
   for (const [i, { hip, knee, hoof, step }] of legs.entries()) {
@@ -97,13 +107,12 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
     }
 
     const front = i < 2;
-    const cycle = (sheep.gaitPhase + (i === 0 || i === 3 ? 0 : 0.5)) % 1;
+    const cycle = ((sheep.gaitPhase ?? 0) + (i === 0 || i === 3 ? 0 : 0.5)) % 1;
     rest.set(hip.position.x, 0, hip.position.z + (front ? 0.065 : -0.065)).applyMatrix4(body.matrixWorld);
     const lift = updateFootstep(step, rest, sheep.velocity, cycle, stride * stepBlend, 0.075 * stepBlend, dt);
     const { x, z } = step.position;
     const ground = terrain?.getHeightAt(x, z) ?? 0;
-    hoof.position.set(x, ground, z).applyMatrix4(worldToBody);
-    hoof.position.y += HOOF_HEIGHT + lift;
+    hoof.position.set(x, ground + (HOOF_HEIGHT + lift) * model.scale.y, z).applyMatrix4(worldToBody);
 
     // 用两段腿连接髋与蹄，支撑和抬蹄时都保留膝关节。
     direction.copy(hoof.position).sub(hip.position);

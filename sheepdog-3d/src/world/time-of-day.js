@@ -9,6 +9,7 @@ export function createTimeSystem(context) {
   const { scene } = context;
   
   let timeOfDay = 0.5;
+  let preset = null;
   
   // 启动时查找一次太阳光源
   let sunLight = null;
@@ -73,10 +74,14 @@ export function createTimeSystem(context) {
   
   return {
     get time() { return timeOfDay; },
-    
-    setTime(t) {
-      timeOfDay = Math.max(0, Math.min(1, t));
-      updateSun(timeOfDay);
+    get preset() { return preset; },
+
+    setTime(t, name = null) {
+      const nextTime = Math.max(0, Math.min(1, t));
+      if (timeOfDay === nextTime && preset === name) return;
+      timeOfDay = nextTime;
+      preset = name;
+      if (!preset) updateSun(timeOfDay);
     },
     
     getSkyColors: () => getSkyColors(timeOfDay),

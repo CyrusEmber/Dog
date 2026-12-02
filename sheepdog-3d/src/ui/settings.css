@@ -1,0 +1,86 @@
+.game-settings {
+  box-sizing: border-box;
+  width: min(25rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  padding: 1.5rem;
+  overflow: auto;
+  color: #fff3d1;
+  background: linear-gradient(130deg, #273727, #1d2d22);
+  border: 1px solid rgba(248, 235, 195, .45);
+  border-radius: .9rem;
+  box-shadow: 0 .8rem 2.5rem rgba(17, 29, 19, .45);
+  font: 1rem system-ui, sans-serif;
+  color-scheme: dark;
+}
+
+.game-settings::backdrop {
+  background: rgba(17, 29, 19, .65);
+}
+
+.game-settings h2 {
+  margin: 0 0 1.1rem;
+  font-size: 1.4rem;
+}
+
+.game-settings label {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  min-height: 2.25rem;
+}
+
+.game-settings label span {
+  min-width: 4rem;
+}
+
+.game-settings input[type="range"],
+.game-settings select {
+  flex: 1;
+  min-width: 0;
+}
+
+.game-settings input {
+  accent-color: #f0ba59;
+}
+
+.game-settings select {
+  padding: .25rem .45rem;
+  color: #fff3d1;
+  background: #2d4530;
+  border: 1px solid rgba(248, 235, 195, .45);
+  border-radius: .25rem;
+  font: inherit;
+}
+
+.game-settings fieldset {
+  margin: .85rem 0 0;
+  border: 1px solid rgba(248, 235, 195, .45);
+  border-radius: .45rem;
+}
+
+.game-settings output {
+  min-width: 3rem;
+  text-align: right;
+}
+
+.game-settings form {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 1rem;
+}
+
+.game-settings button {
+  padding: .45rem 1.2rem;
+  color: #422f16;
+  background: linear-gradient(150deg, #ffe2a0, #f0ba59);
+  border: 1px solid #ffda92;
+  border-radius: .4rem;
+  font: 700 1rem system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.game-settings :focus-visible {
+  outline: 2px solid #ffce78;
+  outline-offset: 3px;
+}

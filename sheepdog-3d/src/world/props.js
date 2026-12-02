@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createWeatherMaterial } from '../render/base-material.js';
 import { createToonMaterial } from '../render/toon-material.js';
+import { registerMaterial } from '../weather/weather.js';
 import { createStoneWallLayout } from './enclosure-layout.js';
 import { renderStoneWall } from './enclosure-visuals.js';
-import { defaultProps, makePropParts, placeGeometry } from './prop-layout.js';
+import { styleStoneMaterial } from './obstacle-models.js';
+import { defaultProps, getPropCollider, getPropGroundFootprint, makePropParts, placeGeometry } from './prop-layout.js';
 
 const ball = new THREE.SphereGeometry(1, 20, 14);
 
@@ -17,12 +20,26 @@ export function createProps(context, level = {}) {
 
   const layout = level.props ?? defaultProps(terrain.bounds, penPos, rng);
   const trees = [];
+  const colliders = [];
   for (const prop of layout) {
-    const [x, z] = prop.pos;
-    if (prop.type === 'tree') trees.push(prop.pos);
-    for (const [part, geometry] of makePropParts(prop, h(x, z))) {
-      parts[part].push(geometry);
-      terrain.cover.stamp(geometry);
+    const groundY = h(...prop.pos);
+    const pieces = makePropParts(prop, groundY);
+    for (const [part, geometry] of pieces) parts[part].push(geometry);
+    if (prop.type === 'tree') {
+      trees.push(prop.pos);
+      if ((prop.elevation ?? 0) <= 0.10) {
+        for (const [, geometry] of pieces) terrain.cover.stamp(geometry);
+      }
+    } else {
+      const collider = getPropCollider(prop, groundY);
+      colliders.push(collider);
+      const footprint = getPropGroundFootprint(prop, groundY, h, collider);
+      if (footprint.length >= 3) {
+        const base = new THREE.BufferGeometry();
+        base.setAttribute('position', new THREE.Float32BufferAttribute(footprint.flatMap(([x, z]) => [x, 0, z]), 3));
+        terrain.cover.stamp(base);
+        base.dispose();
+      }
     }
   }
   terrain.cover.paint(level.bareGround ?? []);
@@ -35,20 +52,26 @@ export function createProps(context, level = {}) {
   }
 
   const mats = {
-    hay: createToonMaterial(0xe0bb52),
-    rock: createToonMaterial(0x9a968c),
+    hay: createWeatherMaterial('fabric', { roughness: 0.91 }),
+    rock: styleStoneMaterial(createWeatherMaterial('stone', { roughness: 0.94, snowAccumulation: 0.62 })),
     trunk: createToonMaterial(0x7a5a3a),
     leaf: createToonMaterial(0x5fa83a),
     hill: createToonMaterial(0x7ab84a),
   };
+  for (const material of [mats.hay, mats.rock]) {
+    material.vertexColors = true;
+    registerMaterial(material);
+  }
   for (const [key, list] of Object.entries(parts)) {
     if (!list.length) continue;
     const mesh = new THREE.Mesh(mergeGeometries(list), mats[key]);
+    for (const piece of list) piece.dispose();
+    mesh.name = key;
     mesh.castShadow = key !== 'hill';
     mesh.receiveShadow = true;
     scene.add(mesh);
     meshes.push(mesh);
   }
 
-  return { meshes, vegetation: { trees } };
+  return { meshes, vegetation: { trees }, colliders };
 }

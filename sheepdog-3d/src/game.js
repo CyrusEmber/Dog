@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { showFatalError } from './app/diagnostics.js';
 import { parseParams } from './core/config.js';
 import { createRandom } from './core/random.js';
 import { createEventBus } from './core/events.js';
 import { createInput } from './input/input.js';
 import { createTerrain } from './world/terrain.js';
 import { createDog } from './entities/dog.js';
+import { clearObstacleSpawns } from './entities/animal-contact.js';
 import { createSheepManager } from './entities/sheep.js';
 import { initSheepBarkListener } from './entities/sheep-ai.js';
 import { createPen } from './world/pen.js';
@@ -24,13 +24,13 @@ import { createProps } from './world/props.js';
 import { createPerfMonitor } from './app/performance.js';
 import { loadLevel, loadPreviewLevel } from './game/level-loader.js';
 import { runTestsAndLog } from './test/deterministic.js';
-import { createSettings } from './ui/settings.js';
-import { createLevelSelect } from './ui/level-select.js';
+import { createSettings, readSettings } from './ui/settings.js';
 import { createTimeSystem } from './world/time-of-day.js';
+import './ui/hud.css';
 
 // --- FALLBACKS: noop stubs so single-system failures don't cascade ---
 const FALLBACKS = {
-  input:       () => ({ state: {}, move: { x: 0, y: 0 }, look: { dx: 0, dy: 0 }, sprint: false, locked: false, pressed: () => false, down: () => false, update() {}, endFrame() {}, requestLock() {}, destroy() {} }),
+  input:       () => ({ state: {}, move: { x: 0, y: 0 }, look: { dx: 0, dy: 0 }, sprint: false, locked: false, pressed: () => false, down: () => false, update() {}, endFrame() {}, requestLock() {}, setEnabled() {}, destroy() {} }),
   terrain:     () => ({ getHeightAt: () => 0, bounds: { minX: -48, maxX: 48, minZ: -31, maxZ: 31 }, rebuild() {}, mesh: null, width: 96, depth: 62 }),
   dog:         () => ({ update() {}, position: new THREE.Vector3(), rotation: new THREE.Euler(), group: { position: new THREE.Vector3() }, yaw: 0, speed: 0, onGround: true }),
   sheep:       () => ({ list: [], update() {}, spawn() {} }),
@@ -39,7 +39,7 @@ const FALLBACKS = {
   dogCamera:   () => ({ update() {}, yaw: 0 }),
   weather:     () => ({ update() {}, setWeather() {}, registerMaterial() {} }),
   timeOfDay:   () => ({ update() {}, setTime() {}, getSunDirection: () => new THREE.Vector3(0.5, 0.95, 0.35).normalize(), getSkyColors: () => ({ zenith: 0x5dabde, horizon: 0xf2d7ba, horizonAway: 0xa8c5e0 }), getHemiColors: () => ({ sky: new THREE.Color(0x8db3d9), ground: new THREE.Color(0x4a6b3a) }) }),
-  flow:        () => ({ update() {}, getState: () => ({ timeLeft: 180, sheepInPen: 0, totalSheep: 12, state: 'playing' }) }),
+  flow:        () => ({ state: 'playing', update() {}, getState: () => ({ timeLeft: 180, sheepInPen: 0, totalSheep: 12, state: 'playing' }) }),
   perfMonitor: () => ({ update() {} }),
   visualizers: () => ({ update() {} }),
   hud:         () => ({ update() {} }),
@@ -47,6 +47,8 @@ const FALLBACKS = {
 
 // --- params ---
 const params = parseParams();
+const { time: timePreset, ...settings } = readSettings(params);
+Object.assign(params, settings, { time: timePreset || 'noon' });
 const urlParams = new URLSearchParams(location.search);
 const preview = urlParams.has('preview') ? loadPreviewLevel() : null;
 const levelData = preview ?? loadLevel(params.level);
@@ -123,15 +125,11 @@ initializeSystem('sheep', () => {
 
 initializeSystem('pen',         () => createPen(context, levelData.pen));
 initializeSystem('props',       () => createProps(context, levelData));
+clearObstacleSpawns(context);
 initializeSystem('weather',     () => createWeatherSystem(context));
 initializeSystem('timeOfDay',   () => createTimeSystem(context));
 initializeSystem('grass',       () => createGrass(context));
-try { 
-  if (context.timeOfDay) {
-    const timeParam = params.time === 'dawn' ? 0.25 : params.time === 'dusk' ? 0.75 : params.time === 'night' ? 0.95 : 0.5;
-    context.timeOfDay.setTime(timeParam);
-  }
-} catch (err) { console.error('[boot] timeOfDay:', err); }
+if (timePreset) context.render.setTimeOfDay(timePreset);
 initializeSystem('flow',        () => createGameFlow(context));
 initializeSystem('dogCamera',   () => createDogCamera(context));
 initializeSystem('perfMonitor', () => createPerfMonitor(context));
@@ -140,10 +138,35 @@ try { createGameOverUI(context); } catch (err) { console.error('[boot] gameOverU
 initializeSystem('hud',         () => createHUD(context));
 initializeSystem('visualizers', () => createDebugVisualizers(context));
 
-try { createSettings(context); } catch (err) { console.error('[boot] settings:', err); }
-if (!preview && !urlParams.has('level')) {
-  try { context.levelSelect = createLevelSelect(context); } catch (err) { console.error('[boot] levelSelect:', err); }
-}
+initializeSystem('settings', () => createSettings(() => ({
+  ...params,
+  time: context.timeOfDay.preset ?? ''
+}), {
+  grass: context.grass,
+  onChange(name, value) {
+    if (name === 'time') {
+      context.render.setTimeOfDay(value);
+      return;
+    }
+    if (name === 'post') context.render.setPostEnabled(value !== '0');
+    if (name === 'weather') context.weather.setWeather(value);
+    if (name === 'fov') {
+      context.camera.fov += value - params.fov;
+      context.camera.updateProjectionMatrix();
+    }
+    params[name] = value;
+  },
+  onVisibilityChange(open) {
+    context.input.setEnabled(!open && context.flow.state === 'playing');
+  }
+}));
+
+window.addEventListener('keydown', event => {
+  if (event.code !== 'Escape' || event.repeat || event.defaultPrevented) return;
+  if (context.flow.state !== 'playing' || !context.settings || context.settings.panel.open) return;
+  event.preventDefault();
+  context.settings.open();
+});
 
 if (params.debug || params.test) {
   try { runTestsAndLog(); } catch (err) { console.error(err); }
@@ -179,12 +202,19 @@ context.renderer.setAnimationLoop(() => {
   time.real = now / 1000;
   time.frame++;
 
-  updateSystem('input', dt);
-  updateSystem('dog', dt);
-  updateSystem('sheep', dt);
-  updateSystem('dogCamera', dt);
-  updateSystem('grass', dt);
-  updateSystem('flow', dt);
+  if (!context.settings?.panel.open) {
+    const playing = context.flow.state === 'playing';
+    if (playing) {
+      updateSystem('input', dt);
+      updateSystem('dog', dt);
+    }
+    updateSystem('sheep', dt);
+    if (playing) {
+      updateSystem('dogCamera', dt);
+      updateSystem('grass', dt);
+      updateSystem('flow', dt);
+    }
+  }
   updateSystem('weather', dt);
   updateSystem('perfMonitor', dt);
   updateSystem('visualizers', dt);

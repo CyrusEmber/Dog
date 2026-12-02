@@ -43,11 +43,6 @@ export function createPen(context, config = {}) {
       return [layout.toWorld(lane, 3.15), layout.parking(index)];
     },
 
-    inGateTraffic(position) {
-      const [x, z] = layout.toLocal(position.x, position.z);
-      return z > -8 && z < 3.5 && Math.abs(x) < gap + 2.7;
-    },
-
     gatePressure(flock, dog) {
       const pressed = new Set();
       const [, dogZ] = layout.toLocal(dog.position.x, dog.position.z);
@@ -99,8 +94,10 @@ export function createPen(context, config = {}) {
         velocity.set(vx - position.x, velocity.y, vz - position.z);
         return layout.yaw;
       }
-      const outsideWing = z > -4.5 && lateral > gap + Math.max(0, -z) * 0.48 - 0.25;
-      const alignOutside = z > -6.2 && lateral > gap + 1.25;
+      // 窄门入口先绕过翼栏末端，再沿漏斗朝前走。
+      const alignAtWingTip = layout.width < 3 && z > -6.2 && z < -3.4 && lateral > gap + 0.7;
+      const outsideWing = !alignAtWingTip && z > -4.5 && lateral > gap + Math.max(0, -z) * 0.48 - 0.25;
+      const alignOutside = alignAtWingTip || (z > -6.2 && lateral > gap + 1.25);
       const [tx, tz] = outsideWing
         ? layout.toWorld(Math.sign(x) * (gap + 2.65), -5.2)
         : alignOutside ? layout.toWorld(0, -5.3) : layout.toWorld(0, 1.7);

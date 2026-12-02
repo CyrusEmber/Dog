@@ -1,20 +1,10 @@
 import * as THREE from 'three';
 import { createWeatherMaterial } from '../render/base-material.js';
 import { registerMaterial } from '../weather/weather.js';
-import { smoothstep, lerp } from '../core/math.js';
 import { createGrazingMap, sampleMeadowColor } from './meadow.js';
 import { createMeadowCover } from './meadow-cover.js';
 import { FIELD_WIDTH as WIDTH, FIELD_DEPTH as DEPTH, FIELD_BOUNDS } from './field.js';
-
-const SEGS_X = 192;
-const SEGS_Z = 124;
-const AMPLITUDE = 0.55;
-
-// [x, z, 全平半径, 过渡外径]：圈门与犬出生点压平，栅栏柱贴地
-const FLAT_ZONES = [
-  [40, -20, 5, 11],
-  [0, 0, 3, 9]
-];
+import { createTerrainHeights, SEGS_X, SEGS_Z } from './terrain-heights.js';
 
 export function createTerrain(context) {
   const { scene } = context;
@@ -22,30 +12,13 @@ export function createTerrain(context) {
   const grazing = createGrazingMap(bounds);
   const cover = createMeadowCover(bounds);
   // fork 隔离：地形消耗的 rng 序列不影响羊群等后续模块
-  const rng = context.rng.fork();
-  const phase = Array.from({ length: 5 }, () => rng() * Math.PI * 2);
-
-  function sampleHeight(x, z) {
-    let h =
-      Math.sin(x * 0.11 + phase[0]) * 0.9 +
-      Math.cos(z * 0.14 + phase[1]) * 0.8 +
-      Math.sin((x + z) * 0.07 + phase[2]) * 0.7 +
-      Math.sin(x * 0.31 + z * 0.23 + phase[3]) * 0.25 +
-      Math.cos(x * 0.47 - z * 0.39 + phase[4]) * 0.12;
-    h *= AMPLITUDE;
-    for (const [fx, fz, r0, r1] of FLAT_ZONES) {
-      h = lerp(0, h, smoothstep(r0, r1, Math.hypot(x - fx, z - fz)));
-    }
-    return h;
-  }
+  const { heights, getHeightAt } = createTerrainHeights(context.rng.fork());
 
   const geo = new THREE.PlaneGeometry(WIDTH, DEPTH, SEGS_X, SEGS_Z);
   geo.rotateX(-Math.PI / 2);
 
   const pos = geo.attributes.position;
-  const heights = new Float32Array(pos.count);
   for (let i = 0; i < pos.count; i++) {
-    heights[i] = sampleHeight(pos.getX(i), pos.getZ(i));
     pos.setY(i, heights[i]);
   }
   pos.needsUpdate = true;
@@ -119,29 +92,6 @@ export function createTerrain(context) {
   const mesh = new THREE.Mesh(geo, material);
   mesh.receiveShadow = true;
   scene.add(mesh);
-
-  const cols = SEGS_X + 1;
-  const rows = SEGS_Z + 1;
-
-  // bilinear sample of terrain height at world (x, z)
-  function getHeightAt(wx, wz) {
-    const fx = THREE.MathUtils.clamp((wx - bounds.minX) / WIDTH * (cols - 1), 0, cols - 1);
-    const fz = THREE.MathUtils.clamp((wz - bounds.minZ) / DEPTH * (rows - 1), 0, rows - 1);
-    const ix = Math.min(cols - 2, Math.floor(fx));
-    const iz = Math.min(rows - 2, Math.floor(fz));
-    const tx = fx - ix;
-    const tz = fz - iz;
-
-    const h00 = heights[iz       * cols + ix];
-    const h10 = heights[iz       * cols + (ix + 1)];
-    const h01 = heights[(iz + 1) * cols + ix];
-    const h11 = heights[(iz + 1) * cols + (ix + 1)];
-
-    return h00 * (1 - tx) * (1 - tz) +
-           h10 *      tx  * (1 - tz) +
-           h01 * (1 - tx) *      tz  +
-           h11 *      tx  *      tz;
-  }
 
   return {
     mesh,
