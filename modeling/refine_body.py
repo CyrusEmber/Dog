@@ -9,15 +9,23 @@ from refine_mesh import Mesh, save
 body = Mesh('Body')
 # Transverse sections run from brisket to croup. A raised waist separates
 # the two supporting masses; pale fur follows only the underside.
-sections = [(-.625,.137,.10,-.28),(-.49,.269,.16,-.389),(-.31,.326,.151,-.421),
-            (-.12,.278,.085,-.365),(.075,.254,.057,-.292),(.245,.309,.111,-.348),
-            (.35,.307,.093,-.359),(.435,.236,.012,-.265),(.489,.143,-.052,-.188)]
+sections = [(-.625,.15,.10,-.30),(-.49,.29,.16,-.42),(-.31,.35,.151,-.46),
+            (-.12,.32,.12,-.43),(.075,.31,.12,-.41),(.245,.34,.15,-.44),
+            (.35,.33,.13,-.43),(.435,.26,.05,-.34),(.489,.16,-.02,-.22)]
 def section(y, width, top, base):
     mid, depth = (top+base)/2, (top-base)/2
     return [(width*math.cos(i*math.tau/12),y,mid+depth*math.sin(i*math.tau/12))
             for i in range(12)]
 body.loft([section(*row) for row in sections], 'dark',
-          lambda band,k: 'cream' if k in (8,9) else 'dark')
+          lambda band,k: 'cream' if k in (8,9) or (band>=6 and k in (7,10)) else 'dark',
+          end='cream')
+# Dark skirt locks hang from the flank outside the legs, and two frame the
+# cream rump.
+for sign in (1,-1):
+    for y, drop, width in [(-.40,.24,.20),(-.24,.31,.22),(-.07,.22,.20),
+                           (.11,.24,.20),(.27,.31,.22),(.41,.25,.20)]:
+        body.lock((sign*.29,y,-.20),(sign*.35,y+.03,-.20-drop),(sign,0,0),width,.07,'dark')
+    body.lock((sign*.17,.40,-.10),(sign*.15,.50,-.36),(sign*.4,1,0),.20,.07,'dark')
 
 # A scalloped mane surrounds the deeper chest. The front locks fall farther
 # than those at the shoulder blades.

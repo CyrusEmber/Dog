@@ -5,14 +5,15 @@ from pathlib import Path
 
 import bmesh
 import bpy
+from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from refine_mesh import Mesh, save
+from refine_mesh import Mesh, paint_fur, save
 
 if bpy.data.materials.get('eye') is None:
     bpy.data.materials.new('eye').use_nodes = True
-for name, rgb in [('dark',(91,71,80)),('cream',(254,226,202)),('pink',(236,152,142)),('eye',(34,25,28))]:
+for name, rgb in [('dark',(92,74,76)),('cream',(254,226,202)),('pink',(236,152,142)),('eye',(34,25,28))]:
     color = tuple(((v/255+.055)/1.055)**2.4 for v in rgb)+(1,)
     mat = bpy.data.materials[name]
     mat.diffuse_color = color
@@ -26,17 +27,19 @@ eye.inputs['Specular IOR Level'].default_value = .115
 head = Mesh('Head', add_material='eye')
 profiles = [
     [(0,-.215,-.223),(.051,-.208,-.220),(.107,-.182,-.208),(.162,-.121,-.196),(.194,-.046,-.179),(.201,.073,-.155)],
-    [(0,-.336,-.164),(.072,-.335,-.157),(.169,-.301,-.144),(.279,-.229,-.124),(.349,-.121,-.110),(.384,.065,-.094)],
-    [(0,-.372,-.078),(.085,-.388,-.077),(.181,-.336,-.107),(.276,-.246,-.112),(.381,-.116,-.098),(.443,.105,-.096)],
-    [(0,-.420,-.004),(.094,-.431,-.005),(.180,-.359,-.045),(.283,-.237,-.055),(.374,-.112,-.093),(.470,.119,-.070)],
-    [(0,-.410,.122),(.083,-.382,.120),(.166,-.252,.034),(.278,-.217,.022),(.362,-.100,-.075),(.515,.147,-.036)],
-    [(0,-.306,.158),(.043,-.290,.153),(.160,-.210,.104),(.283,-.159,.109),(.367,-.039,.119),(.407,.106,.063)],
-    [(0,-.242,.250),(.095,-.234,.252),(.186,-.178,.204),(.299,-.112,.196),(.367,-.002,.190),(.482,.168,.132)],
-    [(0,-.169,.351),(.072,-.162,.360),(.183,-.132,.321),(.278,-.066,.295),(.342,.012,.275),(.367,.113,.250)],
+    [(0,-.336,-.164),(.072,-.335,-.157),(.169,-.301,-.144),(.279,-.229,-.124),(.349,-.121,-.110),(.360,.060,-.100)],
+    [(0,-.372,-.078),(.085,-.388,-.077),(.181,-.336,-.107),(.276,-.246,-.112),(.381,-.116,-.098),(.420,.090,-.060)],
+    [(0,-.420,-.004),(.094,-.431,-.005),(.180,-.359,-.045),(.283,-.237,-.055),(.374,-.112,-.093),(.455,.100,-.010)],
+    [(0,-.410,.122),(.083,-.382,.120),(.166,-.252,.034),(.278,-.217,.022),(.362,-.100,-.075),(.470,.110,.050)],
+    [(0,-.306,.158),(.043,-.290,.153),(.160,-.210,.104),(.283,-.159,.109),(.367,-.039,.119),(.465,.110,.120)],
+    [(0,-.242,.250),(.095,-.234,.252),(.186,-.178,.204),(.299,-.112,.196),(.367,-.002,.190),(.440,.120,.190)],
+    [(0,-.169,.351),(.072,-.162,.360),(.183,-.132,.321),(.278,-.066,.295),(.342,.012,.275),(.370,.120,.270)],
     [(0,-.065,.445),(.012,-.063,.445),(.116,-.038,.435),(.205,.012,.398),(.244,.072,.374),(.250,.146,.357)],
 ]
-nape = [(.14,-.150),(.251,-.117),(.293,-.091),(.312,-.072),(.384,-.041),
-        (.289,.075),(.373,.146),(.277,.259),(.219,.363)]
+# The back of the skull is a plain faceted dome; the wedge locks below
+# supply the jagged outline.
+nape = [(.14,-.150),(.24,-.115),(.30,-.075),(.335,-.02),(.355,.05),
+        (.36,.13),(.345,.21),(.30,.29),(.219,.363)]
 rings = []
 for half, (back, height) in zip(profiles,nape):
     x,y,z = half[-1]
@@ -56,6 +59,19 @@ skin = bmesh.new()
 skin.from_mesh(head.data)
 surface = BVHTree.FromBMesh(skin)
 features = Mesh('Head')
+# Two staggered rows of wedge locks seat on the dome. The upper row tucks
+# under the ears; the lower row is the hem and the broad cheek tufts. The
+# centre lock stays short to clear the scarf bow.
+for degrees, z, flare, droop, width, material in [
+        (28,.22,.07,.10,.26,'dark'),(72,.20,.08,.09,.26,'dark'),(112,.17,.08,.07,.22,'dark'),
+        (0,.10,.05,.05,.28,'dark'),(50,.03,.09,.10,.30,'dark'),(92,0,.09,.10,.30,'dark'),
+        (118,-.10,.04,.05,.26,'cream')]:
+    for sign in (1,-1) if degrees else (1,):
+        angle = math.radians(degrees)
+        radial = Vector((sign*math.sin(angle),math.cos(angle),0))
+        seat = surface.ray_cast(Vector((0,.06,z))+radial*2,-radial)[0]
+        reach = radial*flare-Vector((0,0,droop))
+        features.lock(seat-reach*.7-radial*.06,seat+reach,radial,width,.42*width,material)
 def point(x,z,relief):
     hit = surface.ray_cast((x,-1,z),(0,1,0))[0]
     if hit is None:
@@ -113,4 +129,5 @@ skin.from_mesh(features.data)
 skin.to_mesh(features.data)
 skin.free()
 features.data.update()
+paint_fur(features.data)
 save()

@@ -8,12 +8,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from refine_mesh import Mesh, save
 
 tail = Mesh('Tail')
-# Only the bend of the brush gets a new cross-section. The cream boundary
-# sweeps between two sections so its lightning-shaped edge cuts across planes.
-centers = [Vector(p) for p in [(0,-.171,-.120),(-.066,-.060,-.157),
-           (-.183,.015,-.166),(-.271,.075,-.095),(-.337,.123,.043),
-           (-.367,.151,.188)]]
-widths = [(.067,.075),(.139,.129),(.180,.174),(.210,.185),(.149,.140),(.009,.012)]
+# A full plume leaves the croup and droops in the sagittal plane, as in the
+# side and back views of the sheet, so it stays clear of the head from
+# behind. The cream boundary sweeps between two sections so its
+# lightning-shaped edge cuts across planes.
+centers = [Vector(p) for p in [(0,-.17,-.12),(0,-.04,-.10),(0,.10,-.12),
+           (0,.22,-.20),(0,.31,-.32),(0,.36,-.46)]]
+widths = [(.075,.07),(.15,.13),(.21,.18),(.22,.19),(.16,.14),(.012,.009)]
 seam = [.26,.10,.57,.79,.33,.52,.86,.48,.18,.59]
 rings = []
 for band in range(6):
@@ -32,5 +33,16 @@ for band in range(6):
         ring.append(center + across*width*math.cos(a) + radial*depth*math.sin(a))
     rings.append(ring)
 tail.loft(rings,'dark',lambda band,k: 'cream' if band>=3 else 'dark',end='cream')
+# Dark feathering overlaps the cream from above and both sides; cream locks
+# break up the tip.
+for root, tip, width, material in [
+        ((0,.02,-.02),(0,.27,-.13),.22,'dark'),
+        ((.11,.04,-.08),(.21,.27,-.30),.19,'dark'),
+        ((-.11,.04,-.08),(-.21,.27,-.30),.19,'dark'),
+        ((0,.24,-.26),(0,.43,-.52),.20,'cream'),
+        ((.07,.24,-.28),(.16,.39,-.47),.15,'cream'),
+        ((-.07,.24,-.28),(-.16,.39,-.47),.15,'cream')]:
+    out = Vector(tip)-Vector(root)
+    tail.lock(root,tip,(out.x,-out.z,out.y),width,.45*width,material)
 tail.finish()
 save()

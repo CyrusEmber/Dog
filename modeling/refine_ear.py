@@ -14,8 +14,8 @@ lining = [(-.048,-.025,.180),(-.028,-.015,.242),(.074,.016,.348),
 for suffix, sign in [('L',1),('R',-1)]:
     ear = Mesh('Ear_' + suffix)
     def mirror(points):
-        return [(sign*(x*1.035+.006),y+.011+.22*(x-.055)-.30*max(0,z-.17),
-                 z*1.09+.016) for x,y,z in points]
+        return [(sign*(x*1.28+.02),y+.011+.22*(x-.055)-.30*max(0,z-.17),
+                 z*1.18+.016) for x,y,z in points]
     back = [(.055+(x-.055)*.79,y+.142,.241+(z-.241)*.73) for x,y,z in border]
     inner = [(.047+(x-.047)*.54,y+.016,.239+(z-.239)*.54) for x,y,z in lining]
     # The dark rim rolls back over the pinna. A dark lip before the
@@ -24,5 +24,7 @@ for suffix, sign in [('L',1),('R',-1)]:
     lip = [(x,y-.013,z) for x,y,z in lining]
     ear.loft([mirror(back),mirror(border),mirror(rim),mirror(lip),mirror(lining),mirror(inner)],
              'dark', lambda band, side: 'pink' if band>=3 else 'dark', end='pink')
+    # The tip folds forward over the outer corner of the opening.
+    ear.lock((sign*.12,-.02,.49),(sign*.34,0,.36),(0,-1,0),.16,.04,'dark')
     ear.finish()
 save()
