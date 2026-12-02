@@ -1,44 +1,25 @@
-# Run: blender.exe -b modeling/dog.blend -P modeling/refine_ear.py
-# Replaces only Ear_L / Ear_R mesh data. Object, origin, parent and material slots stay.
-# Pieces are convex hulls of Ear-local points built for L (+X outward); R is mirrored in x.
-import bpy
-import bmesh
-from mathutils import Vector
+# blender -b modeling/dog.blend -P modeling/refine_ear.py
+import sys
+from pathlib import Path
 
-SHELL = [
-    [(-0.07, -0.05, 0.0), (0.07, -0.05, 0.0), (-0.07, 0.05, 0.0), (0.07, 0.05, 0.0),
-     (-0.04, -0.03, 0.14), (0.04, -0.03, 0.14), (-0.04, 0.04, 0.14), (0.04, 0.04, 0.14)],
-    [(-0.05, -0.04, 0.14), (0.05, -0.04, 0.14), (-0.05, 0.05, 0.14), (0.05, 0.05, 0.14),
-     (0.14, -0.08, 0.20), (0.16, 0.02, 0.17), (0.09, -0.05, 0.25), (0.12, 0.03, 0.24)],
-]
-INNER = [
-    [(-0.045, -0.062, 0.03), (0.045, -0.062, 0.03), (-0.025, -0.058, 0.15), (0.025, -0.058, 0.15),
-     (-0.045, -0.04, 0.03), (0.045, -0.04, 0.03), (-0.025, -0.04, 0.15), (0.025, -0.04, 0.15)],
-]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from refine_mesh import Mesh, save
 
-
-def build(obj, sx):
-    me = obj.data
-    mats = {m.name: i for i, m in enumerate(me.materials) if m}
-    bm = bmesh.new()
-    for pts, mat in [(p, 'dark') for p in SHELL] + [(p, 'pink') for p in INNER]:
-        vs = [bm.verts.new((x * sx, y, z)) for x, y, z in pts]
-        c = sum((v.co for v in vs), Vector()) / len(vs)
-        for f in [g for g in bmesh.ops.convex_hull(bm, input=vs)['geom'] if isinstance(g, bmesh.types.BMFace)]:
-            f.material_index = mats[mat]
-            f.normal_update()
-            if (f.calc_center_median() - c).dot(f.normal) < 0:
-                f.normal_flip()
-    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
-    me.clear_geometry()
-    bm.to_mesh(me)
-    bm.free()
-    for p in me.polygons:
-        p.use_smooth = False
-    me.update()
-    print(obj.name, 'tris', sum(len(p.vertices) - 2 for p in me.polygons))
-
-
-build(bpy.data.objects['Ear_L'], 1)
-build(bpy.data.objects['Ear_R'], -1)
-bpy.ops.wm.save_mainfile()
+# Inset triangular ear lining, broad outer fold, rounded back. Coordinates
+# are relative to the existing ear pivot, which is nested inside the skull.
+border = [(-.112,-.015,.135),(-.080,-.004,.229),(.078,.045,.424),
+          (.111,.054,.413),(.236,.050,.282),(.186,.005,.161),(.110,-.014,.082)]
+lining = [(-.048,-.025,.180),(-.028,-.015,.242),(.074,.016,.348),
+          (.085,.017,.342),(.132,-.003,.260),(.108,-.022,.198),(.050,-.034,.152)]
+for suffix, sign in [('L',1),('R',-1)]:
+    ear = Mesh('Ear_' + suffix)
+    def mirror(points):
+        return [(sign*(x*1.035+.006),y+.018+.48*(x-.055)-.30*max(0,z-.17),
+                 z*1.09+.016) for x,y,z in points]
+    back = [(.055+(x-.055)*.70,y+.140,.241+(z-.241)*.73) for x,y,z in border]
+    inner = [(.047+(x-.047)*.54,y+.021,.239+(z-.239)*.54) for x,y,z in lining]
+    # Face cap at inner; rear cap must remain dark.
+    ear.loft([mirror(back),mirror(border),mirror(lining),mirror(inner)],'dark',
+             lambda band, side: 'pink' if band == 2 else 'dark', end='pink')
+    ear.finish()
+save()

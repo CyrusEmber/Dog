@@ -1,56 +1,29 @@
-# Run: blender.exe -b modeling/dog.blend -P modeling/refine_leg.py
-# Replaces only Leg_* mesh data. Object, origin, parent and existing slots stay; 'dark' slot is appended.
-# Geometry hangs straight down from the hip origin: z 0 .. -0.5 exactly (code stretches along z).
-import bpy
-import bmesh
+# blender -b modeling/dog.blend -P modeling/refine_leg.py
 import math
-from mathutils import Vector
+import sys
+from pathlib import Path
 
-FUR = {
-    'F': [(0.05, 0.03, 0.0), (0.05, 0.08, -0.02), (0.09, 0.02, -0.04), (0.07, 0.11, -0.20), (0.05, 0.05, -0.22), (0.09, 0.03, -0.18)],
-    'B': [(0.06, 0.00, 0.0), (0.06, 0.09, -0.02), (0.11, 0.04, -0.06), (0.09, 0.12, -0.18), (0.06, 0.06, -0.24), (0.10, 0.02, -0.20)],
-}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from refine_mesh import Mesh, save
 
-
-def ring(z, rx, ry, n=6):
-    return [(rx * math.cos(2 * math.pi * k / n), ry * math.sin(2 * math.pi * k / n), z) for k in range(n)]
-
-
-def slot(me, name):
-    m = bpy.data.materials[name]
-    if m not in list(me.materials):
-        me.materials.append(m)
-    return list(me.materials).index(m)
-
-
-def build(obj):
-    me = obj.data
-    sx = 1 if obj.name.endswith('L') else -1
-    bm = bmesh.new()
-    pieces = [
-        (ring(0.0, 0.075, 0.08) + ring(-0.24, 0.062, 0.066), 'dark'),
-        (ring(-0.24, 0.062, 0.066) + ring(-0.5, 0.052, 0.056), 'cream'),
-        ([(x * sx, y, z) for x, y, z in FUR[obj.name[4]]], 'dark'),
-    ]
-    for pts, mat in pieces:
-        mi = slot(me, mat)
-        vs = [bm.verts.new(p) for p in pts]
-        c = sum((v.co for v in vs), Vector()) / len(vs)
-        for f in [g for g in bmesh.ops.convex_hull(bm, input=vs)['geom'] if isinstance(g, bmesh.types.BMFace)]:
-            f.material_index = mi
-            f.normal_update()
-            if (f.calc_center_median() - c).dot(f.normal) < 0:
-                f.normal_flip()
-    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
-    me.clear_geometry()
-    bm.to_mesh(me)
-    bm.free()
-    for p in me.polygons:
-        p.use_smooth = False
-    me.update()
-    print(obj.name, 'tris', sum(len(p.vertices) - 2 for p in me.polygons))
-
-
-for n in ('Leg_FL', 'Leg_FR', 'Leg_BL', 'Leg_BR'):
-    build(bpy.data.objects[n])
-bpy.ops.wm.save_mainfile()
+for pair in ('F','B'):
+    fore = pair=='F'
+    for side, sign in [('L',1),('R',-1)]:
+        leg = Mesh('Leg_'+pair+side, add_material='dark')
+        sections = [(0,.133,.144,0),(-.091,.154,.165,0),
+                    (-.186,.154,.160,.008),(-.255,.132,.138,.010),
+                    (-.341,.109,.110,.005),(-.50,.087,.092,0)]
+        rings = []
+        for band,(z,rx,ry,y) in enumerate(sections):
+            rim = []
+            for i in range(8):
+                a = (i+.5)*math.tau/8
+                # Slightly fuller breeches and a higher rear sock on the hock.
+                jag = (.031 if i%2==0 else -.027) if band==3 else 0
+                hock = .054*math.sin(a) if band==3 and not fore else 0
+                rim.append((sign*rx*math.cos(a),y+ry*math.sin(a)*(1 if fore else 1.18),
+                            z+jag+hock))
+            rings.append(rim)
+        leg.loft(rings,'cream',lambda band,k: 'dark' if band<3 else 'cream')
+        leg.finish()
+save()

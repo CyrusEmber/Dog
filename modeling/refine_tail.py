@@ -1,49 +1,37 @@
-# Run: blender.exe -b modeling/dog.blend -P modeling/refine_tail.py
-# Replaces only the Tail mesh data. Object, origin, parent and material slots stay.
-# Every piece is a convex hull of joint-local points (Tail local, +Y = backward, +Z = up, +X = L).
-import bpy
-import bmesh
-from mathutils import Vector
+# blender -b modeling/dog.blend -P modeling/refine_tail.py
+import math
+import sys
+from pathlib import Path
 
-me = bpy.data.objects['Tail'].data
-mats = {m.name: i for i, m in enumerate(me.materials) if m}
-bm = bmesh.new()
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from refine_mesh import Mesh, save
 
+tail = Mesh('Tail')
+# Elliptical sections descend over the croup and sweep back toward the tip.
+# A staggered ring gives the cream tip a feathered boundary on the rump side.
+sections = [(.017,-.105,.062,.076),(-.022,-.044,.132,.126),
+            (-.104,.004,.181,.159),(-.172,.053,.208,.162),
+            (-.255,.091,.199,.153),(-.374,.128,.169,.147),
+            (-.445,.178,.107,.106),(-.458,.249,.029,.036)]
+rings = []
+for band,(z,y,rx,ry) in enumerate(sections):
+    rim = []
+    for i in range(12):
+        a = i*math.tau/12
+        rear = math.cos(a)
+        offset = 0
+        if band in (3,4,5):
+            # On the back the white rises in one point, as on the reference.
+            offset = (.065*max(0,rear)**3 - (.031 if i%2 else 0)) * (1 if band==4 else .45)
+        sweep = band / (len(sections)-1)
+        rim.append((rx*math.sin(a)-.103*sweep, .78*(y+ry*rear)-.067, z+offset))
+    rings.append(rim)
 
-def piece(pts, mat, mirror=False):
-    mi = mats[mat]
-    for sx in ((1, -1) if mirror else (1,)):
-        vs = [bm.verts.new((x * sx, y, z)) for x, y, z in pts]
-        c = sum((v.co for v in vs), Vector()) / len(vs)
-        for f in [g for g in bmesh.ops.convex_hull(bm, input=vs)['geom'] if isinstance(g, bmesh.types.BMFace)]:
-            f.material_index = mi
-            f.normal_update()
-            if (f.calc_center_median() - c).dot(f.normal) < 0:
-                f.normal_flip()
+def coat(band, side):
+    rearward = min(side,11-side)
+    transition = (2,3,3,4,4,5)[rearward]
+    return 'cream' if band>=transition else 'dark'
 
-
-# SECTION: base and mid (dark, flaring and rising)
-piece([(-0.06, 0.00, -0.06), (0.06, 0.00, -0.06), (-0.06, 0.00, 0.07), (0.06, 0.00, 0.07),
-       (-0.12, 0.18, -0.06), (0.12, 0.18, -0.06), (-0.11, 0.18, 0.12), (0.11, 0.18, 0.12)], 'dark')
-piece([(-0.12, 0.18, -0.06), (0.12, 0.18, -0.06), (-0.11, 0.18, 0.12), (0.11, 0.18, 0.12),
-       (-0.13, 0.42, 0.02), (0.13, 0.42, 0.02), (-0.10, 0.42, 0.22), (0.10, 0.42, 0.22)], 'dark')
-
-# SECTION: side fur (mirrored dark wedges)
-piece([(0.10, 0.14, 0.00), (0.10, 0.30, -0.06), (0.10, 0.34, 0.14), (0.22, 0.24, -0.04), (0.20, 0.40, 0.06), (0.16, 0.36, 0.20)], 'dark', True)
-
-# SECTION: tip and underside (cream)
-piece([(-0.10, 0.40, 0.02), (0.10, 0.40, 0.02), (-0.09, 0.40, 0.22), (0.09, 0.40, 0.22),
-       (0.00, 0.62, 0.34), (0.00, 0.60, 0.10), (-0.05, 0.54, 0.06), (0.05, 0.54, 0.06)], 'cream')
-piece([(-0.05, 0.20, -0.07), (0.05, 0.20, -0.07), (-0.08, 0.44, -0.04), (0.08, 0.44, -0.04), (0.00, 0.52, -0.10)], 'cream')
-
-
-# SECTION: main
-bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
-me.clear_geometry()
-bm.to_mesh(me)
-bm.free()
-for p in me.polygons:
-    p.use_smooth = False
-me.update()
-print('tail tris', sum(len(p.vertices) - 2 for p in me.polygons))
-bpy.ops.wm.save_mainfile()
+tail.loft(rings,'dark',coat,end='cream')
+tail.finish()
+save()

@@ -1,46 +1,28 @@
-# Run: blender.exe -b modeling/dog.blend -P modeling/refine_paw.py
-# Replaces only Paw_* mesh data. Object, origin, parent and material slots stay.
-# Paw local: z -0.068 is world -0.70 (hard constraint), toes point -Y, top z 0.068 wraps the leg bottom.
-import bpy
-import bmesh
-from mathutils import Vector
+# blender -b modeling/dog.blend -P modeling/refine_paw.py
+import sys
+from pathlib import Path
 
-PIECES = [
-    ([(-0.065, -0.075, 0.068), (0.065, -0.075, 0.068), (-0.065, 0.080, 0.068), (0.065, 0.080, 0.068),
-      (-0.075, -0.100, 0.000), (0.075, -0.100, 0.000), (-0.075, 0.085, 0.000), (0.075, 0.085, 0.000),
-      (-0.082, -0.120, -0.060), (0.082, -0.120, -0.060), (-0.082, 0.080, -0.060), (0.082, 0.080, -0.060)], 'cream', False),
-    ([(-0.030, -0.100, -0.010), (0.030, -0.100, -0.010), (-0.030, -0.100, -0.060), (0.030, -0.100, -0.060),
-      (-0.028, -0.150, -0.060), (0.028, -0.150, -0.060), (-0.026, -0.150, -0.038), (0.026, -0.150, -0.038)], 'cream', False),
-    ([(0.050, -0.100, -0.010), (0.085, -0.090, -0.010), (0.050, -0.100, -0.060), (0.085, -0.090, -0.060),
-      (0.055, -0.140, -0.060), (0.082, -0.130, -0.060), (0.055, -0.140, -0.040), (0.080, -0.130, -0.040)], 'cream', True),
-    ([(-0.050, -0.085, -0.050), (0.050, -0.085, -0.050), (-0.050, 0.050, -0.050), (0.050, 0.050, -0.050),
-      (-0.050, -0.085, -0.068), (0.050, -0.085, -0.068), (-0.050, 0.050, -0.068), (0.050, 0.050, -0.068)], 'pink', False),
-]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from refine_mesh import Mesh, oval, save
 
-
-def build(obj):
-    me = obj.data
-    mats = {m.name: i for i, m in enumerate(me.materials) if m}
-    bm = bmesh.new()
-    for pts, mat, mirror in PIECES:
-        for sx in ((1, -1) if mirror else (1,)):
-            vs = [bm.verts.new((x * sx, y, z)) for x, y, z in pts]
-            c = sum((v.co for v in vs), Vector()) / len(vs)
-            for f in [g for g in bmesh.ops.convex_hull(bm, input=vs)['geom'] if isinstance(g, bmesh.types.BMFace)]:
-                f.material_index = mats[mat]
-                f.normal_update()
-                if (f.calc_center_median() - c).dot(f.normal) < 0:
-                    f.normal_flip()
-    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
-    me.clear_geometry()
-    bm.to_mesh(me)
-    bm.free()
-    for p in me.polygons:
-        p.use_smooth = False
-    me.update()
-    print(obj.name, 'tris', sum(len(p.vertices) - 2 for p in me.polygons))
-
-
-for n in ('Paw_FL', 'Paw_FR', 'Paw_BL', 'Paw_BR'):
-    build(bpy.data.objects[n])
-bpy.ops.wm.save_mainfile()
+# Three subtle toe lobes share one perimeter and a broad, flat sole.
+outline = [(0,-.143),(.033,-.141),(.040,-.122),(.072,-.133),(.091,-.116),
+           (.104,-.070),(.100,.038),(.078,.083),(.042,.096),(0,.099)]
+outline += [(-x,y) for x,y in outline[-2:0:-1]]
+for pair in ('F','B'):
+    for side in ('L','R'):
+        paw = Mesh('Paw_'+pair+side)
+        rings = []
+        for z, s, forward in [(-.067,.84,0),(-.053,1,0),(-.009,1,0),
+                               (.025,.95,.012),(.068,.87,.022)]:
+            rings.append([(x*s,y*s*(1.15 if y<0 else 1)+forward,z + (.016*min(y,0)/.14 if z==.025 else 0))
+                          for x,y in outline])
+        paw.loft(rings,'cream')
+        # The central pad and four toe beans are visible on the underside.
+        for x,y,rx,ry in [(0,.007,.048,.042),(-.058,-.047,.018,.021),
+                           (-.022,-.075,.019,.023),(.022,-.075,.019,.023),(.058,-.047,.018,.021)]:
+            pad = [[(px+x,py,pz) for px,py,pz in oval(rx*s,ry*s,z,y,8)]
+                   for s,z in ((.85,-.068),(1,-.065))]
+            paw.loft(pad,'pink')
+        paw.finish()
+save()
