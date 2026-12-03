@@ -1,5 +1,5 @@
 import { createEditor } from '/src/editor.js';
-import { isPreset } from '/src/game/level-loader.js';
+import { getLevelTitle, isPreset } from '/src/game/level-loader.js';
 import { clampGateWidth } from '/src/world/enclosure-layout.js';
 import { PROP_PRESETS } from '/src/world/prop-layout.js';
 
@@ -24,8 +24,9 @@ function run(action, success) {
 function updatePresets() {
   const name = presets.value;
   const names = editor.getLevelNames();
-  presets.replaceChildren(...names.map(value => new Option(value, value)));
+  presets.replaceChildren(...names.map(value => new Option(getLevelTitle(value), value)));
   if (names.includes(name)) presets.value = name;
+  return names;
 }
 
 function syncPen() {
@@ -122,15 +123,24 @@ byId('save-level').onclick = () => run(() => {
   updatePresets();
   presets.value = name;
 }, '已保存到本浏览器');
-byId('load-level').onclick = () => run(() => {
-  editor.loadFrom(presets.value);
-  nameInput.value = isPreset(presets.value) ? presets.value + '-copy' : presets.value;
+function loadSelectedLevel() {
+  const name = presets.value;
+  editor.loadFrom(name);
+  nameInput.value = isPreset(name) ? getLevelTitle(name) + '-copy' : name;
   syncPen();
-}, '已载入关卡');
+}
+
+byId('load-level').onclick = () => run(loadSelectedLevel, '已载入关卡');
 byId('import-level').onclick = () => run(() => {
   editor.importFromJson(byId('json-in').value.trim());
   syncPen();
 }, '已导入 JSON');
 
-updatePresets();
-syncPen();
+const levelNames = updatePresets();
+const requestedLevel = new URLSearchParams(location.search).get('level');
+if (levelNames.includes(requestedLevel)) {
+  presets.value = requestedLevel;
+  run(loadSelectedLevel, '已载入关卡');
+} else {
+  syncPen();
+}

@@ -7,7 +7,7 @@ const PRESET_CARDS = new Map([
   ['test', { title: '测试草场', cover: testCover }]
 ]);
 
-function createLevelCard(name, level, onSelect) {
+function createLevelCard(name, label, level, onSelect) {
   const preset = PRESET_CARDS.get(name);
   const cover = preset ? document.createElement('img') : createLevelPreview(level);
   cover.className = 'menu-level-cover';
@@ -17,7 +17,7 @@ function createLevelCard(name, level, onSelect) {
   }
 
   const title = document.createElement('b');
-  title.textContent = preset?.title ?? name;
+  title.textContent = preset?.title ?? label;
   const count = document.createElement('small');
   count.textContent = `${level.sheep.length} 只羊`;
   const caption = document.createElement('span');
@@ -53,7 +53,7 @@ export function createStartMenu({ onSelect, onSettings, onScreenChange, screen =
     const request = ++levelRequest;
     if (!grid.childElementCount) total.textContent = '正在读取关卡…';
     try {
-      const { getLevelNames, getLevel } = await import('../game/level-loader.js');
+      const { getLevelNames, getLevel, getLevelTitle } = await import('../game/level-loader.js');
       if (request !== levelRequest || activeScreen !== 'levels' || root.hidden) return;
       const focusedName = grid.contains(document.activeElement) ? document.activeElement.dataset.levelName : undefined;
       const scrollTop = grid.scrollTop;
@@ -63,7 +63,7 @@ export function createStartMenu({ onSelect, onSettings, onScreenChange, screen =
         if (typeof name !== 'string' || !name.trim()) continue;
         const level = getLevel(name);
         if (!level) continue;
-        const card = createLevelCard(name, level, onSelect);
+        const card = createLevelCard(name, getLevelTitle(name), level, onSelect);
         cards.append(card);
         if (name === focusedName) nextFocus = card;
       }

@@ -42,7 +42,7 @@ canvas {
   border: 1px solid #0f3460;
   cursor: crosshair;
   touch-action: none;
-  width: min(100%, calc((100vh - 32px) * 768 / 496));
+  width: min(100%, calc((100vh - 32px) * var(--field-aspect, 768 / 496)));
   height: auto;
 }
 

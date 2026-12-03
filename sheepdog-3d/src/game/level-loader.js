@@ -1,6 +1,11 @@
 import { defaultObstacleProps, PROP_TYPES } from '../world/prop-layout.js';
 import { DEFAULT_PEN } from '../world/enclosure-layout.js';
 
+const PASTURE_TEST_2 = 'pasture-test-2';
+const TEST_2_TITLE = '测试关卡2';
+const SAVED_TEST_2_PREFIX = 'local:' + PASTURE_TEST_2;
+const TEST_START = { pen: { pos: [35, 0, -25], width: 3.5, rotation: 45 }, dogStart: [-5, -5] };
+
 const LEVELS = {
   default: {
     sheep: [1, 3.6, 6.2, 8.8].flatMap(z => [15.6, 18, 20.4].map(x => ({
@@ -26,8 +31,27 @@ const LEVELS = {
       { pos: [15, 22], personality: 'normal' },
       { pos: [20, 20], personality: 'normal' }
     ],
-    pen: { pos: [35, 0, -25], width: 3.5, rotation: 45 },
-    dogStart: [-5, -5]
+    ...TEST_START
+  },
+
+  [PASTURE_TEST_2]: {
+    ...TEST_START,
+    fieldScale: 3,
+    seed: 123,
+    sheep: [
+      [[5, 5], [8, 5], [5, 8], [10, 9]],
+      [[29, 14], [32, 16], [36, 15], [30, 19], [34, 21]],
+      [[-44, 17], [-40, 18], [-37, 21], [-42, 22]],
+      [[-70, -26], [-66, -24], [-63, -21], [-68, -19]],
+      [[-103, -58], [-99, -56], [-96, -52], [-100, -50]],
+      [[-124, 31], [-120, 34], [-116, 32], [-118, 38], [-113, 39]],
+      [[-68, 63], [-64, 65], [-61, 69], [-66, 71]],
+      [[-11, 59], [-7, 63], [-3, 62], [-6, 68]],
+      [[50, 52], [55, 54], [51, 57], [57, 59]],
+      [[100, 63], [105, 64], [109, 67], [103, 71]],
+      [[108, -17], [112, -15], [117, -16], [115, -11]],
+      [[73, -65], [77, -63], [80, -66], [82, -60]]
+    ].flat().map(pos => ({ pos, personality: 'normal' }))
   }
 };
 
@@ -47,6 +71,10 @@ function shapeList(value, valid, label) {
 export function parseLevel(json) {
   const data = JSON.parse(json);
   if (!data || Array.isArray(data) || typeof data !== 'object') throw new Error('关卡应为 JSON 对象');
+  if (data.fieldScale !== undefined &&
+      (!Number.isFinite(data.fieldScale) || data.fieldScale < 1 || data.fieldScale > 3)) {
+    throw new Error('草场缩放倍率必须在 1 到 3 之间');
+  }
   const sheep = shapeList(data.sheep ?? [], sheep => sheep && point(sheep.pos, 2), '羊群');
   const pen = { ...structuredClone(LEVELS.default.pen), ...data.pen };
   if (!point(pen.pos, 3) || !Number.isFinite(pen.width) || pen.width <= 0 || !Number.isFinite(pen.rotation)) {
@@ -74,13 +102,14 @@ export function parseLevel(json) {
 
 export function getLevel(name) {
   if (isPreset(name)) return parseLevel(JSON.stringify(LEVELS[name]));
+  const savedName = getSavedLevelName(name);
   try {
-    const saved = globalThis.localStorage?.getItem(STORAGE_PREFIX + name);
+    const saved = globalThis.localStorage?.getItem(STORAGE_PREFIX + savedName);
     if (saved) return parseLevel(saved);
   } catch (err) {
     console.warn('无法读取本地关卡', err);
   }
-  if (memory.has(name)) return structuredClone(memory.get(name));
+  if (memory.has(savedName)) return structuredClone(memory.get(savedName));
   return null;
 }
 
@@ -88,12 +117,18 @@ export function isPreset(name) {
   return Object.hasOwn(LEVELS, name);
 }
 
+export function getLevelTitle(name) {
+  if (name === PASTURE_TEST_2) return TEST_2_TITLE;
+  if (name === TEST_2_TITLE) return TEST_2_TITLE + '（本地）';
+  return getSavedLevelName(name);
+}
+
 export function loadLevel(levelName = 'default') {
   return getLevel(levelName) ?? getLevel('default');
 }
 
-export function getLevelNames() {
-  const names = new Set([...Object.keys(LEVELS), ...memory.keys()]);
+function getSavedLevelNames() {
+  const names = new Set(memory.keys());
   try {
     const storage = globalThis.localStorage;
     for (let i = 0; i < (storage?.length ?? 0); i++) {
@@ -103,14 +138,38 @@ export function getLevelNames() {
   } catch (err) {
     console.warn('无法读取本地关卡列表', err);
   }
-  return [...names];
+  return names;
+}
+
+function savedTest2Alias(savedNames) {
+  if (!savedNames.has(PASTURE_TEST_2)) return null;
+  // Keep old saves selectable if their name is now used by the preset.
+  let alias = SAVED_TEST_2_PREFIX;
+  while (savedNames.has(alias)) alias += ':';
+  return alias;
+}
+
+function getSavedLevelName(name) {
+  return typeof name === 'string' && name.startsWith(SAVED_TEST_2_PREFIX) &&
+    name === savedTest2Alias(getSavedLevelNames()) ? PASTURE_TEST_2 : name;
+}
+
+export function getLevelNames() {
+  const savedNames = getSavedLevelNames();
+  const alias = savedTest2Alias(savedNames);
+  if (alias) {
+    savedNames.delete(PASTURE_TEST_2);
+    savedNames.add(alias);
+  }
+  return [...new Set([...Object.keys(LEVELS), ...savedNames])];
 }
 
 export function saveLevel(name, data) {
   if (isPreset(name)) throw new Error('内置关卡请另存为新名称');
+  const savedName = getSavedLevelName(name);
   const level = parseLevel(JSON.stringify(data));
-  globalThis.localStorage?.setItem(STORAGE_PREFIX + name, JSON.stringify(level));
-  memory.set(name, level);
+  globalThis.localStorage?.setItem(STORAGE_PREFIX + savedName, JSON.stringify(level));
+  memory.set(savedName, level);
 }
 
 export function exportLevel(name) {
