@@ -1,5 +1,27 @@
 import * as THREE from 'three';
 
+const shellGeometries = new WeakMap();
+const densityTextures = new Map();
+
+function getShellGeometry(geometry, offset) {
+  if (!shellGeometries.has(geometry)) shellGeometries.set(geometry, new Map());
+  const shells = shellGeometries.get(geometry);
+  if (shells.has(offset)) return shells.get(offset);
+
+  const shell = geometry.clone();
+  const { position, normal } = shell.attributes;
+  for (let i = 0; i < position.count; i++) {
+    position.setXYZ(
+      i,
+      position.getX(i) + normal.getX(i) * offset,
+      position.getY(i) + normal.getY(i) * offset,
+      position.getZ(i) + normal.getZ(i) * offset
+    );
+  }
+  shells.set(offset, shell);
+  return shell;
+}
+
 /**
  * Shell 毛发渲染：多层透明网格，沿法线外移，纹理截断模拟毛发体积
  */
@@ -14,31 +36,12 @@ export function createShellFur(geometry, material, options = {}) {
   } = options;
   
   const group = new THREE.Group();
-  const furTexture = createFurTexture(256, density);
+  if (!densityTextures.has(density)) densityTextures.set(density, createFurTexture(256, density));
+  const furTexture = densityTextures.get(density);
   
   for (let i = 0; i < layers; i++) {
     const t = i / (layers - 1);  // 0 到 1
-    const offset = furLength * t;
-    
-    // 创建偏移几何
-    const shellGeo = geometry.clone();
-    const positions = shellGeo.attributes.position;
-    const normals = shellGeo.attributes.normal;
-    
-    for (let j = 0; j < positions.count; j++) {
-      const nx = normals.getX(j);
-      const ny = normals.getY(j);
-      const nz = normals.getZ(j);
-      
-      positions.setXYZ(
-        j,
-        positions.getX(j) + nx * offset,
-        positions.getY(j) + ny * offset,
-        positions.getZ(j) + nz * offset
-      );
-    }
-    
-    shellGeo.attributes.position.needsUpdate = true;
+    const shellGeo = getShellGeometry(geometry, furLength * t);
     
     // 创建 shell 材质
     const shellMat = new THREE.MeshStandardMaterial({

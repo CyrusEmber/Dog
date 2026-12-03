@@ -3,19 +3,71 @@ import { createWeatherMaterial } from '../render/base-material.js';
 import { registerMaterial } from '../weather/weather.js';
 import { createGrazingMap, sampleMeadowColor } from './meadow.js';
 import { createMeadowCover } from './meadow-cover.js';
-import { FIELD_WIDTH as WIDTH, FIELD_DEPTH as DEPTH, FIELD_BOUNDS } from './field.js';
-import { createTerrainHeights, SEGS_X, SEGS_Z } from './terrain-heights.js';
+import { FIELD_BOUNDS, FIELD_WIDTH } from './field.js';
+import { createTerrainHeights } from './terrain-heights.js';
+
+function createSurroundingLandscape(position, segmentsX, segmentsZ, width, depth, material) {
+  const cols = segmentsX + 1;
+  const edge = [];
+  for (let col = 0; col < segmentsX; col++) edge.push(col);
+  for (let row = 0; row < segmentsZ; row++) edge.push(row * cols + segmentsX);
+  for (let col = segmentsX; col > 0; col--) edge.push(segmentsZ * cols + col);
+  for (let row = segmentsZ; row > 0; row--) edge.push(row * cols);
+
+  const vertices = [];
+  const colors = [];
+  const indices = [];
+  const color = new THREE.Color();
+  const bands = [0, 12, 36, 95, 210, 420, 800];
+  const centerX = position.getX(0) + width / 2;
+  const centerZ = position.getZ(0) + depth / 2;
+  for (const [band, distance] of bands.entries()) {
+    for (const [i, vertex] of edge.entries()) {
+      const x = position.getX(vertex) + (position.getX(vertex) - centerX) * 2 * distance / width;
+      const z = position.getZ(vertex) + (position.getZ(vertex) - centerZ) * 2 * distance / depth;
+      const y = band === 0 ? position.getY(vertex) : -1.6;
+      vertices.push(x, y, z);
+      const tint = sampleMeadowColor(x, z, color);
+      colors.push(tint.r, tint.g, tint.b);
+      if (band === 0) continue;
+      const next = (i + 1) % edge.length;
+      const inner = (band - 1) * edge.length;
+      const outer = band * edge.length;
+      indices.push(inner + i, inner + next, outer + i, inner + next, outer + next, outer + i);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'Surrounding landscape';
+  mesh.receiveShadow = true;
+  return {
+    mesh,
+    syncEdge() {
+      const outside = geometry.getAttribute('position');
+      for (const [i, vertex] of edge.entries()) outside.setY(i, position.getY(vertex));
+      outside.needsUpdate = true;
+      geometry.computeVertexNormals();
+    }
+  };
+}
 
 export function createTerrain(context) {
-  const { scene } = context;
-  const bounds = FIELD_BOUNDS;
+  const { scene, fieldBounds: bounds = FIELD_BOUNDS } = context;
+  const width = bounds.maxX - bounds.minX;
+  const depth = bounds.maxZ - bounds.minZ;
   const grazing = createGrazingMap(bounds);
   const cover = createMeadowCover(bounds);
   // fork 隔离：地形消耗的 rng 序列不影响羊群等后续模块
-  const { heights, getHeightAt } = createTerrainHeights(context.rng.fork());
+  const { heights, segmentsX, segmentsZ, getHeightAt } = createTerrainHeights(context.rng.fork(), bounds);
 
-  const geo = new THREE.PlaneGeometry(WIDTH, DEPTH, SEGS_X, SEGS_Z);
+  const geo = new THREE.PlaneGeometry(width, depth, segmentsX, segmentsZ);
   geo.rotateX(-Math.PI / 2);
+  geo.translate((bounds.minX + bounds.maxX) / 2, 0, (bounds.minZ + bounds.maxZ) / 2);
 
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
@@ -72,8 +124,9 @@ export function createTerrain(context) {
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         vec2 surfaceUv = (vMeadowPosition - uMeadowRect.xy) / uMeadowRect.zw;
-        float remainingGrass = texture2D(uGrazing, surfaceUv).r;
-        float covered = texture2D(uStaticCover, surfaceUv).r;
+        float inField = step(0.0, min(surfaceUv.x, surfaceUv.y)) * step(max(surfaceUv.x, surfaceUv.y), 1.0);
+        float remainingGrass = mix(1.0, texture2D(uGrazing, surfaceUv).r, inField);
+        float covered = texture2D(uStaticCover, surfaceUv).r * inField;
         vec3 stubble = diffuseColor.rgb * vec3(0.57, 0.79, 0.68);
         vec3 turf = mix(stubble, diffuseColor.rgb, smoothstep(0.12, 0.9, remainingGrass));
         // 厘米级的草根和泥土间隙。像素覆盖不了细节时只保留草地综合色。
@@ -92,11 +145,15 @@ export function createTerrain(context) {
   const mesh = new THREE.Mesh(geo, material);
   mesh.receiveShadow = true;
   scene.add(mesh);
+  const landscape = width > FIELD_WIDTH
+    ? createSurroundingLandscape(pos, segmentsX, segmentsZ, width, depth, material)
+    : null;
+  if (landscape) scene.add(landscape.mesh);
 
   return {
     mesh,
-    width: WIDTH,
-    depth: DEPTH,
+    width,
+    depth,
     bounds,
     grazing,
     cover,
@@ -108,6 +165,7 @@ export function createTerrain(context) {
       }
       pos.needsUpdate = true;
       geo.computeVertexNormals();
+      landscape?.syncEdge();
     }
   };
 }

@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createRandom } from '../src/core/random.js';
+import { createEditor } from '../src/editor.js';
+import {
+  getLevel, getLevelNames, getLevelTitle, loadLevel, loadPreviewLevel, parseLevel
+} from '../src/game/level-loader.js';
+import { levelUrl, shouldStartGame } from '../src/game/route.js';
+import { createLevelPreview } from '../src/ui/level-preview.js';
+import { createPenLayout, keepSpawnInsideStoneWall } from '../src/world/enclosure-layout.js';
+import { FIELD_BOUNDS, getFieldBounds } from '../src/world/field.js';
+import { defaultProps, getPropPreviewFootprint } from '../src/world/prop-layout.js';
+
+const PRESET = 'pasture-test-2';
+const STORE_PREFIX = 'sheepdog.level.';
+const distance = ([x, z], [otherX, otherZ]) => Math.hypot(x - otherX, z - otherZ);
+const noop = () => {};
+
+function stubGlobal(t, key, value) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, key);
+  Object.defineProperty(globalThis, key, { configurable: true, value });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, key, original);
+    else delete globalThis[key];
+  });
+}
+
+function fakeStorage(initial = []) {
+  const data = new Map(initial);
+  return {
+    get length() { return data.size; },
+    key: index => [...data.keys()][index],
+    getItem: key => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value)
+  };
+}
+
+function fakeCanvas() {
+  const handlers = new Map();
+  const sheepCenters = [];
+  let ellipseX;
+  let captured = false;
+  const ctx = {
+    beginPath: noop, arc: noop, moveTo: noop, lineTo: noop, stroke: noop,
+    drawImage: noop, clearRect: noop, fillRect: noop, setLineDash: noop,
+    strokeText: noop, fillText: noop, isPointInPath: () => false,
+    createLinearGradient: () => ({ addColorStop: noop }),
+    ellipse(x) { ellipseX = x; },
+    fill() { if (this.fillStyle === '#fff9e4') sheepCenters.push(ellipseX); }
+  };
+  return {
+    sheepCenters,
+    clientWidth: 1000,
+    clientHeight: 600,
+    clientLeft: 1,
+    clientTop: 1,
+    style: { setProperty: noop },
+    getContext: () => ctx,
+    setAttribute: noop,
+    getBoundingClientRect: () => ({ left: 80, top: 20 }),
+    setPointerCapture: () => { captured = true; },
+    hasPointerCapture: () => captured,
+    addEventListener: (type, listener) => handlers.set(type, listener),
+    click([x, z], bounds, button = 0) {
+      const clientX = 81 + (x - bounds.minX) / (bounds.maxX - bounds.minX) * this.clientWidth;
+      const clientY = 21 + (z - bounds.minZ) / (bounds.maxZ - bounds.minZ) * this.clientHeight;
+      const event = { clientX, clientY, button, pointerId: 1 };
+      handlers.get('pointerdown')(event);
+      handlers.get('pointerup')(event);
+      captured = false;
+    }
+  };
+}
+
+test('the test preset launches directly with 50 clear and spread-out starts', () => {
+  const url = levelUrl('http://localhost/?menu=levels', PRESET);
+  assert.equal(url.search, '?level=pasture-test-2');
+  assert.equal(shouldStartGame(url.searchParams, false), true);
+  const level = loadLevel(url.searchParams.get('level'));
+  assert.equal(getLevelTitle(PRESET), '测试关卡2');
+  assert.equal(level.fieldScale, 3);
+  assert.deepEqual(level.pen, loadLevel('test').pen);
+  assert.deepEqual(level.dogStart, loadLevel('test').dogStart);
+  assert.equal(level.sheep.length, 50);
+  assert.deepEqual(level, loadLevel(PRESET));
+  const bounds = getFieldBounds(level);
+  const pen = createPenLayout(level.pen, bounds, level.sheep.length);
+  assert.deepEqual(pen.position, level.pen.pos);
+  const rng = createRandom(level.seed);
+  rng.fork(); // Terrain stream.
+  for (const sheep of level.sheep) rng.fork();
+  const props = defaultProps(bounds, pen.position, rng.fork());
+  const obstacleRadius = props.map(prop => Math.max(...getPropPreviewFootprint(prop)
+    .map(point => distance(point, prop.pos))));
+  for (const [index, { pos, personality }] of level.sheep.entries()) {
+    assert.equal(personality, 'normal');
+    assert.deepEqual(keepSpawnInsideStoneWall(pos, bounds), pos);
+    const [localX, localZ] = pen.toLocal(...pos);
+    assert.ok(Math.abs(localX) > pen.halfWidth + 1 || localZ < -1 || localZ > pen.depth + 1);
+    assert.ok(distance(pos, level.dogStart) > 2);
+    assert.ok(level.sheep.slice(index + 1).every(sheep => distance(pos, sheep.pos) >= 2));
+    assert.ok(props.every((prop, i) => distance(pos, prop.pos) > obstacleRadius[i] + 1));
+  }
+  assert.ok(level.sheep.filter(({ pos: [x, z] }) => Math.abs(x) > FIELD_BOUNDS.maxX ||
+    Math.abs(z) > FIELD_BOUNDS.maxZ).length >= 30);
+  for (const name of ['default', 'test']) {
+    const oldLevel = loadLevel(name);
+    assert.equal(oldLevel.sheep.length, 12);
+    assert.equal(getFieldBounds(oldLevel), FIELD_BOUNDS);
+  }
+});
+
+test('existing saves retain their data and can be distinguished from the preset', t => {
+  const oldTest = JSON.stringify({ sheep: [{ pos: [8, 9] }] });
+  const literalAlias = 'local:' + PRESET;
+  const storage = fakeStorage([
+    [STORE_PREFIX + 'test2', oldTest],
+    [STORE_PREFIX + '测试关卡2', oldTest],
+    [STORE_PREFIX + PRESET, oldTest],
+    [STORE_PREFIX + literalAlias, JSON.stringify({ sheep: [] })]
+  ]);
+  stubGlobal(t, 'localStorage', storage);
+  stubGlobal(t, 'document', { createElement: fakeCanvas });
+  stubGlobal(t, 'Path2D', class { moveTo() {} lineTo() {} closePath() {} });
+  const names = getLevelNames();
+  assert.equal(names.filter(name => name === PRESET).length, 1);
+  assert.equal(getLevel(PRESET).sheep.length, 50);
+  assert.deepEqual(getLevel('test2').sheep, getLevel('测试关卡2').sheep);
+  assert.equal(getLevelTitle('测试关卡2'), '测试关卡2（本地）');
+  assert.equal(getLevel(literalAlias).sheep.length, 0);
+  const oldPresetName = names.find(name => getLevelTitle(name) === PRESET);
+  assert.deepEqual(getLevel(oldPresetName).sheep, getLevel('test2').sheep);
+
+  const canvas = fakeCanvas();
+  const editor = createEditor(canvas);
+  editor.loadFrom(oldPresetName);
+  canvas.click([12, 11], FIELD_BOUNDS);
+  editor.saveAs(oldPresetName);
+  assert.equal(storage.getItem(STORE_PREFIX + oldPresetName), null);
+  assert.equal(getLevelNames().find(name => getLevelTitle(name) === PRESET), oldPresetName);
+  assert.equal(getLevel(PRESET).sheep.length, 50);
+  editor.loadFrom(literalAlias);
+  assert.equal(editor.getLevelData().sheep.length, 0);
+  canvas.click([1, 2], FIELD_BOUNDS);
+  editor.saveAs(literalAlias);
+  assert.deepEqual(getLevel(literalAlias).sheep.map(sheep => sheep.pos), [[1, 2]]);
+  editor.loadFrom(oldPresetName);
+  assert.deepEqual(editor.getLevelData().sheep.map(sheep => sheep.pos), [[8, 9], [12, 11]]);
+  assert.throws(() => editor.saveAs(PRESET), /内置关卡/);
+});
+
+test('the editor and card use the full playable area and preserve edited bounds', t => {
+  stubGlobal(t, 'document', { createElement: fakeCanvas });
+  stubGlobal(t, 'Path2D', class { moveTo() {} lineTo() {} closePath() {} });
+  stubGlobal(t, 'localStorage', fakeStorage());
+  stubGlobal(t, 'sessionStorage', fakeStorage());
+  stubGlobal(t, 'location', { href: 'http://localhost/editor.html?level=pasture-test-2' });
+  let previewUrl;
+  stubGlobal(t, 'window', { open(url) { previewUrl = new URL(url); return {}; } });
+
+  const canvas = fakeCanvas();
+  const output = {};
+  const editor = createEditor(canvas, output);
+  assert.equal(canvas.height, 496);
+  editor.loadFrom(PRESET);
+  const bounds = getFieldBounds(editor.getLevelData());
+  const width = bounds.maxX - bounds.minX;
+  const depth = bounds.maxZ - bounds.minZ;
+  assert.equal(canvas.height, Math.round(canvas.width * depth / width));
+  canvas.click([-124, 31], bounds, 2);
+  assert.equal(editor.getLevelData().sheep.length, 49);
+  canvas.click([-124, 31], bounds);
+  assert.deepEqual(editor.getLevelData().sheep.at(-1), { pos: [-124, 31], personality: 'normal' });
+
+  editor.setMode('dog');
+  canvas.click([-95, -55], bounds);
+  editor.setMode('pen');
+  canvas.click([105, -54], bounds);
+  editor.setMode('tree');
+  canvas.click([120, -65], bounds);
+  editor.setMode('select');
+  canvas.click([120, -65], bounds);
+  editor.editProps(props => props.setValue('x', 133));
+  editor.setMode('soil');
+  canvas.click([114, 72], bounds);
+
+  const edited = editor.getLevelData();
+  assert.equal(edited.fieldScale, 3);
+  assert.deepEqual(edited.dogStart, [-95, -55]);
+  assert.deepEqual(edited.pen.pos, [105, 0, -54]);
+  assert.deepEqual(edited.props.at(-1).pos, [133, -65]);
+  assert.ok(distance(edited.bareGround.at(-1).points[0], [114, 72]) < 1e-8);
+  assert.deepEqual(parseLevel(output.value), edited);
+  editor.saveAs('large-edited-regression');
+  editor.preview();
+  assert.equal(previewUrl.search, '?preview=1');
+  assert.deepEqual(loadPreviewLevel(), edited);
+  editor.loadFrom('test');
+  assert.equal(canvas.height, 496);
+  editor.loadFrom('large-edited-regression');
+  assert.deepEqual(editor.getLevelData(), edited);
+  editor.importFromJson(JSON.stringify(edited));
+  assert.deepEqual(editor.getLevelData(), edited);
+  assert.throws(() => parseLevel('{"fieldScale":4}'), /缩放倍率/);
+
+  const card = createLevelPreview(getLevel(PRESET));
+  assert.equal(card.sheepCenters.length, 50);
+  assert.ok(new Set(card.sheepCenters).size >= 48);
+});

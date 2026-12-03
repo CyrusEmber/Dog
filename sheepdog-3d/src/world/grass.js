@@ -3,10 +3,13 @@ import { createGrassTrail } from './grass-trail.js';
 import { plantMeadowLeaves } from './meadow-ecology.js';
 import { createGrassMaterial } from '../render/grass-material.js';
 import { saturate } from '../core/math.js';
+import { FIELD_DEPTH, FIELD_WIDTH } from './field.js';
 
 const CHUNK_SIZE = 5;
 const DETAIL_RANGE = [9, 16];
 const MEADOW_RANGE = [33, 46];
+const LARGE_DETAIL_RANGE = [7, 12];
+const LARGE_MEADOW_RANGE = [24, 34];
 const WIND_HEADING = new THREE.Vector2(0.93, 0.37).normalize();
 
 function buildBlade(detailed, lowQuality) {
@@ -56,8 +59,12 @@ export function createGrass(context) {
   const rng = context.rng.fork();
   const trail = createGrassTrail(terrain);
   const { grazing, cover } = terrain;
+  const areaRatio = terrain.width * terrain.depth / (FIELD_WIDTH * FIELD_DEPTH);
+  const largeField = areaRatio > 1;
+  const meadowRange = largeField ? LARGE_MEADOW_RANGE : MEADOW_RANGE;
+  const detailRange = largeField ? LARGE_DETAIL_RANGE : DETAIL_RANGE;
   const { material, time, wind, heights, rootShade } = createGrassMaterial(
-    trail, grazing, cover, WIND_HEADING, MEADOW_RANGE, DETAIL_RANGE, context.render?.outlineMask
+    trail, grazing, cover, WIND_HEADING, meadowRange, detailRange, context.render?.outlineMask
   );
   weather.registerMaterial(material);
 
@@ -66,10 +73,12 @@ export function createGrass(context) {
   scene.add(mesh);
   const lowQuality = context.quality.name === 'low';
   const layers = [
-    { blade: buildBlade(false, lowQuality), range: MEADOW_RANGE },
-    { blade: buildBlade(true, lowQuality), range: DETAIL_RANGE }
+    { blade: buildBlade(false, lowQuality), range: meadowRange },
+    { blade: buildBlade(true, lowQuality || largeField), range: detailRange }
   ];
-  const field = plantMeadowLeaves(terrain, context.props?.vegetation, rng, WIND_HEADING, lowQuality, CHUNK_SIZE);
+  // Spread the grass budget between more chunks while keeping every area planted.
+  const spacing = Math.max(1, areaRatio ** 0.30);
+  const field = plantMeadowLeaves(terrain, context.props?.vegetation, rng, WIND_HEADING, lowQuality, CHUNK_SIZE, spacing);
   const chunks = [];
   let count = 0;
 

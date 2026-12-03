@@ -4,6 +4,7 @@ import { createRandom } from './core/random.js';
 import { createEventBus } from './core/events.js';
 import { createInput } from './input/input.js';
 import { createTerrain } from './world/terrain.js';
+import { getFieldBounds } from './world/field.js';
 import { createDog } from './entities/dog.js';
 import { clearObstacleSpawns } from './entities/animal-contact.js';
 import { createSheepManager } from './entities/sheep.js';
@@ -31,7 +32,6 @@ import './ui/hud.css';
 // --- FALLBACKS: noop stubs so single-system failures don't cascade ---
 const FALLBACKS = {
   input:       () => ({ state: {}, move: { x: 0, y: 0 }, look: { dx: 0, dy: 0 }, sprint: false, locked: false, pressed: () => false, down: () => false, update() {}, endFrame() {}, requestLock() {}, setEnabled() {}, destroy() {} }),
-  terrain:     () => ({ getHeightAt: () => 0, bounds: { minX: -48, maxX: 48, minZ: -31, maxZ: 31 }, rebuild() {}, mesh: null, width: 96, depth: 62 }),
   dog:         () => ({ update() {}, position: new THREE.Vector3(), rotation: new THREE.Euler(), group: { position: new THREE.Vector3() }, yaw: 0, speed: 0, onGround: true }),
   sheep:       () => ({ list: [], update() {}, spawn() {} }),
   pen:         () => ({ position: new THREE.Vector3(), hasCrossed: () => false }),
@@ -39,7 +39,7 @@ const FALLBACKS = {
   dogCamera:   () => ({ update() {}, yaw: 0 }),
   weather:     () => ({ update() {}, setWeather() {}, registerMaterial() {} }),
   timeOfDay:   () => ({ update() {}, setTime() {}, getSunDirection: () => new THREE.Vector3(0.5, 0.95, 0.35).normalize(), getSkyColors: () => ({ zenith: 0x5dabde, horizon: 0xf2d7ba, horizonAway: 0xa8c5e0 }), getHemiColors: () => ({ sky: new THREE.Color(0x8db3d9), ground: new THREE.Color(0x4a6b3a) }) }),
-  flow:        () => ({ state: 'playing', update() {}, getState: () => ({ timeLeft: 180, sheepInPen: 0, totalSheep: 12, state: 'playing' }) }),
+  flow:        () => ({ state: 'playing', update() {}, getState: () => ({ timeLeft: 180, sheepInPen: 0, totalSheep: levelData.sheep.length, state: 'playing' }) }),
   perfMonitor: () => ({ update() {} }),
   visualizers: () => ({ update() {} }),
   hud:         () => ({ update() {} }),
@@ -64,7 +64,8 @@ const rng    = createRandom(params.seed);
 const events = createEventBus();
 const time   = { t: 0, dt: 0, frame: 0, real: 0 };
 
-const context = { THREE, scene, camera, params, rng, events, time, quality: chooseQuality(params.q) };
+const fieldBounds = getFieldBounds(levelData);
+const context = { THREE, scene, camera, params, rng, events, time, fieldBounds, quality: chooseQuality(params.q) };
 window.__G = context;
 
 // --- initializeSystem: try factory, fall back to stub on failure ---
