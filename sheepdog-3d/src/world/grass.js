@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createGrassTrail } from './grass-trail.js';
 import { plantMeadowLeaves } from './meadow-ecology.js';
 import { createGrassMaterial } from '../render/grass-material.js';
+import { registerMaterial } from '../weather/weather.js';
 import { saturate } from '../core/math.js';
 import { FIELD_DEPTH, FIELD_WIDTH } from './field.js';
 
@@ -53,7 +54,7 @@ function buildBlade(detailed, lowQuality) {
 }
 
 export function createGrass(context) {
-  const { scene, terrain, params, weather, camera } = context;
+  const { scene, terrain, params, camera } = context;
   if (params.grass === '0') return { mesh: null, count: 0, update() {}, setWindStrength() {} };
 
   const rng = context.rng.fork();
@@ -66,7 +67,7 @@ export function createGrass(context) {
   const { material, time, wind, heights, rootShade } = createGrassMaterial(
     trail, grazing, cover, WIND_HEADING, meadowRange, detailRange, context.render?.outlineMask
   );
-  weather.registerMaterial(material);
+  registerMaterial(material);
 
   const mesh = new THREE.Group();
   mesh.name = 'meadow';

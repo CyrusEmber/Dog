@@ -65,8 +65,12 @@ function polygonAxes(footprint) {
   return axes;
 }
 
+function isPropShape(segment) {
+  return segment.radiusX !== undefined;
+}
+
 function obstacleGap(segment, x, z, footprint, yaw, propShape = segment.footprint) {
-  if (segment.radiusX !== undefined) {
+  if (isPropShape(segment)) {
     const dx = x - segment.x;
     const dz = z - segment.z;
     const shape = { side: segment.radiusX, front: segment.radiusZ, back: segment.radiusZ };
@@ -98,7 +102,7 @@ function blocked(segments, fx, fz, x, z, footprint, yaw, oldYaw, vertical) {
   const reach = Math.max(footprint.side, footprint.front, footprint.back);
   let result = null;
   for (const segment of segments ?? []) {
-    const isProp = segment.radiusX !== undefined;
+    const isProp = isPropShape(segment);
     const margin = reach + (isProp ? Math.hypot(segment.radiusX, segment.radiusZ) : segment.thickness / 2);
     let propShape;
     if (isProp) {
@@ -192,8 +196,22 @@ export function resolveBarrierMotion(segments, x, z, dx, dz, footprint, yaw, old
   return { x, z };
 }
 
+let _barrierCachePen = null;
+let _barrierCacheProps = null;
+let _barrierCacheResult = null;
+
 export function worldBarriers({ pen, props }) {
-  return props?.colliders?.length ? [...(pen?.barriers ?? []), ...props.colliders] : pen?.barriers;
+  const penBarriers = pen?.barriers ?? null;
+  const propColliders = props?.colliders?.length ? props.colliders : null;
+  if (penBarriers === _barrierCachePen && propColliders === _barrierCacheProps) {
+    return _barrierCacheResult;
+  }
+  _barrierCachePen = penBarriers;
+  _barrierCacheProps = propColliders;
+  _barrierCacheResult = propColliders
+    ? [...(penBarriers ?? []), ...propColliders]
+    : penBarriers;
+  return _barrierCacheResult;
 }
 
 export function propBarrierShape(prop, feet, head) {

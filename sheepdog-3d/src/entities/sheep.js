@@ -4,6 +4,7 @@ import { createSheepBehavior, updateSheepAI } from './sheep-ai.js';
 import { initializeSheepAnimation, updateSheepAnimation } from './sheep-animation.js';
 import { worldBarriers } from '../world/barrier-contact.js';
 import { keepSheepClearOfBarrier, keepSheepClearOfDog, limitGateSheepTurn, limitInsideSheepStep } from './animal-contact.js';
+import { registerMaterial } from '../weather/weather.js';
 
 const DEFAULT_SPAWN = [
   { pos: [10, 10], personality: 'normal' },
@@ -21,7 +22,7 @@ const DEFAULT_SPAWN = [
 ];
 
 export function createSheepManager(context, spawnList) {
-  const { scene, weather } = context;
+  const { scene } = context;
   const list = [];
   const mouthPosition = new THREE.Vector3();
   let nextParkingSlot = 0;
@@ -40,9 +41,9 @@ export function createSheepManager(context, spawnList) {
     model.position.set(pos[0], initY, pos[1]);
     scene.add(model);
     
-    if (weather && weather.registerMaterial && model.userData.materials) {
+    if (model.userData.materials) {
       for (const mat of model.userData.materials) {
-        weather.registerMaterial(mat);
+        registerMaterial(mat);
       }
     }
 

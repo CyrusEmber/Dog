@@ -32,8 +32,8 @@ import './ui/hud.css';
 // --- FALLBACKS: noop stubs so single-system failures don't cascade ---
 const FALLBACKS = {
   input:       () => ({ state: {}, move: { x: 0, y: 0 }, look: { dx: 0, dy: 0 }, sprint: false, locked: false, pressed: () => false, down: () => false, update() {}, endFrame() {}, requestLock() {}, setEnabled() {}, destroy() {} }),
-  dog:         () => ({ update() {}, position: new THREE.Vector3(), rotation: new THREE.Euler(), group: { position: new THREE.Vector3() }, yaw: 0, speed: 0, onGround: true }),
-  sheep:       () => ({ list: [], update() {}, spawn() {} }),
+  dog:         () => ({ group: { position: new THREE.Vector3(), rotation: new THREE.Euler() }, velocity: new THREE.Vector3(), update() {}, syncRide() {}, position: new THREE.Vector3(), rotation: new THREE.Euler(), yaw: 0, speed: 0, feetY: 0, ridingSheep: null, barkCooldownRemaining: 0, onGround: true }),
+  sheep:       () => ({ list: [], active: false, update() {}, spawn() {}, moveContact() {} }),
   pen:         () => ({ position: new THREE.Vector3(), hasCrossed: () => false }),
   grass:       () => ({ update() {} }),
   dogCamera:   () => ({ update() {}, yaw: 0 }),
@@ -69,10 +69,10 @@ const context = { THREE, scene, camera, params, rng, events, time, fieldBounds, 
 window.__G = context;
 
 // --- initializeSystem: try factory, fall back to stub on failure ---
-function initializeSystem(name, factory, critical = false) {
+async function initializeSystem(name, factory, critical = false) {
   const t0 = performance.now();
   try {
-    context[name] = factory();
+    context[name] = await factory();
     const ms = performance.now() - t0;
     if (ms > 100) console.log(`[boot] ${name} ${ms.toFixed(0)}ms`);
   } catch (err) {
@@ -98,142 +98,152 @@ function updateSystem(name, dt) {
 }
 
 // --- boot ---
-initializeSystem('render',  () => createRenderer(context), true);
-context.renderer = context.render.gl;
+(async () => {
+  await initializeSystem('render',  () => createRenderer(context), true);
+  context.renderer = context.render.gl;
 
-window.addEventListener('resize', () => context.render.resize());
+  window.addEventListener('resize', () => context.render.resize());
 
-initializeSystem('input',   () => createInput(context));
-initializeSystem('terrain', () => createTerrain(context), true);
+  await initializeSystem('input',   () => createInput(context));
+  await initializeSystem('terrain', () => createTerrain(context), true);
 
-initializeSystem('dog', () => {
-  const dog = createDog(context);
-  if (levelData.dogStart) {
-    const [dx, dz] = keepSpawnInsideStoneWall(levelData.dogStart, context.terrain.bounds, 0.7);
-    dog.group.position.set(dx, context.terrain.getHeightAt(dx, dz) + 0.7, dz);
-  }
-  return dog;
-});
+  await initializeSystem('dog', async () => {
+    const dog = await createDog(context);
+    if (levelData.dogStart) {
+      const [dx, dz] = keepSpawnInsideStoneWall(levelData.dogStart, context.terrain.bounds, 0.7);
+      dog.group.position.set(dx, context.terrain.getHeightAt(dx, dz) + 0.7, dz);
+    }
+    return dog;
+  });
 
-initializeSystem('sheep', () => {
-  const spawnList = levelData.sheep.map(sheep => ({
-    ...sheep, pos: keepSpawnInsideStoneWall(sheep.pos, context.terrain.bounds)
+  await initializeSystem('sheep', () => {
+    const spawnList = levelData.sheep.map(sheep => ({
+      ...sheep, pos: keepSpawnInsideStoneWall(sheep.pos, context.terrain.bounds)
+    }));
+    const mgr = createSheepManager(context, spawnList);
+    initSheepBarkListener(context);
+    return mgr;
+  });
+
+  await initializeSystem('pen',         () => createPen(context, levelData.pen));
+  await initializeSystem('props',       () => createProps(context, levelData));
+  clearObstacleSpawns(context);
+  await initializeSystem('weather',     () => createWeatherSystem(context));
+  await initializeSystem('timeOfDay',   () => createTimeSystem(context));
+  await initializeSystem('grass',       () => createGrass(context));
+  if (timePreset) context.render.setTimeOfDay(timePreset);
+  await initializeSystem('flow',        () => createGameFlow(context));
+  await initializeSystem('dogCamera',   () => createDogCamera(context));
+  await initializeSystem('perfMonitor', () => createPerfMonitor(context));
+
+  try { createGameOverUI(context); } catch (err) { console.error('[boot] gameOverUI:', err); }
+  await initializeSystem('hud',         () => createHUD(context));
+  await initializeSystem('visualizers', () => createDebugVisualizers(context));
+
+  await initializeSystem('settings', () => createSettings(() => ({
+    ...params,
+    time: context.timeOfDay.preset ?? ''
+  }), {
+    grass: context.grass,
+    onChange(name, value) {
+      if (name === 'time') {
+        context.render.setTimeOfDay(value);
+        return;
+      }
+      if (name === 'post') context.render.setPostEnabled(value !== '0');
+      if (name === 'weather') context.weather.setWeather(value);
+      if (name === 'fov') {
+        context.camera.fov += value - params.fov;
+        context.camera.updateProjectionMatrix();
+      }
+      params[name] = value;
+    },
+    onVisibilityChange(open) {
+      context.input.setEnabled(!open && context.flow.state === 'playing');
+    }
   }));
-  const mgr = createSheepManager(context, spawnList);
-  initSheepBarkListener(context);
-  return mgr;
-});
 
-initializeSystem('pen',         () => createPen(context, levelData.pen));
-initializeSystem('props',       () => createProps(context, levelData));
-clearObstacleSpawns(context);
-initializeSystem('weather',     () => createWeatherSystem(context));
-initializeSystem('timeOfDay',   () => createTimeSystem(context));
-initializeSystem('grass',       () => createGrass(context));
-if (timePreset) context.render.setTimeOfDay(timePreset);
-initializeSystem('flow',        () => createGameFlow(context));
-initializeSystem('dogCamera',   () => createDogCamera(context));
-initializeSystem('perfMonitor', () => createPerfMonitor(context));
+  window.addEventListener('keydown', event => {
+    if (event.code !== 'Escape' || event.repeat || event.defaultPrevented) return;
+    if (context.flow.state !== 'playing' || !context.settings || context.settings.panel.open) return;
+    event.preventDefault();
+    context.settings.open();
+  });
 
-try { createGameOverUI(context); } catch (err) { console.error('[boot] gameOverUI:', err); }
-initializeSystem('hud',         () => createHUD(context));
-initializeSystem('visualizers', () => createDebugVisualizers(context));
-
-initializeSystem('settings', () => createSettings(() => ({
-  ...params,
-  time: context.timeOfDay.preset ?? ''
-}), {
-  grass: context.grass,
-  onChange(name, value) {
-    if (name === 'time') {
-      context.render.setTimeOfDay(value);
-      return;
-    }
-    if (name === 'post') context.render.setPostEnabled(value !== '0');
-    if (name === 'weather') context.weather.setWeather(value);
-    if (name === 'fov') {
-      context.camera.fov += value - params.fov;
-      context.camera.updateProjectionMatrix();
-    }
-    params[name] = value;
-  },
-  onVisibilityChange(open) {
-    context.input.setEnabled(!open && context.flow.state === 'playing');
+  if (params.debug || params.test) {
+    try { runTestsAndLog(); } catch (err) { console.error(err); }
   }
-}));
 
-window.addEventListener('keydown', event => {
-  if (event.code !== 'Escape' || event.repeat || event.defaultPrevented) return;
-  if (context.flow.state !== 'playing' || !context.settings || context.settings.panel.open) return;
-  event.preventDefault();
-  context.settings.open();
+  // 启动游戏循环
+  startGameLoop();
+})().catch(err => {
+  console.error('[boot] Fatal error:', err);
+  document.body.innerHTML = `<div style="color:red;padding:20px;">加载失败: ${err.message}</div>`;
 });
 
-if (params.debug || params.test) {
-  try { runTestsAndLog(); } catch (err) { console.error(err); }
+function startGameLoop() {
+  // --- __stats for console inspection ---
+  window.__stats = () => ({
+    ...(context.render ? context.render.stats() : {}),
+    fps: window.__perf ? window.__perf.fps : 0,
+    grass: context.grass ? context.grass.count : 0,
+    state: context.flow ? context.flow.getState() : null,
+  });
+
+  // --- main loop ---
+  let prevTime = performance.now();
+  let ema = 0;
+
+  setTimeout(() => {
+    const fps = time.ema > 0 ? 1 / time.ema : 60;
+    if (fps < 40 && context.quality.name === 'high') context.render.setQuality({ ...QUALITY_PRESETS.medium });
+  }, 500);
+
+  context.renderer.setAnimationLoop(() => {
+    const now = performance.now();
+    const raw = (now - prevTime) / 1000;
+    prevTime  = now;
+    ema = ema ? ema * 0.95 + raw * 0.05 : raw;
+    time.ema = ema;
+
+    const dt = params.dt !== undefined ? +params.dt : Math.min(raw, 0.05);
+    time.dt   = dt;
+    time.t   += dt;
+    time.real = now / 1000;
+    time.frame++;
+
+    if (!context.settings?.panel.open) {
+      const playing = context.flow.state === 'playing';
+      if (playing) {
+        updateSystem('input', dt);
+        updateSystem('dog', dt);
+      }
+      updateSystem('sheep', dt);
+      if (playing) {
+        updateSystem('dogCamera', dt);
+        updateSystem('grass', dt);
+        updateSystem('flow', dt);
+      }
+    }
+    updateSystem('weather', dt);
+    updateSystem('perfMonitor', dt);
+    updateSystem('visualizers', dt);
+    updateSystem('hud', dt);
+
+    try {
+      context.render.frame(dt);
+    } catch (err) {
+      if (!_sysErr.render) {
+        _sysErr.render = 1;
+        console.error('[loop] render.frame threw:', err);
+      }
+    }
+
+    if (context.input.endFrame) context.input.endFrame();
+    window.__frames = (window.__frames || 0) + 1;
+    if (window.__frames === 2) window.__ready = true;
+  });
+
+  console.log('✅ Game ready — try window.__G or window.__stats()');
+  events.emit('game:ready', { params });
 }
-
-// --- __stats for console inspection ---
-window.__stats = () => ({
-  ...(context.render ? context.render.stats() : {}),
-  fps: window.__perf ? window.__perf.fps : 0,
-  grass: context.grass ? context.grass.count : 0,
-  state: context.flow ? context.flow.getState() : null,
-});
-
-// --- main loop ---
-let prevTime = performance.now();
-let ema = 0;
-
-setTimeout(() => {
-  const fps = time.ema > 0 ? 1 / time.ema : 60;
-  if (fps < 40 && context.quality.name === 'high') context.render.setQuality({ ...QUALITY_PRESETS.medium });
-}, 500);
-
-context.renderer.setAnimationLoop(() => {
-  const now = performance.now();
-  const raw = (now - prevTime) / 1000;
-  prevTime  = now;
-  ema = ema ? ema * 0.95 + raw * 0.05 : raw;
-  time.ema = ema;
-
-  const dt = params.dt !== undefined ? +params.dt : Math.min(raw, 0.05);
-  time.dt   = dt;
-  time.t   += dt;
-  time.real = now / 1000;
-  time.frame++;
-
-  if (!context.settings?.panel.open) {
-    const playing = context.flow.state === 'playing';
-    if (playing) {
-      updateSystem('input', dt);
-      updateSystem('dog', dt);
-    }
-    updateSystem('sheep', dt);
-    if (playing) {
-      updateSystem('dogCamera', dt);
-      updateSystem('grass', dt);
-      updateSystem('flow', dt);
-    }
-  }
-  updateSystem('weather', dt);
-  updateSystem('perfMonitor', dt);
-  updateSystem('visualizers', dt);
-  updateSystem('hud', dt);
-
-  try {
-    context.render.frame(dt);
-  } catch (err) {
-    if (!_sysErr.render) {
-      _sysErr.render = 1;
-      console.error('[loop] render.frame threw:', err);
-    }
-  }
-
-  if (context.input.endFrame) context.input.endFrame();
-  window.__frames = (window.__frames || 0) + 1;
-  if (window.__frames === 2) window.__ready = true;
-});
-
-console.log('✅ Game ready — try window.__G or window.__stats()');
-events.emit('game:ready', { params });

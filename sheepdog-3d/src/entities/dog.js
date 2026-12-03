@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createWeatherMaterial } from '../render/base-material.js';
+import { registerMaterial } from '../weather/weather.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { createFootstep, updateFootstep } from './footstep.js';
 import {
@@ -53,7 +54,7 @@ function dampAngle(current, target, rate, dt) {
 }
 
 export async function createDog(context) {
-  const { scene, weather } = context;
+  const { scene } = context;
 
   const group = new THREE.Group();
   let root, head, tail;
@@ -75,9 +76,7 @@ export async function createDog(context) {
     eye: createWeatherMaterial('fabric', { baseColor: 0x111111, roughness: 0.2 })
   };
 
-  if (weather && weather.registerMaterial) {
-    Object.values(materials).forEach(mat => weather.registerMaterial(mat));
-  }
+  Object.values(materials).forEach(registerMaterial);
 
   // 遍历模型，替换材质并映射节点
   gltf.scene.traverse(obj => {
