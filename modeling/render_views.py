@@ -30,11 +30,12 @@ scene.render.film_transparent = True
 scene.render.image_settings.file_format = 'PNG'
 scene.render.image_settings.color_mode = 'RGBA'
 scene.view_settings.view_transform = 'AgX'
+scene.view_settings.look = 'AgX - Medium High Contrast'
 world = bpy.data.worlds.new('Studio')
 scene.world = world
 world.use_nodes = True
 world.node_tree.nodes['Background'].inputs['Color'].default_value = (0.85, 0.81, 0.85, 1)
-world.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.65
+world.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.38
 
 
 def softbox(name, pos, watts, size, color):
@@ -46,9 +47,9 @@ def softbox(name, pos, watts, size, color):
     obj.rotation_euler = (-Vector(pos)).to_track_quat('-Z', 'Y').to_euler()
 
 
-softbox('Key', (-3, -4, 5), 440, 4, (1.0, 0.86, 0.78))
-softbox('Fill', (3, -2, 2), 190, 3, (0.88, 0.91, 1.0))
-softbox('Rim', (1, 3, 4), 380, 3, (1.0, 0.87, 0.78))
+softbox('Key', (2, -4, 5), 570, 3.5, (1.0, 0.86, 0.75))
+softbox('Fill', (-3, -2, 2), 135, 3, (0.72, 0.81, 1.0))
+softbox('Rim', (-2, 2, 4), 410, 3, (0.95, 0.89, 1.0))
 cam = bpy.data.objects.new('Camera', bpy.data.cameras.new('Camera'))
 scene.collection.objects.link(cam)
 scene.camera = cam
@@ -81,6 +82,8 @@ for name, direction in {'front': (0,-1,0), 'side': (1,0,0), 'back': (0,1,0),
 # each close-up constant between revisions, including when the shape changes.
 for name, parts, direction, scale in [
         ('face', ('Head','Ear_L','Ear_R'), (0,-1,0), 1.17),
+        ('nape', ('Head','Ear_L','Ear_R'), (0,1,0), 1.17),
+        ('rear_threeq', ('Head','Ear_L','Ear_R'), (.82,1,.10), 1.17),
         ('brush', ('Tail',), (.85,.95,.08), .89),
         ('sole', ('Paw_FL',), (0,0,-1), .32),
         ('kerchief', ('Scarf','Scarf_Tail'), (1,-.65,.16), .89)]:
@@ -92,6 +95,7 @@ for name, parts, direction, scale in [
 for obj in meshes:
     obj.hide_render = False
 bpy.data.objects['Head'].rotation_euler.x = math.radians(-6)
+bpy.data.objects['Tail'].rotation_euler.x = math.radians(72)
 axis = Vector((-.74,-1,.16)).normalized()
 forward = Vector((-axis.x,-axis.y,0)).normalized()
 across = Vector((forward.y,-forward.x,0))

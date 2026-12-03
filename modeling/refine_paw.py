@@ -15,15 +15,15 @@ for pair in ('F','B'):
         for z,width,length,cy,groove in [
                 (-.065,.086,.120,-.022,.003),(-.056,.099,.132,-.025,.016),
                 (-.038,.108,.138,-.026,.022),(-.010,.109,.133,-.024,.024),
-                (.018,.106,.123,-.017,.020),(.041,.097,.103,-.004,.009),
-                (.065,.089,.089,.006,.002),(.068,.081,.081,.006,0)]:
+                (.018,.105,.122,-.016,.018),(.041,.101,.111,-.008,.008),
+                (.065,.096,.097,.002,.002),(.068,.091,.091,.002,0)]:
             rim = []
             for k in range(32):
                 a = math.tau*k/32
                 c,s = math.cos(a),math.sin(a)
                 # A softly squared sole gives both outer digits room.
-                x = width*math.copysign(abs(c)**.80,c)
-                y = cy+length*math.copysign(abs(s)**.78,s)
+                x = width*math.copysign(abs(c)**.72,c)
+                y = cy+length*math.copysign(abs(s)**.72,s)
                 front = max(0,-s)**4
                 cut = sum(math.exp(-((x/width-g)/.105)**2) for g in (-.59,0,.59))
                 rim.append((x,y+groove*cut*front,z-.34*groove*cut*front))

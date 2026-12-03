@@ -1,7 +1,6 @@
 """Closed cross-sections for sculpting faceted volumes in joint-local space."""
 import bmesh
 import bpy
-from mathutils import Vector
 
 
 # Scene-linear paint multipliers. Fur warms toward the crown and goes plummy
@@ -75,24 +74,6 @@ class Mesh:
                      panels(band, k) if panels else material)
         if not closed:
             face(rings[-1], end or material)
-
-    def lock(self, root, tip, out, width, depth, material):
-        """Fur wedge: a buried diamond root broadens to a ridged belly, then closes to a point."""
-        root, tip = Vector(root), Vector(tip)
-        axis = tip - root
-        side = axis.cross(Vector(out)).normalized() * width / 2
-        ridge = side.cross(axis).normalized() * depth
-        rings = [[self.bm.verts.new(root + axis*t + offset*size)
-                  for offset in (side, ridge, -side, -ridge*.4)]
-                 for t, size in ((0,.55),(.4,1))]
-        apex = self.bm.verts.new(tip)
-        faces = [rings[0][::-1]]
-        for k in range(4):
-            j = (k + 1) % 4
-            faces += [(rings[0][k], rings[0][j], rings[1][j], rings[1][k]),
-                      (rings[1][k], rings[1][j], apex)]
-        for vertices in faces:
-            self.bm.faces.new(vertices).material_index = self.slots[material]
 
     def finish(self):
         bm = self.bm

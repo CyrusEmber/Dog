@@ -5,6 +5,7 @@ import json
 import os
 import struct
 import sys
+from collections import Counter
 
 TOL = 0.001
 MATS = {'dark', 'cream', 'red', 'pink', 'gray', 'eye'}
@@ -16,7 +17,7 @@ NODES = {
     'Head': ('Root', (0, -0.60, 0.20)),
     'Ear_L': ('Head', (0.18, 0.04, 0.18)),
     'Ear_R': ('Head', (-0.18, 0.04, 0.18)),
-    'Socket_Mouth': ('Head', (0, -0.34, -0.13)),
+    'Socket_Mouth': ('Head', (0, -0.279, -0.055)),
     'Tail': ('Root', (0, 0.56, 0.10)),
     'Socket_Neck': ('Root', (0, -0.40, 0.08)),
 }
@@ -74,6 +75,28 @@ def check_accessories(bpy, objs):
     check(used <= MATS, 'material names %s' % sorted(used - MATS))
 
 
+def ears_match(left, right):
+    from mathutils.kdtree import KDTree
+    if not left.vertices or not right.vertices:
+        return False
+    target = KDTree(len(right.vertices))
+    right_coords = [tuple(v.co) for v in right.vertices]
+    for i,co in enumerate(right_coords):
+        target.insert(co,i)
+    target.balance()
+    left_coords = []
+    for v in left.vertices:
+        _,i,distance = target.find((-v.co.x,v.co.y,v.co.z))
+        if distance > TOL:
+            return False
+        left_coords.append(right_coords[i])
+
+    def panels(mesh, coords):
+        return Counter((mesh.materials[f.material_index].name,tuple(sorted(coords[i] for i in f.vertices)))
+                       for f in mesh.polygons)
+    return set(left_coords)==set(right_coords) and panels(left,left_coords)==panels(right,right_coords)
+
+
 def check_blend(bpy):
     from mathutils import Matrix
     objs = {o.name: o for o in bpy.data.objects}
@@ -103,6 +126,13 @@ def check_blend(bpy):
         if name.startswith('Paw_'):
             low = min((o.matrix_world @ v.co).z for v in me.vertices)
             check(near((low,), (-0.70,)), '%s world bottom %.4f, want -0.70' % (name, low))
+    if 'Ear_L' in objs and 'Ear_R' in objs:
+        check(ears_match(objs['Ear_L'].data,objs['Ear_R'].data),
+              'ear faces or materials differ across the head midline')
+    if 'Head' in objs and 'Socket_Mouth' in objs:
+        x,y,z = objs['Socket_Mouth'].location
+        hit, front, _, _ = objs['Head'].ray_cast((x,-1,z), (0,1,0))
+        check(hit and front.y <= y + TOL, 'Socket_Mouth sits outside the muzzle')
     print('tris', tris)
     used = {m.name for m in bpy.data.materials}
     check(used <= MATS, 'material names %s' % sorted(used - MATS))

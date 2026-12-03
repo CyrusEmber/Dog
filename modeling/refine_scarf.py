@@ -24,19 +24,19 @@ for position,rx,ry,relief in [
         front = (1-c)/2
         bib = (1-abs(k-9)/9)**2.2
         sweep = .039*math.sin(a+.35)*math.sin(math.pi*max(0,position))*front
-        z = .066-.100*front - position*(.048+.259*bib) + sweep
-        bulge = relief*(.4+.6*front) + .055*front*min(1,max(0,position)*3)
-        ring.append(((rx+bulge)*s,-.065+(ry+bulge)*c+.035*max(0,c),z))
+        z = .092-.126*front - position*(.048+.237*bib) + sweep
+        bulge = relief*(.4+.6*front) + .043*front*min(1,max(0,position)*3)
+        ring.append(((rx+bulge)*s,-.053+(ry+bulge)*c+.062*max(0,c),z))
     rings.append(ring)
 scarf.loft(rings,'red',closed=True)
 scarf.finish()
 
 bow_obj = bpy.data.objects['Scarf_Tail']
-bow_obj.location = (0,.252,.043)
+bow_obj.location = (0,.293,.065)
 bow = Mesh('Scarf_Tail')
 # Folded ribbon wings compress at the knot and open into cupped blades.
 for sign in (-1,1):
-    for end_z, end_y, length in [(.073,.036,.165),(-.116,.084,.136)]:
+    for end_z, end_y, length in [(.047,.076,.175),(-.093,.147,.149)]:
         wing = []
         for t,r in [(0,.18),(.16,.43),(.42,.89),(.67,1),(.87,.67),(1,.09)]:
             x,y,z = sign*(.014+length*t),end_y*t,end_z*t

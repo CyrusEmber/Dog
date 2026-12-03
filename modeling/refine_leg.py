@@ -10,16 +10,19 @@ for pair in ('F','B'):
     fore = pair=='F'
     for side, sign in [('L',1),('R',-1)]:
         leg = Mesh('Leg_'+pair+side, add_material='dark')
-        sections = [(0,.133,.144,0),(-.091,.164,.170,0),
-                    (-.186,.154,.160,.008),(-.255,.132,.138,.010),
-                    (-.348,.116,.116,.005),(-.50,.094,.098,0)]
+        # The shoulder tapers into a straight wrist. The stifle projects
+        # forward and the hock turns back, inside the unchanged joint span.
+        sections = [(0,.111,.126,0),(-.080,.155,.157,-.017 if fore else -.024),
+                    (-.163,.158,.146,-.018 if fore else -.045),
+                    (-.258,.148,.136,-.009 if fore else -.014),
+                    (-.363,.118,.116,.005 if fore else .036),(-.50,.102,.098,0)]
         rings = []
         for band,(z,rx,ry,y) in enumerate(sections):
             rim = []
             for i in range(8):
                 a = (i+.5)*math.tau/8
                 # Slightly fuller breeches and a higher rear sock on the hock.
-                jag = (.031 if i%2==0 else -.027) if band==3 else 0
+                jag = (.036 if i in (1,4,6) else -.027) if band==3 else 0
                 hock = .054*math.sin(a) if band==3 and not fore else 0
                 rim.append((sign*rx*math.cos(a),y+ry*math.sin(a)*(1 if fore else 1.18),
                             z+jag+hock+(.027*math.sin(a) if band in (1,2) else 0)))
