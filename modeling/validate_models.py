@@ -126,9 +126,10 @@ def check_blend(bpy):
         if name.startswith('Paw_'):
             low = min((o.matrix_world @ v.co).z for v in me.vertices)
             check(near((low,), (-0.70,)), '%s world bottom %.4f, want -0.70' % (name, low))
-    if 'Ear_L' in objs and 'Ear_R' in objs:
-        check(ears_match(objs['Ear_L'].data,objs['Ear_R'].data),
-              'ear faces or materials differ across the head midline')
+    for a, b in (('Ear_L', 'Ear_R'), ('Leg_FL', 'Leg_FR'), ('Leg_BL', 'Leg_BR'), ('Paw_FL', 'Paw_FR'),
+                 ('Paw_BL', 'Paw_BR'), ('Head', 'Head'), ('Body', 'Body')):
+        if a in objs and b in objs:
+            check(ears_match(objs[a].data, objs[b].data), '%s / %s faces or materials differ across x=0' % (a, b))
     if 'Head' in objs and 'Socket_Mouth' in objs:
         x,y,z = objs['Socket_Mouth'].location
         hit, front, _, _ = objs['Head'].ray_cast((x,-1,z), (0,1,0))

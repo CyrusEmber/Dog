@@ -44,7 +44,7 @@ function hudDocument(t) {
   return { root, elements, writes: () => writes };
 }
 
-test('HUD follows live flow and bark cooldown, freezes while hidden, and only mutates on change', t => {
+test('HUD follows live flow and bark cooldown, freezes while hidden, and only mutates on change', async t => {
   const { root, elements, writes } = hudDocument(t);
   const events = createEventBus();
   let barking = false;
@@ -54,7 +54,7 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   };
   const context = {
     events,
-    dog: createDog(dogContext),
+    dog: await createDog(dogContext),
     sheep: { list: Array.from({ length: 5 }) },
     settings: { panel: { open: false } }
   };

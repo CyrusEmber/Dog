@@ -50,7 +50,7 @@ after(() => {
   delete globalThis.document;
 });
 
-function createGame(spawnList, { pen, dogStart, seed = 12345, getHeightAt = () => 0, useTerrain = false } = {}) {
+async function createGame(spawnList, { pen, dogStart, seed = 12345, getHeightAt = () => 0, useTerrain = false } = {}) {
   const context = {
     scene: new Scene(),
     renderer: { capabilities: { getMaxAnisotropy: () => 1 } },
@@ -68,7 +68,7 @@ function createGame(spawnList, { pen, dogStart, seed = 12345, getHeightAt = () =
   if (useTerrain) context.terrain = createTerrain(context);
   if (dogStart) {
     context.input = { move: { x: 0, y: 0 }, sprint: false, down: () => false, pressed: () => false };
-    context.dog = createDog(context);
+    context.dog = await createDog(context);
     const [x, z] = dogStart;
     context.dog.position.set(x, context.terrain.getHeightAt(x, z) + context.dog.position.y, z);
   }
@@ -86,9 +86,9 @@ function tick(game, dt = DT, afterDog) {
   game.flow.update(dt);
 }
 
-test('sprinting dogs move sheep by contact at 60 fps and at the frame limit', () => {
+test('sprinting dogs move sheep by contact at 60 fps and at the frame limit', async () => {
   for (const dt of [DT, 0.05]) {
-    const game = createGame([{ pos: [0, 0] }], { dogStart: [0, -6] });
+    const game = await createGame([{ pos: [0, 0] }], { dogStart: [0, -6] });
     const [sheep] = game.sheep.list;
     game.input.move.y = -1;
     game.input.sprint = true;
@@ -120,8 +120,8 @@ test('sprinting dogs move sheep by contact at 60 fps and at the frame limit', ()
   }
 });
 
-test('a penned sheep blocks a direct sprint and stays still when the dog goes around', () => {
-  const game = createGame([{ pos: [0, 0] }], { dogStart: [0, -4] });
+test('a penned sheep blocks a direct sprint and stays still when the dog goes around', async () => {
+  const game = await createGame([{ pos: [0, 0] }], { dogStart: [0, -4] });
   const [sheep] = game.sheep.list;
   sheep.state = 'penned';
   sheep.model.rotation.y = 0;
@@ -140,8 +140,8 @@ test('a penned sheep blocks a direct sprint and stays still when the dog goes ar
   assert.deepEqual(sheep.position.toArray(), start, 'glancing contact moved the penned sheep');
 });
 
-test('an off-center approach slides around a rotated sheep without changing the input heading', () => {
-  const game = createGame([{ pos: [0, 0] }], { dogStart: [0.6, -3.5] });
+test('an off-center approach slides around a rotated sheep without changing the input heading', async () => {
+  const game = await createGame([{ pos: [0, 0] }], { dogStart: [0.6, -3.5] });
   const [sheep] = game.sheep.list;
   sheep.model.rotation.y = Math.PI / 4;
   sheep.state = 'penned';
@@ -151,9 +151,9 @@ test('an off-center approach slides around a rotated sheep without changing the 
   assert.deepEqual(sheep.position.toArray(), [0, 0, 0]);
 });
 
-test('a large height difference keeps a dog and sheep out of contact', () => {
+test('a large height difference keeps a dog and sheep out of contact', async () => {
   for (const dogOnUpperPath of [false, true]) {
-    const game = createGame([{ pos: [0, 0] }], {
+    const game = await createGame([{ pos: [0, 0] }], {
       dogStart: [-0.5, -4],
       getHeightAt: x => (x < -0.3) === dogOnUpperPath ? 1.8 : 0
     });
@@ -167,8 +167,8 @@ test('a large height difference keeps a dog and sheep out of contact', () => {
   }
 });
 
-test('a dog descending onto a sheep stays above it and can step off', () => {
-  const game = createGame([{ pos: [0, 0] }], { dogStart: [0, 0] });
+test('a dog descending onto a sheep stays above it and can step off', async () => {
+  const game = await createGame([{ pos: [0, 0] }], { dogStart: [0, 0] });
   const [sheep] = game.sheep.list;
   sheep.state = 'penned';
   const hipHeightOnGround = game.dog.position.y;
@@ -190,8 +190,8 @@ test('a dog descending onto a sheep stays above it and can step off', () => {
   assertClose(game.dog.position.y, hipHeightOnGround, 'dog hip height after landing');
 });
 
-function jumpOntoSheep(dt, options) {
-  const game = createGame([{ pos: [0, 0] }], { dogStart: [0, -2.1], ...options });
+async function jumpOntoSheep(dt, options) {
+  const game = await createGame([{ pos: [0, 0] }], { dogStart: [0, -2.1], ...options });
   const [sheep] = game.sheep.list;
   sheep.state = 'penned';
   sheep.model.rotation.y = 0;
@@ -207,9 +207,9 @@ function jumpOntoSheep(dt, options) {
   return { game, sheep };
 }
 
-test('a dog can jump onto a sheep from level ground and jump off at 60 fps and the frame limit', () => {
+test('a dog can jump onto a sheep from level ground and jump off at 60 fps and the frame limit', async () => {
   for (const dt of [DT, 0.05]) {
-    const { game, sheep } = jumpOntoSheep(dt);
+    const { game, sheep } = await jumpOntoSheep(dt);
     const support = sheep.position.y + sheep.model.userData.footprint.height;
     assertClose(game.dog.feetY, support, 'dog support height on the sheep');
     game.scene.updateMatrixWorld(true);
@@ -236,21 +236,21 @@ test('a dog can jump onto a sheep from level ground and jump off at 60 fps and t
   }
 });
 
-test('a level or uphill approach reaches a near-maximum-sized sheep even at the frame limit', () => {
+test('a level or uphill approach reaches a near-maximum-sized sheep even at the frame limit', async () => {
   for (const dt of [DT, 0.05]) {
     for (const grade of [0, 0.12]) {
-      const { game, sheep } = jumpOntoSheep(dt, { seed: 12, getHeightAt: (_, z) => z * grade });
+      const { game, sheep } = await jumpOntoSheep(dt, { seed: 12, getHeightAt: (_, z) => z * grade });
       assert(sheep.model.scale.y > 1.075);
       assertClose(game.dog.feetY, sheep.model.userData.footprint.height, 'tall sheep contact height');
     }
   }
 });
 
-test('walking and sprinting jumps reach a living sheep without overshooting its back', () => {
+test('walking and sprinting jumps reach a living sheep without overshooting its back', async () => {
   for (const dt of [DT, 0.05]) {
     for (const sprint of [false, true]) {
       for (const distance of [2.1, 2.7]) {
-        const game = createGame([{ pos: [0, 0] }], { dogStart: [0, -9] });
+        const game = await createGame([{ pos: [0, 0] }], { dogStart: [0, -9] });
         const [sheep] = game.sheep.list;
         sheep.model.rotation.y = 0;
         game.input.move.y = -1;
@@ -270,10 +270,10 @@ test('walking and sprinting jumps reach a living sheep without overshooting its 
   }
 });
 
-test('an ordinary jump keeps its height when the dog is not moving toward the sheep', () => {
+test('an ordinary jump keeps its height when the dog is not moving toward the sheep', async () => {
   for (const [dt, oldPeak] of [[DT, 1.4344931088377166], [0.05, 1.3080388766178206]]) {
     for (const flock of [[], [{ pos: [0, -2.1] }], [{ pos: [2, 0] }]]) {
-      const game = createGame(flock, { dogStart: [0, 0] });
+      const game = await createGame(flock, { dogStart: [0, 0] });
       for (const sheep of game.sheep.list) sheep.state = 'penned';
       game.input.move.y = -1;
       game.input.pressed = action => action === 'jump';
@@ -290,8 +290,8 @@ test('an ordinary jump keeps its height when the dog is not moving toward the sh
   }
 });
 
-test('a carried dog follows real sheep AI without making its own sheep turn in circles', () => {
-  const { game, sheep } = jumpOntoSheep(DT);
+test('a carried dog follows real sheep AI without making its own sheep turn in circles', async () => {
+  const { game, sheep } = await jumpOntoSheep(DT);
   const localOffset = () => game.dog.position.clone().sub(sheep.position)
     .applyAxisAngle(new Vector3(0, 1, 0), -sheep.model.rotation.y);
   const settledOffset = localOffset();
@@ -317,9 +317,9 @@ test('a carried dog follows real sheep AI without making its own sheep turn in c
   assert.equal(game.dog.ridingSheep, sheep);
 });
 
-test('descending near the sheep’s nose or tail does not attach the dog to the back', () => {
+test('descending near the sheep’s nose or tail does not attach the dog to the back', async () => {
   for (const z of [0.9, -0.85]) {
-    const game = createGame([{ pos: [0, 0] }], { dogStart: [0, z] });
+    const game = await createGame([{ pos: [0, 0] }], { dogStart: [0, z] });
     const [sheep] = game.sheep.list;
     sheep.state = 'penned';
     sheep.model.rotation.y = 0;
@@ -337,8 +337,8 @@ test('descending near the sheep’s nose or tail does not attach the dog to the 
   }
 });
 
-test('landing between two penned sheep finds a space clear of both torsos', () => {
-  const game = createGame([{ pos: [-0.7, 0] }, { pos: [0.7, 0] }], { dogStart: [0, -2.2] });
+test('landing between two penned sheep finds a space clear of both torsos', async () => {
+  const game = await createGame([{ pos: [-0.7, 0] }, { pos: [0.7, 0] }], { dogStart: [0, -2.2] });
   for (const sheep of game.sheep.list) {
     sheep.state = 'penned';
     sheep.model.rotation.y = 0;
@@ -375,18 +375,18 @@ test('landing between two penned sheep finds a space clear of both torsos', () =
   assert(landed, 'the dog remained suspended between the sheep');
 });
 
-test('a body shove through the gate counts once in the forward direction only', () => {
+test('a body shove through the gate counts once in the forward direction only', async () => {
   for (const direction of [1, -1]) {
     const dt = 0.05;
     const flock = [{ pos: [0, 0] }, { pos: [15, 15] }];
     const dogStart = [0, -6 * direction];
-    const startRun = pen => {
-      const game = createGame(flock, { dogStart, pen });
+    const startRun = async pen => {
+      const game = await createGame(flock, { dogStart, pen });
       game.input.move.y = -direction;
       game.input.sprint = true;
       return game;
     };
-    const practice = startRun();
+    const practice = await startRun();
     const [practiceSheep] = practice.sheep.list;
     // Find where the first physical shove happens so the gate cuts that move, before the AI step.
     let gateZ;
@@ -400,7 +400,7 @@ test('a body shove through the gate counts once in the forward direction only', 
     }
     assert.notEqual(gateZ, undefined, 'the dog never physically shoved the sheep');
 
-    const game = startRun({ pos: [0, 0, gateZ], width: 3, rotation: 0 });
+    const game = await startRun({ pos: [0, 0, gateZ], width: 3, rotation: 0 });
     const [sheep] = game.sheep.list;
     const pennings = [];
     game.events.on('sheep:penned', event => pennings.push(event.id));
@@ -461,14 +461,14 @@ function baseSheepBounds(model) {
   return bounds;
 }
 
-test('the browser RNG and query-string suite also passes under Node', () => {
+test('the browser RNG and query-string suite also passes under Node', async () => {
   const { pass, fail, results } = runTests();
   assert.equal(fail, 0, results.filter(result => !result.ok).map(result => result.error).join('\n'));
   assert.equal(pass, results.length);
   assert(pass > 0);
 });
 
-test('the standing sheep matches the approved height, belly line, proportions and original hoof size', () => {
+test('the standing sheep matches the approved height, belly line, proportions and original hoof size', async () => {
   const woolColor = new Color();
   const neutral = createSheepModel({ scale: 1, woolColor });
   const neutralBase = baseSheepBounds(neutral);
@@ -494,9 +494,9 @@ test('the standing sheep matches the approved height, belly line, proportions an
   }
 });
 
-test('a tall sheep reaches the grass from its first bite and plants its hooves on a slope', () => {
+test('a tall sheep reaches the grass from its first bite and plants its hooves on a slope', async () => {
   const getHeightAt = (x, z) => x * 0.08 - z * 0.10;
-  const game = createGame([{ pos: [10, 10] }], { seed: 12, getHeightAt });
+  const game = await createGame([{ pos: [10, 10] }], { seed: 12, getHeightAt });
   const [sheep] = game.sheep.list;
   const { mouth, legs } = sheep.model.userData;
   const world = new Vector3();
@@ -527,10 +527,10 @@ test('a tall sheep reaches the grass from its first bite and plants its hooves o
   assert(planted >= 20, 'the taller sheep did not plant any hooves while walking');
 });
 
-test('the seeded flock has centered torso variation independent of size and preserves legacy RNG streams', () => {
+test('the seeded flock has centered torso variation independent of size and preserves legacy RNG streams', async () => {
   const spawnList = Array.from({ length: 96 }, () => ({ pos: [0, 0] }));
-  const game = createGame(spawnList);
-  const replay = createGame(spawnList);
+  const game = await createGame(spawnList);
+  const replay = await createGame(spawnList);
   const [firstSheep] = game.sheep.list;
   // First spawn with seed 12345 in 4f6207c, including the next draw from the behavior stream.
   assertClose(firstSheep.behavior.timeLeft, 6.899164629261941, 'legacy first graze interval');
@@ -569,10 +569,10 @@ test('the seeded flock has centered torso variation independent of size and pres
   }
 });
 
-test('the default flock grazes and walks on staggered schedules', () => {
+test('the default flock grazes and walks on staggered schedules', async () => {
   const spawnList = getLevel('default').sheep;
-  const game = createGame(spawnList);
-  const replay = createGame(spawnList);
+  const game = await createGame(spawnList);
+  const replay = await createGame(spawnList);
   const flock = game.sheep.list;
   assert(!grassWasEaten(game));
   const firstWalk = new Map();
@@ -605,8 +605,8 @@ test('the default flock grazes and walks on staggered schedules', () => {
     replay.sheep.list.map(sheep => sheep.position.toArray()));
 });
 
-test('a sheep slows on arrival and stands for a full pause before its next bites', () => {
-  const game = createGame([{ pos: [10, 10] }]);
+test('a sheep slows on arrival and stands for a full pause before its next bites', async () => {
+  const game = await createGame([{ pos: [10, 10] }]);
   const [sheep] = game.sheep.list;
   const start = sheep.position.clone();
   let peakSpeed = 0;
@@ -660,8 +660,8 @@ test('a sheep slows on arrival and stands for a full pause before its next bites
 
 for (const phase of ['graze', 'roam', 'settle']) {
   for (const action of ['approach', 'bark']) {
-    test(`${action} interrupts ${phase} and the sheep recovers before selecting a new point`, () => {
-      const game = createGame([{ pos: [10, 10] }]);
+    test(`${action} interrupts ${phase} and the sheep recovers before selecting a new point`, async () => {
+      const game = await createGame([{ pos: [10, 10] }]);
       const [sheep] = game.sheep.list;
       until(game, () => sheep.state === phase && (phase !== 'roam' || speed(sheep) > 0.1),
         12 * 60, `the sheep never reached ${phase}`);
@@ -694,8 +694,8 @@ for (const phase of ['graze', 'roam', 'settle']) {
   }
 }
 
-test('a sheep aiming behind itself turns on the spot before taking its first step', () => {
-  const game = createGame([{ pos: [0, 0] }]);
+test('a sheep aiming behind itself turns on the spot before taking its first step', async () => {
+  const game = await createGame([{ pos: [0, 0] }]);
   const [sheep] = game.sheep.list;
   sheep.model.rotation.y = Math.PI;
   sheep.behavior.timeLeft = 0;
@@ -714,8 +714,8 @@ test('a sheep aiming behind itself turns on the spot before taking its first ste
   assert(speed(sheep) < 0.04, 'the first step jumped to cruising speed');
 });
 
-test('opposing sheep brake before overlapping and both eventually take a new route', () => {
-  const game = createGame([{ pos: [-1.65, 0] }, { pos: [1.65, 0] }]);
+test('opposing sheep brake before overlapping and both eventually take a new route', async () => {
+  const game = await createGame([{ pos: [-1.65, 0] }, { pos: [1.65, 0] }]);
   const sheepPair = game.sheep.list;
   const oldTargets = [new Vector3(3, 0, 0), new Vector3(-3, 0, 0)];
   const parts = [
@@ -758,11 +758,11 @@ test('opposing sheep brake before overlapping and both eventually take a new rou
   assert.equal(startedNewRoutes.size, 2, 'the sheep did not both resume walking after meeting');
 });
 
-test('a narrow, rotated gate blocks a natural crossing and counts each driven crossing once', () => {
+test('a narrow, rotated gate blocks a natural crossing and counts each driven crossing once', async () => {
   const rotation = 37;
   const facing = (90 - rotation) * Math.PI / 180;
   const normal = new Vector3(Math.cos(facing), 0, Math.sin(facing));
-  const game = createGame([{ pos: [-normal.x, -normal.z] }, { pos: [8, -6] }], {
+  const game = await createGame([{ pos: [-normal.x, -normal.z] }, { pos: [8, -6] }], {
     pen: { pos: [0, 0, 0], width: 2, rotation }
   });
   const [sheep, outsideSheep] = game.sheep.list;
@@ -812,7 +812,7 @@ test('a narrow, rotated gate blocks a natural crossing and counts each driven cr
   assert.equal(crossings, 2);
 });
 
-test('older edge layouts retain the rotated opening inside a closed stone perimeter', () => {
+test('older edge layouts retain the rotated opening inside a closed stone perimeter', async () => {
   const pen = createPenLayout({ pos: [47, 0, -30], width: 2.4, rotation: 37 });
   assert.equal(pen.rotation, 37);
   assert.equal(pen.width, 2.4);
@@ -829,9 +829,9 @@ test('older edge layouts retain the rotated opening inside a closed stone perime
   assert.deepEqual(keepSpawnInsideStoneWall([48, -31]), [45.075, -28.075]);
 });
 
-test('sprinting and jumping keeps the dog inside the stone corner, and wood only opens at the gate', () => {
+test('sprinting and jumping keeps the dog inside the stone corner, and wood only opens at the gate', async () => {
   const pen = { pos: [0, 0, 0], width: 4.2, rotation: 0 };
-  const perimeter = createGame([], { dogStart: [43, 26], pen });
+  const perimeter = await createGame([], { dogStart: [43, 26], pen });
   perimeter.input.move.x = Math.SQRT1_2;
   perimeter.input.move.y = -Math.SQRT1_2;
   perimeter.input.sprint = true;
@@ -842,7 +842,7 @@ test('sprinting and jumping keeps the dog inside the stone corner, and wood only
   assert(perimeter.dog.position.x >= 45 && perimeter.dog.position.x < 46.3);
   assert(perimeter.dog.position.z >= 28 && perimeter.dog.position.z < 29.3);
 
-  const game = createGame([], { dogStart: [5, -3], pen });
+  const game = await createGame([], { dogStart: [5, -3], pen });
   game.input.move.y = -1;
   game.input.sprint = true;
   for (let frame = 0; frame < 24; frame++) tick(game, 0.05);
@@ -853,8 +853,8 @@ test('sprinting and jumping keeps the dog inside the stone corner, and wood only
   assert(game.dog.position.z > 3, 'the open gate did not let the dog into the enclosure');
 });
 
-test('the fence blocks a sheep under sustained dog pressure and physical pushing', () => {
-  const game = createGame([{ pos: [44, 0] }], {
+test('the fence blocks a sheep under sustained dog pressure and physical pushing', async () => {
+  const game = await createGame([{ pos: [44, 0] }], {
     dogStart: [39, 0], pen: { pos: [0, 0, 0], width: 4.2, rotation: 0 }
   });
   const [sheep] = game.sheep.list;
@@ -871,10 +871,10 @@ test('the fence blocks a sheep under sustained dog pressure and physical pushing
   assert(closest > 0.7 && closest < 1.6, 'the animals should touch and slide without their centers intersecting');
 });
 
-test('twelve consecutive sheep fit through a narrow opening and all leave the gate clear', () => {
+test('twelve consecutive sheep fit through a narrow opening and all leave the gate clear', async () => {
   const placements = Array.from({ length: 12 }, (_, index) => ({ pos: [0, -0.25 - index * 2.2] }));
   for (const dt of [DT, 0.05]) {
-    const game = createGame(placements, { dogStart: [0, -28], pen: { pos: [0, 0, 0], width: 1.8, rotation: 0 } });
+    const game = await createGame(placements, { dogStart: [0, -28], pen: { pos: [0, 0, 0], width: 1.8, rotation: 0 } });
     const events = [];
     game.events.on('sheep:penned', ({ id }) => events.push(id));
     for (const sheep of game.sheep.list) sheep.model.rotation.y = 0;
@@ -890,8 +890,8 @@ test('twelve consecutive sheep fit through a narrow opening and all leave the ga
   }
 });
 
-test('two driven sheep converging on a regular gate keep their torsos apart', () => {
-  const game = createGame([{ pos: [-1.1, -2.4] }, { pos: [1.1, -2.4] }], {
+test('two driven sheep converging on a regular gate keep their torsos apart', async () => {
+  const game = await createGame([{ pos: [-1.1, -2.4] }, { pos: [1.1, -2.4] }], {
     dogStart: [0, -8], pen: { pos: [0, 0, 0], width: 4.6, rotation: 0 }
   });
   for (const sheep of game.sheep.list) sheep.model.rotation.y = 0;
@@ -908,13 +908,13 @@ test('two driven sheep converging on a regular gate keep their torsos apart', ()
   assert.equal(game.flow.state, 'victory');
 });
 
-test('a 25-sheep custom level assigns separate parking spots and leaves the entrance clear', () => {
+test('a 25-sheep custom level assigns separate parking spots and leaves the entrance clear', async () => {
   const count = 25;
   const level = parseLevel(JSON.stringify({
     sheep: Array.from({ length: count }, (_, index) => ({ pos: [0, -0.25 - index] })),
     pen: { pos: [0, 0, 0], width: 4.6, rotation: 0 }, dogStart: [0, -28]
   }));
-  const game = createGame(level.sheep, { pen: level.pen, dogStart: level.dogStart });
+  const game = await createGame(level.sheep, { pen: level.pen, dogStart: level.dogStart });
   assert(game.pen.layout.depth > createPenLayout(level.pen).depth, 'the imported level lacks interior space');
   const parking = Array.from({ length: count }, (_, index) => game.pen.layout.parking(index));
   assert.equal(new Set(parking.map(point => point.join(','))).size, count);
@@ -938,8 +938,8 @@ test('a 25-sheep custom level assigns separate parking spots and leaves the entr
   }
 });
 
-test('a sheep rejects an unreachable grazing point beyond the wooden rails', () => {
-  const game = createGame([{ pos: [9.5, 6] }], { pen: { pos: [0, 0, 0], width: 4.2, rotation: 0 } });
+test('a sheep rejects an unreachable grazing point beyond the wooden rails', async () => {
+  const game = await createGame([{ pos: [9.5, 6] }], { pen: { pos: [0, 0, 0], width: 4.2, rotation: 0 } });
   const [sheep] = game.sheep.list;
   const range = sheep.behavior.rng.range;
   let attempts = 0;
@@ -955,8 +955,8 @@ test('a sheep rejects an unreachable grazing point beyond the wooden rails', () 
   until(game, () => sheep.position.x > 10.5, 6 * 60, 'the sheep stayed trapped in the roaming state');
 });
 
-test('a sheep can turn back toward the meadow without rotating into the stone wall', () => {
-  const game = createGame([{ pos: [45.38, 0] }], { pen: { pos: [0, 0, 0], width: 4.2, rotation: 0 } });
+test('a sheep can turn back toward the meadow without rotating into the stone wall', async () => {
+  const game = await createGame([{ pos: [45.38, 0] }], { pen: { pos: [0, 0, 0], width: 4.2, rotation: 0 } });
   const [sheep] = game.sheep.list;
   const { side, front } = sheep.model.userData.contactBody;
   const range = sheep.behavior.rng.range;
@@ -976,8 +976,8 @@ test('a sheep can turn back toward the meadow without rotating into the stone wa
   assert(sheep.position.x < 44.7, 'the sheep did not escape the wall after turning');
 });
 
-test('a newly launched game starts with a full 180-second timer', () => {
-  const game = createGame([{ pos: [0, 0] }]);
+test('a newly launched game starts with a full 180-second timer', async () => {
+  const game = await createGame([{ pos: [0, 0] }]);
   assert.equal(game.flow.timeLeft, 180);
   tick(game);
   assertClose(game.flow.timeLeft, 180 - DT, 'countdown after the first gameplay update');
@@ -988,9 +988,9 @@ function prop(x, z, { radiusX = 0.75, radiusZ = 0.75, yaw = 0, bottom = 0, top =
   return { x, z, yaw, radiusX, radiusZ, bottom, top };
 }
 
-test('the dog can sprint past a glancing rock and through an open gap, while a direct sprint stops', () => {
+test('the dog can sprint past a glancing rock and through an open gap, while a direct sprint stops', async () => {
   for (const dt of [DT, 0.05]) {
-    const game = createGame([], { dogStart: [0, -4] });
+    const game = await createGame([], { dogStart: [0, -4] });
     const rock = prop(0, 0, { radiusX: 0.65, radiusZ: 1.35, yaw: 0.45 });
     game.props = { colliders: [prop(0, 0, { radiusX: 0.65, radiusZ: 1.35 })] };
     game.input.move.y = -1;
@@ -1002,7 +1002,7 @@ test('the dog can sprint past a glancing rock and through an open gap, while a d
       [1.0, [rock]],
       [0, [prop(-1.15, 0), prop(1.15, 0)]]
     ]) {
-      const route = createGame([], { dogStart: [startX, -4] });
+      const route = await createGame([], { dogStart: [startX, -4] });
       route.props = { colliders: pieces };
       route.input.move.y = -1;
       route.input.sprint = true;
@@ -1012,11 +1012,11 @@ test('the dog can sprint past a glancing rock and through an open gap, while a d
   }
 });
 
-test('a jump clears a low rock on a slope, lands and leaves a high obstacle impassable', () => {
+test('a jump clears a low rock on a slope, lands and leaves a high obstacle impassable', async () => {
   for (const dt of [DT, 0.05]) {
     for (const top of [0.4, 2.8]) {
       const ground = (_x, z) => z * 0.1;
-      const game = createGame([], { dogStart: [0, -2.15], getHeightAt: ground });
+      const game = await createGame([], { dogStart: [0, -2.15], getHeightAt: ground });
       game.props = { colliders: [prop(0, 0, { radiusX: 0.8, radiusZ: 0.53, bottom: -0.15, top })] };
       game.input.move.y = -1;
       let press = true;
@@ -1039,8 +1039,8 @@ test('a jump clears a low rock on a slope, lands and leaves a high obstacle impa
   }
 });
 
-test('an elevated obstacle permits a dog underneath but stops a jump into its underside', () => {
-  const game = createGame([], { dogStart: [0, -2.4] });
+test('an elevated obstacle permits a dog underneath but stops a jump into its underside', async () => {
+  const game = await createGame([], { dogStart: [0, -2.4] });
   game.props = { colliders: [prop(0, 0, { radiusX: 1.1, radiusZ: 0.8, bottom: 1.5, top: 2.25 })] };
   game.input.move.y = -1;
   for (let frames = 0; frames < 40 && game.dog.position.z < -0.2; frames++) game.dog.update(DT);
@@ -1059,9 +1059,9 @@ test('an elevated obstacle permits a dog underneath but stops a jump into its un
   assert.equal(game.dog.onGround, true);
 });
 
-test('a sheep reroutes around props under dog pressure and never moves through their footprint', () => {
+test('a sheep reroutes around props under dog pressure and never moves through their footprint', async () => {
   for (const dt of [DT, 0.05]) {
-    const game = createGame([{ pos: [0, -2.4] }], { dogStart: [0, -5] });
+    const game = await createGame([{ pos: [0, -2.4] }], { dogStart: [0, -5] });
     const [sheep] = game.sheep.list;
     sheep.model.rotation.y = 0;
     game.props = { colliders: [prop(0, 0, { radiusX: 0.8, radiusZ: 0.8 })] };
@@ -1076,8 +1076,8 @@ test('a sheep reroutes around props under dog pressure and never moves through t
   }
 });
 
-test('the game moves an animal spawned inside an obstacle to a nearby free position', () => {
-  const game = createGame([{ pos: [6, 0] }], { dogStart: [0, 0] });
+test('the game moves an animal spawned inside an obstacle to a nearby free position', async () => {
+  const game = await createGame([{ pos: [6, 0] }], { dogStart: [0, 0] });
   game.props = { colliders: [prop(0, 0), prop(6, 0)] };
   clearObstacleSpawns(game);
   const [sheep] = game.sheep.list;
@@ -1088,9 +1088,9 @@ test('the game moves an animal spawned inside an obstacle to a nearby free posit
 
 
 
-test('a body shove cannot push a sheep through an obstacle at either frame step', () => {
+test('a body shove cannot push a sheep through an obstacle at either frame step', async () => {
   for (const dt of [DT, 0.05]) {
-    const game = createGame([{ pos: [0, -3] }], { dogStart: [0, -6] });
+    const game = await createGame([{ pos: [0, -3] }], { dogStart: [0, -6] });
     const [sheep] = game.sheep.list;
     sheep.model.rotation.y = 0;
     game.props = { colliders: [prop(0, 0, { radiusX: 1.1, radiusZ: 1.1 })] };
@@ -1104,9 +1104,9 @@ test('a body shove cannot push a sheep through an obstacle at either frame step'
   }
 });
 
-test('natural grazing skips a grass point beyond a rock and resumes at a reachable point', () => {
+test('natural grazing skips a grass point beyond a rock and resumes at a reachable point', async () => {
   const pen = { pos: [25, 0, -15], width: 4.2, rotation: 0 };
-  const game = createGame([{ pos: [0, -1.7] }], { pen });
+  const game = await createGame([{ pos: [0, -1.7] }], { pen });
   const [sheep] = game.sheep.list;
   game.props = createProps(game, { props: createPropPreset('rock-medium', [0, 0], 0.5) });
   sheep.state = 'roam';
@@ -1130,12 +1130,12 @@ test('natural grazing skips a grass point beyond a rock and resumes at a reachab
 });
 
 
-test('real rock models block the large body, let the dog skirt its tip, and support a low jump on their surface', () => {
+test('real rock models block the large body, let the dog skirt its tip, and support a low jump on their surface', async () => {
   const pen = { pos: [25, 0, -15], width: 4.2, rotation: 0 };
   for (const dt of [DT, 0.05]) {
     const rock = createPropPreset('rock-large', [0, 0], 0.4);
     for (const [x, shouldPass] of [[0, false], [2.25, true]]) {
-      const game = createGame([], { pen, dogStart: [x, -5] });
+      const game = await createGame([], { pen, dogStart: [x, -5] });
       game.props = createProps(game, { props: rock });
       game.input.move.y = -1;
       game.input.sprint = true;
@@ -1151,7 +1151,7 @@ test('real rock models block the large body, let the dog skirt its tip, and supp
       else assert.ok(game.dog.position.z < -1.25 || turnedAside, 'the approach must stop or deflect around a side');
     }
 
-    const game = createGame([], { pen, dogStart: [0, -2.25], getHeightAt: (_x, z) => z * 0.12 });
+    const game = await createGame([], { pen, dogStart: [0, -2.25], getHeightAt: (_x, z) => z * 0.12 });
     game.props = createProps(game, { props: createPropPreset('rock-small', [0, 0], 0.4) });
     const [small] = game.props.colliders;
     let press = true;
@@ -1175,12 +1175,12 @@ test('real rock models block the large body, let the dog skirt its tip, and supp
   }
 });
 
-test('the rendered two-layer hay preset has independent footprints and a raised member leaves headroom', () => {
+test('the rendered two-layer hay preset has independent footprints and a raised member leaves headroom', async () => {
   const pen = { pos: [25, 0, -15], width: 4.2, rotation: 0 };
   const hay = createPropPreset('hay-3', [0, 0], 0, 'stack');
   const raisedTop = { ...hay.at(-1), elevation: hay.at(-1).elevation + 0.60 };
   for (const [items, shouldPass] of [[hay, false], [[raisedTop], true]]) {
-    const game = createGame([], { pen, dogStart: [0, -4] });
+    const game = await createGame([], { pen, dogStart: [0, -4] });
     game.props = createProps(game, { props: items });
     assert.equal(game.props.colliders.length, items.length);
     assert.ok(!shouldPass || !game.terrain.cover.isCovered(0, 0));
@@ -1192,9 +1192,9 @@ test('the rendered two-layer hay preset has independent footprints and a raised 
   }
 });
 
-test('the default meadow with rendered obstacles, real terrain and normal input can win with twelve sheep', () => {
+test('the default meadow with rendered obstacles, real terrain and normal input can win with twelve sheep', async () => {
   const level = getLevel('default');
-  const game = createGame(level.sheep, { dogStart: level.dogStart, pen: level.pen, useTerrain: true });
+  const game = await createGame(level.sheep, { dogStart: level.dogStart, pen: level.pen, useTerrain: true });
   game.props = createProps(game, level);
   clearObstacleSpawns(game);
   assert.ok(game.props.colliders.length >= 9);
@@ -1213,11 +1213,11 @@ test('the default meadow with rendered obstacles, real terrain and normal input 
 });
 
 
-test('local clearance under a bale beside the stone wall differs from its lowest point', () => {
+test('local clearance under a bale beside the stone wall differs from its lowest point', async () => {
   const pen = { pos: [15, 0, -12], width: 4.2, rotation: 0 };
   for (const dt of [DT, 0.05]) {
     for (const elevation of [1.12, 0.70]) {
-      const game = createGame([], { pen, dogStart: [45.65, -4] });
+      const game = await createGame([], { pen, dogStart: [45.65, -4] });
       const [bale] = createPropPreset('hay-1', [45.01, 0]);
       game.props = createProps(game, { props: [{ ...bale, elevation }] });
       const [collider] = game.props.colliders;

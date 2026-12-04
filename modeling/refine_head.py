@@ -76,7 +76,7 @@ skin.from_mesh(head.data)
 surface = BVHTree.FromBMesh(skin)
 features = Mesh('Head')
 def point(x,z,relief):
-    hit = surface.ray_cast((x,-1,z),(0,1,0))[0]
+    hit = surface.ray_cast((abs(x),-1,z),(0,1,0))[0]
     if hit is None:
         raise ValueError(f'Facial landmark outside skull at {x}, {z}')
     return (x,hit.y-relief,z)

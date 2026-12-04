@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import dogModelUrl from '../assets/models/dog-url.js';
 import { createWeatherMaterial } from '../render/base-material.js';
 import { registerMaterial } from '../weather/weather.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
@@ -65,7 +66,7 @@ export async function createDog(context) {
   // 加载 dog.glb
   const loader = new GLTFLoader();
   const gltf = await new Promise((resolve, reject) => {
-    loader.load('/models/dog.glb', resolve, undefined, reject);
+    loader.load(dogModelUrl, resolve, undefined, reject);
   });
 
   // 映射材质：按 MODEL_SPEC 替换为天气材质
@@ -104,8 +105,8 @@ export async function createDog(context) {
     else if (obj.name === 'Tail') tail = obj;
     else if (obj.name === 'Ear_L') ears.push({ pivot: obj, side: 1 });
     else if (obj.name === 'Ear_R') ears.push({ pivot: obj, side: -1 });
-    else if (obj.name.startsWith('Leg_')) legMap.set(obj.name, obj);
-    else if (obj.name.startsWith('Paw_')) pawMap.set(obj.name, obj);
+    else if (/^Leg_[FB][LR]$/.test(obj.name)) legMap.set(obj.name, obj);
+    else if (/^Paw_[FB][LR]$/.test(obj.name)) pawMap.set(obj.name, obj);
   });
 
   // 校验必需节点并确保自动更新矩阵
@@ -147,7 +148,8 @@ export async function createDog(context) {
   const lastPosition = group.position.clone();
   const contact = new THREE.Vector3();
   const normal = new THREE.Vector3();
-  const airPaw = new THREE.Vector3();
+  const hipWorld = new THREE.Vector3();
+  const tuckedLocal = new THREE.Vector3();
   const legDirection = new THREE.Vector3();
   const groupToRoot = new THREE.Matrix4();
   const worldToGroup = new THREE.Matrix4();
@@ -312,7 +314,7 @@ export async function createDog(context) {
       }
 
       const groundAtDog = () => dogObstacleSupport(context, p.x, p.z, yaw, p.y - HIP_HEIGHT,
-        priorGround, onGround ? standingOn : null);
+        heightAt(p.x, p.z), onGround ? standingOn : null);
       let support = groundAtDog();
       let groundY = support.height + HIP_HEIGHT;
       if (ridingSheep && !isAboveSheepBack(ridingSheep, p.x, p.z)) {
@@ -471,7 +473,7 @@ export async function createDog(context) {
         
         const cycle = (phase + phaseOffset) % 1;
         let belowSupport = false;
-        const hipWorld = hip.getWorldPosition(new THREE.Vector3());
+        hip.getWorldPosition(hipWorld);
         
         if (onGround) {
           contact.set(hipWorld.x, 0, hipWorld.z);
@@ -509,7 +511,7 @@ export async function createDog(context) {
           }
           
           // 收腿目标位置（髋部局部坐标系）
-          const tuckedLocal = new THREE.Vector3(
+          tuckedLocal.set(
             hip.position.x,
             hip.position.y - Math.cos(airAngle) * legLength,
             hip.position.z - Math.sin(airAngle) * legLength

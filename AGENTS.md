@@ -10,6 +10,7 @@
 
 ## 运行与验证
 
+- Windows 下双击根目录的 [play.bat](play.bat) 打开游戏，或双击 [editor.bat](editor.bat) 打开关卡编辑器。两者都会启动本地服务并打开浏览器，缺少依赖时自动安装。
 - 在 `sheepdog-3d/` 运行 `npm ci` 安装依赖、`npm run dev` 启动开发服务。游戏入口为 `/`，关卡编辑器为 `/editor.html`。
 - 用 `npm test` 运行自动化测试，用 `npm run build` 验证构建。
 - `?debug=1` 显示性能指标，`?test=1` 在浏览器控制台运行确定性检查，`?seed=123` 固定随机种子。用 `?weather=rain`、`?weather=snow` 或 `?weather=fog` 调试天气。

@@ -8,25 +8,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from refine_mesh import Mesh, save
 
 # One ear in joint-local space. Follow the front silhouette from the
-# buried medial root over the peak to the folded outer rim.
-outline = [(-.089,.145,.018),(-.069,.283,.010),(.078,.451,-.004),
-           (.108,.477,-.013),(.138,.449,-.015),(.302,.302,-.048),
-           (.239,.169,-.010),(.105,.089,.010)]
-# A narrow triangular window points up inside the dark rim. Its lower
-# medial edge goes under the crown, as on the frontal drawing.
-window = [(.005,.248),(.016,.278),(.085,.376),(.101,.394),
-          (.112,.365),(.136,.260),(.139,.201),(.068,.231)]
+# buried medial root over the rounded peak to the tapered outer cheek edge.
+outline = [(-.088,.148,.018),(-.062,.298,.006),(.068,.454,-.008),
+           (.114,.482,-.014),(.160,.448,-.012),(.296,.286,-.020),
+           (.228,.120,.002),(.082,.072,.014)]
+# A softly pointed pink triangle sits inside a thicker outer dark rim,
+# with its base tucked into the crown contour.
+window = [(-.006,.222),(.006,.292),(.072,.386),(.104,.408),
+          (.128,.374),(.168,.276),(.156,.192),(.068,.208)]
 
 def pinna(x, z, depth):
-    return (x, .036+.48*(x-.09)-.26*(z-.29)+depth, z)
+    return (x, .012+.38*(x-.09)-.30*(z-.29)+depth, z)
+
+def taper(z):
+    return max(0.0, min(1.0, (z - .10) / .38))
 
 rim = [pinna(x,z,d) for x,z,d in outline]
-shoulder = [pinna(.089+.93*(x-.089), .245+.86*(z-.245), .096+.35*d)
+shoulder = [pinna(.094+.92*(x-.094), .248+.88*(z-.248),
+                  .036+.082*(1-.60*taper(z))+.30*d)
             for x,z,d in outline]
-heel = [pinna(.095+.63*(x-.095), .242+.67*(z-.242), .245-.20*abs(x-.095))
+heel = [pinna(.096+.60*(x-.096), .240+.70*(z-.240),
+              .060+.150*(1-.66*taper(z))-.14*abs(x-.096))
         for x,z,d in outline]
-lip = [pinna(x,z,-.008) for x,z in window]
-lining = [pinna(.078+.90*(x-.078), .274+.92*(z-.274), .007) for x,z in window]
+lip = [pinna(x,z,-.005) for x,z in window]
+lining = [pinna(.082+.86*(x-.082), .278+.86*(z-.278), .022) for x,z in window]
 
 for suffix in ('L','R'):
     ear = Mesh('Ear_'+suffix)

@@ -33,7 +33,7 @@ const context = {
 const near = (actual, expected, tolerance = 1e-8) => assert(Math.abs(actual - expected) < tolerance,
   `expected ${actual} to be within ${tolerance} of ${expected}`);
 
-before(() => {
+before(async () => {
   globalThis.document = {
     createElement: () => ({
       getContext: () => ({
@@ -43,7 +43,7 @@ before(() => {
     })
   };
   context.terrain = createTerrain(context);
-  context.dog = createDog(context);
+  context.dog = await createDog(context);
   context.sheep = createSheepManager(context, level.sheep);
   context.pen = createPen(context, level.pen);
   context.props = createProps(context, {
