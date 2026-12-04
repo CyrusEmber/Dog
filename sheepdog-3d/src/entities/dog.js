@@ -54,6 +54,19 @@ function dampAngle(current, target, rate, dt) {
   return target - d * Math.exp(-rate * dt);
 }
 
+function readIntent(context) {
+  const { input, dogCamera } = context;
+  return {
+    moveX: input.move.x,
+    moveY: input.move.y,
+    sprint: input.sprint,
+    jump: input.pressed('jump'),
+    bark: input.down('bark'),
+    camYaw: dogCamera ? dogCamera.yaw : 0,
+    camPitch: dogCamera ? dogCamera.pitch : 0
+  };
+}
+
 export async function createDog(context) {
   const { scene } = context;
 
@@ -205,13 +218,53 @@ export async function createDog(context) {
     lastPosition.copy(group.position);
   }
 
+  function reset(pos, startYaw = 0) {
+    group.position.copy(pos);
+    lastPosition.copy(pos);
+    velocity.set(0, 0, 0);
+    yaw = startYaw;
+    group.rotation.y = yaw;
+    onGround = true;
+    coyoteLeft = 0;
+    bufferLeft = 0;
+    barkLeft = 0;
+    barkPulse = 0;
+    phase = 0;
+    airBlend = 0;
+    squash = 0;
+    pitch = 0;
+    tailT = 0;
+    tailLift = 0.7;
+    planarSpeed = 0;
+    headRecentered = false;
+    ridingSheep = null;
+    jumpTarget = null;
+    departingSheep = null;
+    slidingOff = false;
+    stepOffLeft = 0;
+    rideOrigin.set(0, 0, 0);
+    rideYaw = 0;
+    for (const { step } of legs) step.mode = 'reset';
+    if (root) {
+      root.position.y = 0;
+      root.scale.set(1, 1, 1);
+      root.rotation.x = 0;
+    }
+    if (head) {
+      head.rotation.set(0, 0, 0);
+      head.position.z = HEAD_Z;
+    }
+    if (tail) tail.rotation.set(tailLift, 0, 0);
+  }
+
   return {
     group,
     velocity,
     syncRide,
+    reset,
 
-    update(dt) {
-      const { input, events } = context;
+    update(dt, intent = readIntent(context)) {
+      const { events } = context;
       const p = group.position;
       const wasOnGround = onGround;
       const priorGround = heightAt(p.x, p.z);
@@ -223,13 +276,13 @@ export async function createDog(context) {
       }
 
       // 移动方向相对相机偏航
-      const camYaw = context.dogCamera ? context.dogCamera.yaw : 0;
+      const { camYaw } = intent;
       const sinC = Math.sin(camYaw);
       const cosC = Math.cos(camYaw);
-      const mx = input.move.x;
-      const my = input.move.y;
+      const mx = intent.moveX;
+      const my = intent.moveY;
       const moving = mx * mx + my * my > 0.01;
-      const sprinting = moving && input.sprint;
+      const sprinting = moving && intent.sprint;
       const topSpeed = ridingSheep ? BACK_SPEED : sprinting ? MOVE.sprint : MOVE.walk;
       const wantX = (mx * cosC - my * sinC) * topSpeed;
       const wantZ = (-mx * sinC - my * cosC) * topSpeed;
@@ -253,7 +306,7 @@ export async function createDog(context) {
 
       // 跳跃：coyote + 输入缓冲
       coyoteLeft = onGround ? MOVE.coyote : Math.max(0, coyoteLeft - dt);
-      bufferLeft = input.pressed('jump') ? MOVE.jumpBuffer : Math.max(0, bufferLeft - dt);
+      bufferLeft = intent.jump ? MOVE.jumpBuffer : Math.max(0, bufferLeft - dt);
       if (bufferLeft > 0 && coyoteLeft > 0) {
         jumpTarget = onGround && !ridingSheep && desiredSpeed > 0
           ? findAimedSheepBack(context, p, wantX / desiredSpeed, wantZ / desiredSpeed, planarSpeed)
@@ -376,7 +429,7 @@ export async function createDog(context) {
 
       // 吠叫
       barkLeft -= dt;
-      if (input.down('bark') && barkLeft <= 0) {
+      if (intent.bark && barkLeft <= 0) {
         barkLeft = MOVE.barkCooldown;
         barkPulse = 1;
         events.emit('dog:bark', { pos: p.clone() });
@@ -430,7 +483,7 @@ export async function createDog(context) {
       barkPulse = damp(barkPulse, 0, 9, dt);
       if (head) {
         // 获取相机俯仰角
-        const camPitch = context.dogCamera ? context.dogCamera.pitch : 0;
+        const camPitch = intent.camPitch;
         
         // 头部俯仰：跟随相机俯仰 + 身体俯仰 + 吠叫
         const headPitchTarget = camPitch * 0.5 + pitch * 0.3;

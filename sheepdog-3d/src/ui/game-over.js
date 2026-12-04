@@ -46,5 +46,10 @@ export function createGameOverUI(context) {
     overlay.showModal();
   });
 
+  context.events.on('game:reset', () => {
+    if (overlay.open) overlay.close();
+    context.input.setEnabled(true);
+  });
+
   return { overlay };
 }

@@ -3,6 +3,7 @@ import { clamp } from '../core/math.js';
 import { FIELD_BOUNDS } from '../world/field.js';
 import { triggerBarkJump } from './sheep-animation.js';
 import { bodyReach } from './animal-contact.js';
+import { getDogs } from './dogs.js';
 import { barrierPathAllows, groundBarrierFilter, worldBarriers } from '../world/barrier-contact.js';
 
 const YIELD_DIST  = 8;
@@ -233,10 +234,19 @@ function steerAroundProps(sheep, context) {
 
 export function updateSheepAI(sheep, context, dt, gatePressure = false, waitAtGate = false) {
   if (dt <= 0) return;
-  const { dog } = context;
   const { position, velocity } = sheep;
-  const carryingDog = dog.ridingSheep === sheep;
-  const distToDog = carryingDog ? Infinity : position.distanceTo(dog.position);
+  const dogs = getDogs(context);
+  const carryingDog = dogs.some(candidate => candidate.ridingSheep === sheep);
+  let dog = null;
+  let distToDog = Infinity;
+  for (const candidate of dogs) {
+    if (candidate.ridingSheep === sheep) continue;
+    const distance = position.distanceTo(candidate.position);
+    if (distance < distToDog) {
+      dog = candidate;
+      distToDog = distance;
+    }
+  }
 
   if (sheep.state === 'flee') {
     sheep.fleeTimer -= dt;
@@ -253,7 +263,8 @@ export function updateSheepAI(sheep, context, dt, gatePressure = false, waitAtGa
       const heading = sheep.model.rotation.y;
       velocity.set(Math.sin(heading) * speed, 0, Math.cos(heading) * speed);
     } else {
-      velocity.subVectors(position, dog.position).normalize().multiplyScalar(speed);
+      if (dog) velocity.subVectors(position, dog.position).normalize().multiplyScalar(speed);
+      else velocity.set(0, 0, 0);
       if (gatePressure && distToDog > YIELD_DIST) {
         const [x, z] = context.pen.forward;
         velocity.set(x * speed, 0, z * speed);

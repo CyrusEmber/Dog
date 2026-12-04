@@ -1,6 +1,7 @@
 import { FIELD_BOUNDS } from '../world/field.js';
 import { lerp } from '../core/math.js';
 import { barrierAllows, bodyReach, contact, groundBarrierFilter, limitBarrierTurn, overlapsProp, propBarrierShape, resolveBarrierMotion, worldBarriers } from '../world/barrier-contact.js';
+import { getDogs } from './dogs.js';
 export { bodyReach } from '../world/barrier-contact.js';
 
 const DOG_FOOTPRINT = { side: 0.29, front: 0.62, back: 0.62 };
@@ -328,7 +329,10 @@ export function limitGateSheepTurn(context, sheep, oldYaw, nextYaw) {
 }
 
 export function keepSheepClearOfDog(context, sheep, start, dt) {
-  const { dog } = context;
+  for (const dog of getDogs(context)) keepSheepClearOfOneDog(context, sheep, start, dt, dog);
+}
+
+function keepSheepClearOfOneDog(context, sheep, start, dt, dog) {
   if (dog?.feetY === undefined || dog.ridingSheep === sheep || dog.feetY >= sheepBackHeight(sheep) - EPSILON ||
       dog.feetY + DOG_HEIGHT <= sheep.position.y || !(dt > 0)) return;
   const dx = sheep.position.x - start.x;
@@ -436,8 +440,8 @@ export function clearObstacleSpawns(context) {
     }
     return false;
   }
-  if (context.dog?.feetY !== undefined) {
-    move(context.dog.position, context.dog.position.y - context.dog.feetY, DOG_FOOTPRINT, context.dog.yaw, DOG_HEIGHT);
+  for (const dog of getDogs(context)) {
+    if (dog.feetY !== undefined) move(dog.position, dog.position.y - dog.feetY, DOG_FOOTPRINT, dog.yaw, DOG_HEIGHT);
   }
   for (const sheep of context.sheep?.list ?? []) {
     const { contactBody, footprint } = sheep.model.userData;

@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { createSheepModel, generateBodyWidth, generateVariant } from './sheep-model.js';
 import { createSheepBehavior, updateSheepAI } from './sheep-ai.js';
-import { initializeSheepAnimation, updateSheepAnimation } from './sheep-animation.js';
+import { initializeSheepAnimation, resetSheepAnimation, updateSheepAnimation } from './sheep-animation.js';
+import { createRandom } from '../core/random.js';
 import { worldBarriers } from '../world/barrier-contact.js';
 import { keepSheepClearOfBarrier, keepSheepClearOfDog, limitGateSheepTurn, limitInsideSheepStep } from './animal-contact.js';
 import { registerMaterial } from '../weather/weather.js';
+import { getDogs } from './dogs.js';
 
 const DEFAULT_SPAWN = [
   { pos: [10, 10], personality: 'normal' },
@@ -54,6 +56,8 @@ export function createSheepManager(context, spawnList) {
       velocity:     new THREE.Vector3(),
       state:        'graze',
       behavior:     createSheepBehavior(behaviorRng),
+      behaviorSeed: behaviorRng.seed,
+      animationSeed: animationRng.seed,
       personality,
       fleeTimer:    0,
       prevPosition: model.position.clone()
@@ -146,9 +150,30 @@ export function createSheepManager(context, spawnList) {
     sheep.velocity.z = dz * fraction / dt;
   }
 
+  function captureSpawn() {
+    for (const sheep of list) sheep.spawnPosition = sheep.position.clone();
+  }
+
+  function reset() {
+    nextParkingSlot = 0;
+    for (const sheep of list) {
+      sheep.position.copy(sheep.spawnPosition);
+      sheep.prevPosition.copy(sheep.spawnPosition);
+      sheep.velocity.set(0, 0, 0);
+      sheep.state = 'graze';
+      sheep.fleeTimer = 0;
+      delete sheep.penRoute;
+      sheep.behavior = createSheepBehavior(createRandom(sheep.behaviorSeed));
+      resetSheepAnimation(sheep);
+      initializeSheepAnimation(sheep, createRandom(sheep.animationSeed), context.terrain);
+    }
+  }
+
   return {
     list,
     spawn,
+    captureSpawn,
+    reset,
     moveContact(sheep, x, z) {
       sheep.prevPosition.copy(sheep.position);
       sheep.position.set(x, context.terrain?.getHeightAt(x, z) ?? sheep.position.y, z);
@@ -161,7 +186,7 @@ export function createSheepManager(context, spawnList) {
     update(dt) {
       if (!(dt > 0)) return;
       const playing = this.active;
-      const pressure = playing ? context.pen?.gatePressure?.(list, context.dog) : null;
+      const pressure = playing ? context.pen?.gatePressure?.(list, getDogs(context)) : null;
       const terrain = context.terrain;
       const barriers = worldBarriers(context);
       const grazing = terrain?.grazing;

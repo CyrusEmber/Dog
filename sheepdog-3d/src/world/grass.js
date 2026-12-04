@@ -5,6 +5,7 @@ import { createGrassMaterial } from '../render/grass-material.js';
 import { registerMaterial } from '../weather/weather.js';
 import { saturate } from '../core/math.js';
 import { FIELD_DEPTH, FIELD_WIDTH } from './field.js';
+import { getDogs } from '../entities/dogs.js';
 
 const CHUNK_SIZE = 5;
 const DETAIL_RANGE = [9, 16];
@@ -132,10 +133,12 @@ export function createGrass(context) {
       for (const { patch, rootBounds, distance } of chunks) {
         patch.visible = rootBounds.distanceToPoint(camera.position) < distance;
       }
-      const { dog, sheep } = context;
+      const { sheep } = context;
       sources.length = 0;
-      const run = saturate(dog.speed / 9);
-      sources.push({ x: dog.position.x, z: dog.position.z, radius: 1.3 + run * 0.5, strength: 0.7 + run * 0.3 });
+      for (const dog of getDogs(context)) {
+        const run = saturate(dog.speed / 9);
+        sources.push({ x: dog.position.x, z: dog.position.z, radius: 1.3 + run * 0.5, strength: 0.7 + run * 0.3 });
+      }
       for (const s of sheep.list) {
         if (s.state === 'penned') continue;
         sources.push({ x: s.position.x, z: s.position.z, radius: 0.68, strength: 0.75 });

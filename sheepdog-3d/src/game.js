@@ -12,6 +12,7 @@ import { initSheepBarkListener } from './entities/sheep-ai.js';
 import { createPen } from './world/pen.js';
 import { keepSpawnInsideStoneWall } from './world/enclosure-layout.js';
 import { createGameFlow } from './game/flow.js';
+import { captureWorldSpawn, resetWorld } from './game/reset.js';
 import { createGameOverUI } from './ui/game-over.js';
 import { createHUD } from './ui/hud.js';
 import { createDebugVisualizers } from './debug/visualizers.js';
@@ -29,6 +30,7 @@ import { createSettings, readSettings } from './ui/settings.js';
 import { createTimeSystem } from './world/time-of-day.js';
 import './ui/hud.css';
 
+export async function bootGame(options = {}) {
 // --- FALLBACKS: noop stubs so single-system failures don't cascade ---
 const FALLBACKS = {
   input:       () => ({ state: {}, move: { x: 0, y: 0 }, look: { dx: 0, dy: 0 }, sprint: false, locked: false, pressed: () => false, down: () => false, update() {}, endFrame() {}, requestLock() {}, setEnabled() {}, destroy() {} }),
@@ -47,12 +49,15 @@ const FALLBACKS = {
 
 // --- params ---
 const params = parseParams();
-const { time: timePreset, ...settings } = readSettings(params);
+const { time: presetTime, ...settings } = readSettings(params);
+const timePreset = options.time ?? presetTime;
 Object.assign(params, settings, { time: timePreset || 'noon' });
+if (options.weather) params.weather = options.weather;
 const urlParams = new URLSearchParams(location.search);
 const preview = urlParams.has('preview') ? loadPreviewLevel() : null;
-const levelData = preview ?? loadLevel(params.level);
-if (!urlParams.has('seed') && Number.isInteger(levelData.seed)) params.seed = levelData.seed;
+const levelData = options.level ?? preview ?? loadLevel(params.level);
+if (options.seed !== undefined) params.seed = options.seed;
+else if (!urlParams.has('seed') && Number.isInteger(levelData.seed)) params.seed = levelData.seed;
 console.log('Params:', params);
 
 // --- context (render needs scene+camera before it can init) ---
@@ -98,7 +103,7 @@ function updateSystem(name, dt) {
 }
 
 // --- boot ---
-(async () => {
+return (async () => {
   await initializeSystem('render',  () => createRenderer(context), true);
   context.renderer = context.render.gl;
 
@@ -115,6 +120,7 @@ function updateSystem(name, dt) {
     }
     return dog;
   });
+  context.dogs = [context.dog];
 
   await initializeSystem('sheep', () => {
     const spawnList = levelData.sheep.map(sheep => ({
@@ -128,6 +134,8 @@ function updateSystem(name, dt) {
   await initializeSystem('pen',         () => createPen(context, levelData.pen));
   await initializeSystem('props',       () => createProps(context, levelData));
   clearObstacleSpawns(context);
+  captureWorldSpawn(context);
+  context.resetWorld = () => resetWorld(context);
   await initializeSystem('weather',     () => createWeatherSystem(context));
   await initializeSystem('timeOfDay',   () => createTimeSystem(context));
   await initializeSystem('grass',       () => createGrass(context));
@@ -246,4 +254,5 @@ function startGameLoop() {
 
   console.log('✅ Game ready — try window.__G or window.__stats()');
   events.emit('game:ready', { params });
+}
 }

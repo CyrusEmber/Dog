@@ -48,16 +48,18 @@ export function createPen(context, config = {}) {
       return z > -8 && z < 3.5 && Math.abs(x) < gap + 2.7;
     },
 
-    gatePressure(flock, dog) {
+    gatePressure(flock, dogs) {
       const pressed = new Set();
-      const [, dogZ] = layout.toLocal(dog.position.x, dog.position.z);
+      const pushers = (Array.isArray(dogs) ? dogs : [dogs]).filter(Boolean).map(dog =>
+        ({ dog, dogZ: layout.toLocal(dog.position.x, dog.position.z)[1] }));
       const order = [];
       for (const sheep of flock) {
-        if (sheep.state === 'penned' || sheep === dog.ridingSheep) continue;
+        if (sheep.state === 'penned' || pushers.some(({ dog }) => dog.ridingSheep === sheep)) continue;
         const [x, z] = layout.toLocal(sheep.position.x, sheep.position.z);
         if (z <= -8 || z >= 0 || Math.abs(x) >= gap + 2.7) continue;
         order.push({ sheep, x, z });
-        if (dogZ < z - 0.5 && (sheep.position.distanceTo(dog.position) <= 8 || sheep.state === 'flee')) {
+        if (pushers.some(({ dog, dogZ }) => dogZ < z - 0.5 &&
+            (sheep.position.distanceTo(dog.position) <= 8 || sheep.state === 'flee'))) {
           pressed.add(sheep);
         }
       }
