@@ -12,6 +12,7 @@ function createRandom(seed = 1337) {
   rng.pick = (arr) => arr[Math.floor(rng() * arr.length)];
   rng.sign = () => (rng() < 0.5 ? -1 : 1);
   rng.fork = () => createRandom(Math.floor(rng() * 4294967296));
+  rng.seed = seed >>> 0;
   return rng;
 }
 

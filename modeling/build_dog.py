@@ -68,7 +68,7 @@ def build():
     head = part('Head', root, (0, -0.60, 0.20), box((0, -0.17, 0), (0.50, 0.56, 0.50)), ['dark', 'cream'])
     for side, n in ((1, 'L'), (-1, 'R')):
         part('Ear_' + n, head, (side * 0.18, 0.04, 0.18), box((0, 0, 0.12), (0.12, 0.08, 0.24)), ['dark', 'pink'])
-    empty('Socket_Mouth', head, (0, -0.34, -0.13))
+    empty('Socket_Mouth', head, (0, -0.279, -0.055))
     part('Tail', root, (0, 0.56, 0.10), box((0, 0.22, 0), (0.12, 0.45, 0.12)), ['dark', 'cream'])
     empty('Socket_Neck', root, (0, -0.40, 0.08))
     for fb, y in (('F', -0.30), ('B', 0.30)):

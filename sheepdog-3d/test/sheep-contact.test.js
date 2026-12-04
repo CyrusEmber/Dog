@@ -104,6 +104,28 @@ test('a recovering sheep slows and makes a grazing sheep step in the meadow and 
   }
 });
 
+test('a recovering sheep slows after a single push once the other sheep moves away', () => {
+  const [dt] = FRAME_STEPS;
+  const game = createGame([[0, -16], [0, -18]]);
+  const [front, rear] = game.sheep.list;
+  placeBeside(rear, front, 0, -1, 0.02);
+  front.state = rear.state = 'recover';
+  front.velocity.z = 0.5;
+  rear.velocity.z = 7;
+  game.sheep.update(dt);
+
+  let previousSpeed = front.velocity.z;
+  assert(previousSpeed > 1, 'the rear sheep did not impart a push');
+  rear.position.z = -35;
+  advance(game, dt, 0.5, () => {
+    assert(front.velocity.z >= -1e-8, 'the recovering sheep reversed after the push');
+    assert(front.velocity.z <= previousSpeed + 1e-8,
+      `speed rose from ${previousSpeed.toFixed(3)} to ${front.velocity.z.toFixed(3)} m/s after contact ended`);
+    previousSpeed = front.velocity.z;
+  });
+  assert(front.velocity.length() < 0.01, 'the recovering sheep did not stop');
+});
+
 test('three sheep driven abreast converge at the gate and are counted once each', () => {
   for (const dt of FRAME_STEPS) {
     const game = createGame([[-1.65, -4], [0, -4], [1.65, -4]]);

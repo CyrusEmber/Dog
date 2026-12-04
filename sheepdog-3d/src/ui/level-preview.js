@@ -1,15 +1,9 @@
 import { clamp } from '../core/math.js';
 import { createPenLayout } from '../world/enclosure-layout.js';
-import { FIELD_BOUNDS, FIELD_DEPTH, FIELD_WIDTH } from '../world/field.js';
+import { FIELD_WIDTH, getFieldBounds } from '../world/field.js';
 
 const WIDTH = 376;
 const HEIGHT = 200;
-
-function project(x, z) {
-  const depth = clamp((z - FIELD_BOUNDS.minZ) / FIELD_DEPTH, 0, 1);
-  const scale = .6 + depth * .65;
-  return [WIDTH * (.5 + clamp(x / FIELD_WIDTH, -.5, .5) * scale * .8), HEIGHT * (.23 + depth * .7), scale];
-}
 
 function ellipse(ctx, x, y, rx, ry, color) {
   ctx.fillStyle = color;
@@ -41,15 +35,14 @@ function paintField(ctx) {
   }
 }
 
-function paintPen(ctx, pen, sheepCount) {
-  const { segments, posts } = createPenLayout({ ...pen, rotation: pen.rotation % 360 }, FIELD_BOUNDS, sheepCount);
+function paintPen(ctx, { segments, posts }, project, symbolScale) {
   ctx.lineCap = 'round';
   for (const segment of segments) {
     const [x1, y1, s1] = project(segment.x1, segment.z1);
     const [x2, y2, s2] = project(segment.x2, segment.z2);
     for (const height of [2, 5]) {
       ctx.strokeStyle = height === 5 ? '#c29862' : '#8d6a46';
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.8 * symbolScale;
       ctx.beginPath();
       ctx.moveTo(x1, y1 - height * s1);
       ctx.lineTo(x2, y2 - height * s2);
@@ -105,8 +98,20 @@ export function createLevelPreview(level) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
+  const bounds = getFieldBounds(level);
+  const fieldWidth = bounds.maxX - bounds.minX;
+  const fieldDepth = bounds.maxZ - bounds.minZ;
+  const symbolScale = Math.max(.45, FIELD_WIDTH / fieldWidth);
+  function project(x, z) {
+    const depth = clamp((z - bounds.minZ) / fieldDepth, 0, 1);
+    const scale = .6 + depth * .65;
+    const side = clamp((x - bounds.minX) / fieldWidth - .5, -.5, .5);
+    return [WIDTH * (.5 + side * scale * .8), HEIGHT * (.23 + depth * .7), scale * symbolScale];
+  }
+
   paintField(ctx);
-  paintPen(ctx, level.pen, level.sheep.length);
+  const pen = { ...level.pen, rotation: level.pen.rotation % 360 };
+  paintPen(ctx, createPenLayout(pen, bounds, level.sheep.length), project, symbolScale);
   const markers = [
     ...mapMarkers(level.sheep, 150, 'sheep'),
     ...mapMarkers(level.props ?? [], 60, 'prop'),

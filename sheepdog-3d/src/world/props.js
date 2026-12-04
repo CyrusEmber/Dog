@@ -4,6 +4,7 @@ import { createWeatherMaterial } from '../render/base-material.js';
 import { createToonMaterial } from '../render/toon-material.js';
 import { registerMaterial } from '../weather/weather.js';
 import { createStoneWallLayout } from './enclosure-layout.js';
+import { FIELD_BOUNDS } from './field.js';
 import { renderStoneWall } from './enclosure-visuals.js';
 import { styleStoneMaterial } from './obstacle-models.js';
 import { defaultProps, getPropCollider, getPropGroundFootprint, makePropParts, placeGeometry } from './prop-layout.js';
@@ -48,7 +49,12 @@ export function createProps(context, level = {}) {
     const a = (i / 9) * Math.PI * 2 + rng.range(-0.15, 0.15);
     const d = rng.range(72, 90);
     const r = rng.range(20, 32);
-    parts.hill.push(placeGeometry(ball, [Math.cos(a) * d, -r * 0.55, Math.sin(a) * d * 0.8], [r, r * 0.6, r]));
+    const dx = Math.cos(a);
+    const dz = Math.sin(a) * 0.8;
+    const { maxX, maxZ } = terrain.bounds;
+    const edge = Math.max(Math.abs(dx) / (maxX + r), Math.abs(dz) / (maxZ + r));
+    const distance = maxX > FIELD_BOUNDS.maxX ? Math.max(d, 1 / edge + d - 72) : d;
+    parts.hill.push(placeGeometry(ball, [dx * distance, -r * 0.55, dz * distance], [r, r * 0.6, r]));
   }
 
   const mats = {

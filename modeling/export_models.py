@@ -5,7 +5,7 @@ import bpy
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(os.path.dirname(HERE), 'sheepdog-3d', 'public', 'models')
+OUT = os.path.join(os.path.dirname(HERE), 'sheepdog-3d', 'src', 'assets', 'models')
 # accessories: root object name -> glb name
 ACCESSORIES = {'Scarf': 'scarf_red', 'Stick': 'stick', 'Bone': 'bone', 'Ball': 'ball'}
 

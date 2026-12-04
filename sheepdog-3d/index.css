@@ -2,31 +2,22 @@ body { margin: 0; overflow: hidden; font-family: monospace; background: #000; }
 canvas { display: block; }
 
 .bark-cue {
-  position: fixed;
+  position: absolute;
   top: 0;
   left: 0;
-  width: 54px;
-  height: 42px;
+  width: clamp(39px, 7.6vmin, 68px);
   pointer-events: none;
-  filter: drop-shadow(0 1px 1px #342a1b) drop-shadow(0 0 1px #342a1b);
+  transform-origin: left center;
 }
 
-.bark-cue, .bark-cue::before, .bark-cue::after {
-  box-sizing: border-box;
-  border: 3px solid #fff5cd;
-  border-top-color: transparent;
-  border-bottom-color: transparent;
-  border-radius: 50%;
-}
-
-.bark-cue::before, .bark-cue::after {
-  content: '';
-  position: absolute;
-  inset: 3px 5px;
-}
-
-.bark-cue::after {
-  inset: 8px 12px;
+.bark-cue svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  fill: #ffcf62;
+  stroke: #432b1c;
+  stroke-width: 1.9;
+  stroke-linejoin: round;
 }
 
 #start-menu {

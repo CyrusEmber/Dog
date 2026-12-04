@@ -1,11 +1,17 @@
 import { FIELD_BOUNDS } from '../world/field.js';
 import { lerp } from '../core/math.js';
 import { barrierAllows, bodyReach, contact, groundBarrierFilter, limitBarrierTurn, overlapsProp, propBarrierShape, resolveBarrierMotion, worldBarriers } from '../world/barrier-contact.js';
+import { getDogs } from './dogs.js';
 export { bodyReach } from '../world/barrier-contact.js';
 
 const DOG_FOOTPRINT = { side: 0.29, front: 0.62, back: 0.62 };
 const DOG_HEIGHT = 1.14;
 const CONTACT_STEP = 0.10;
+const TURN_ROOM_RADIUS = Math.max(DOG_FOOTPRINT.side, DOG_FOOTPRINT.front, DOG_FOOTPRINT.back) + CONTACT_STEP;
+const TURN_ROOM = { side: TURN_ROOM_RADIUS, front: TURN_ROOM_RADIUS, back: TURN_ROOM_RADIUS };
+// A live flock can give the dog a little room to move while still blocking most of its input.
+const BACK_OUT_BLOCKED_RATIO = 0.35;
+const BACK_OUT_GAIN_RATIO = 0.15;
 const PUSH_SPEED = 2;
 const SLIDE_SPEED = 4;
 const PROP_STEP_HEIGHT = 0.12;
@@ -185,11 +191,12 @@ export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, he
 
   const x = velocity.x * dt;
   const z = velocity.z * dt;
+  const distance = Math.hypot(x, z);
+  const steps = Math.max(1, Math.ceil(distance / CONTACT_STEP));
+  const stepDistance = distance / steps;
   const turn = Math.atan2(Math.sin(targetYaw - yaw), Math.cos(targetYaw - yaw));
-  const steps = Math.max(1, Math.ceil(Math.hypot(x, z) / CONTACT_STEP));
-  const turnSteps = Math.ceil(Math.abs(turn) * DOG_FOOTPRINT.front / (steps * CONTACT_STEP));
-  const turnIncrement = turnSteps ? turn / (steps * turnSteps) : 0;
   const heightAt = (px, pz) => context.terrain?.getHeightAt(px, pz) ?? 0;
+  const canBackOut = onGround && !riding && turn !== 0 && distance > EPSILON;
   const descending = !onGround && nextY <= position.y;
   const previousFeet = position.y - height;
   const clearsHeight = (sheep, feet) => {
@@ -197,41 +204,50 @@ export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, he
     return sheep === riding || feet >= top - EPSILON || feet + DOG_HEIGHT <= sheep.position.y ||
       (descending && previousFeet >= top - EPSILON);
   };
-  let pushedLeft = PUSH_SPEED * dt;
-  let heading = yaw;
-  for (let step = 1; step <= steps; step++) {
+  const feetAt = (px, pz, amount) => {
+    if (riding) return previousFeet;
+    const ground = heightAt(px, pz);
+    if (onGround) return support ? Math.max(previousFeet, ground) : ground;
+    return Math.max(ground, lerp(position.y, nextY, amount) - height);
+  };
+  const solveStep = (from, heading, desiredHeading, at, pushedLeft) => {
     let dx = x / steps;
     let dz = z / steps;
     let plannedPush;
-    const feetAt = (px, pz) => {
-      if (riding) return previousFeet;
-      const ground = heightAt(px, pz);
-      if (onGround) return support ? Math.max(previousFeet, ground) : ground;
-      return Math.max(ground, lerp(position.y, nextY, step / steps) - height);
-    };
-    const verticalAt = bodyYaw => (prop, px, pz) => {
-      const feet = feetAt(px, pz);
+    let turnBlockers;
+    const vertical = (prop, px, pz) => {
+      const feet = feetAt(px, pz, at);
       if (feet + DOG_HEIGHT <= prop.bottom + EPSILON || feet >= prop.top - EPSILON ||
           (descending && previousFeet >= prop.top - EPSILON)) return false;
       const slice = propBarrierShape(prop, feet, feet + DOG_HEIGHT);
       if (onGround && prop !== support) return slice;
-      const top = localPropRoof(prop, px, pz, bodyYaw);
+      const top = localPropRoof(prop, px, pz, desiredHeading);
       if (prop === support) return top > feet + PROP_STEP_HEIGHT ? slice : false;
       return Math.max(feet, descending ? previousFeet : feet) < (top ?? prop.top) - EPSILON ? slice : false;
     };
-    // 先按当前朝向走完可行的步幅，再在落脚点转身。转不过去时仍能侧移或斜退。
-    const vertical = verticalAt(heading);
-    const wallPosition = resolveBarrierMotion(barriers, position.x, position.z, dx, dz,
-      DOG_FOOTPRINT, heading, heading, vertical);
-    dx = wallPosition.x - position.x;
-    dz = wallPosition.z - position.z;
-    let contactFeet = feetAt(wallPosition.x, wallPosition.z);
+    const leavingBarrier = !context.props?.colliders?.length && canBackOut && desiredHeading !== heading && barriers?.length &&
+      !barrierAllows(barriers, from.x, from.z, from.x, from.z, TURN_ROOM, heading, heading, vertical) &&
+      barrierAllows(barriers, from.x, from.z, from.x + dx, from.z + dz, TURN_ROOM, heading, heading, vertical);
+    if (context.props?.colliders?.length || leavingBarrier) {
+      desiredHeading = limitBarrierTurn(barriers, from, DOG_FOOTPRINT, heading, desiredHeading, vertical);
+    }
+    const wallPosition = resolveBarrierMotion(barriers, from.x, from.z, dx, dz,
+      DOG_FOOTPRINT, desiredHeading, heading, vertical);
+    dx = wallPosition.x - from.x;
+    dz = wallPosition.z - from.z;
     for (const sheep of flock) {
-      if (clearsHeight(sheep, contactFeet) ||
-          canPassSheep(sheep, position, heading, position.x + dx, position.z + dz, heading)) continue;
-      const toX = sheep.position.x - position.x;
-      const toZ = sheep.position.z - position.z;
-      const { gap, nx, nz } = contact(DOG_FOOTPRINT, heading, sheep.model.userData.contactBody,
+      if (clearsHeight(sheep, feetAt(from.x + dx, from.z + dz, at)) ||
+          canPassSheep(sheep, from, heading, from.x + dx, from.z + dz, desiredHeading)) continue;
+      const toX = sheep.position.x - from.x;
+      const toZ = sheep.position.z - from.z;
+      const ahead = toX * Math.sin(heading) + toZ * Math.cos(heading) > 0;
+      // Beside a sheep, defer the turn only if the input leads more away from it than across it.
+      const movingOut = -(toX * x + toZ * z) >= Math.abs(toX * z - toZ * x) - EPSILON;
+      if (canBackOut && desiredHeading !== heading && (ahead || movingOut) &&
+          dogBodyContact(sheep, from, heading).gap <= CONTACT_STEP) {
+        (turnBlockers ??= []).push(sheep);
+      }
+      const { gap, nx, nz } = contact(DOG_FOOTPRINT, desiredHeading, sheep.model.userData.contactBody,
         sheep.model.rotation.y, toX, toZ);
       const inward = dx * nx + dz * nz;
       const room = Math.max(0, gap);
@@ -247,53 +263,81 @@ export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, he
           plannedPush = { sheep, nx, nz, room, distance: pushed };
         }
       }
-      if (blocked > pushed) {
-        dx -= (blocked - pushed) * nx;
-        dz -= (blocked - pushed) * nz;
-        contactFeet = feetAt(position.x + dx, position.z + dz);
-      }
+      dx -= (blocked - pushed) * nx;
+      dz -= (blocked - pushed) * nz;
     }
 
-    // 同时接触多只羊时，最终步幅也必须给其他羊留出空间。
+    // 多只羊同时挡住时，用最后一轮检查限制位置和朝向，避免切向滑进另一只。
     const pushForMotion = amount => {
       if (!plannedPush) return 0;
       const { nx, nz, room, distance } = plannedPush;
       return Math.min(distance, Math.max(0, (dx * nx + dz * nz) * amount - room));
     };
     const fraction = freeFraction(amount => {
-      const px = position.x + dx * amount;
-      const pz = position.z + dz * amount;
-      if (!barrierAllows(barriers, position.x, position.z, px, pz, DOG_FOOTPRINT, heading, heading, vertical)) return false;
-      const feet = feetAt(px, pz);
+      const px = from.x + dx * amount;
+      const pz = from.z + dz * amount;
+      const nextHeading = lerp(heading, desiredHeading, amount);
+      if (!barrierAllows(barriers, from.x, from.z, px, pz, DOG_FOOTPRINT, nextHeading, heading, vertical)) return false;
+      const feet = feetAt(px, pz, at);
       const push = pushForMotion(amount);
       return flock.every(sheep => {
         if (clearsHeight(sheep, feet)) return true;
-        if (sheep === plannedPush?.sheep) return canPassSheep(sheep, position, heading, px, pz,
-          heading, plannedPush.nx * push, plannedPush.nz * push);
-        return canPassSheep(sheep, position, heading, px, pz, heading);
+        if (sheep === plannedPush?.sheep) return canPassSheep(sheep, from, heading, px, pz,
+          nextHeading, plannedPush.nx * push, plannedPush.nz * push);
+        return canPassSheep(sheep, from, heading, px, pz, nextHeading);
       });
     });
-    position.x += dx * fraction;
-    position.z += dz * fraction;
-    const push = pushForMotion(fraction);
+    return { dx: dx * fraction, dz: dz * fraction, heading: lerp(heading, desiredHeading, fraction),
+      turnBlockers, plannedPush, push: pushForMotion(fraction) };
+  };
+  const tryRetreat = () => {
+    const retreat = { x: startX, z: startZ };
+    const vertical = (prop, px, pz) => {
+      const feet = feetAt(px, pz, 1);
+      return propBarrierShape(prop, feet, feet + DOG_HEIGHT);
+    };
+    // Keep movement and turning coupled next to a gate, wall or prop that needs both for passage.
+    const hasTurnRoom = () => barrierAllows(barriers, retreat.x, retreat.z, retreat.x, retreat.z, TURN_ROOM, yaw, yaw, vertical);
+    if (!hasTurnRoom()) return null;
+    for (let step = 1; step <= steps; step++) {
+      const slide = solveStep(retreat, yaw, yaw, step / steps, 0);
+      retreat.x += slide.dx;
+      retreat.z += slide.dz;
+      if (!hasTurnRoom()) return null;
+    }
+    return retreat;
+  };
+
+  const pushBudget = PUSH_SPEED * dt;
+  let pushedLeft = pushBudget;
+  let heading = yaw;
+  for (let step = 1; step <= steps; step++) {
+    const combined = solveStep(position, heading, yaw + turn * step / steps, step / steps, pushedLeft);
+    if (combined.turnBlockers && pushedLeft === pushBudget &&
+        (combined.dx * x + combined.dz * z) / distance <= stepDistance * BACK_OUT_BLOCKED_RATIO) {
+      const retreat = tryRetreat();
+      if (retreat) {
+        const progress = ((retreat.x - position.x - combined.dx) * x +
+          (retreat.z - position.z - combined.dz) * z) / distance;
+        // Compare against the progress the combined route could still make this frame.
+        if (progress > (steps - step + BACK_OUT_GAIN_RATIO) * stepDistance + EPSILON &&
+            combined.turnBlockers.some(({ position: sheep }) =>
+              movingApart(sheep.x - startX, sheep.z - startZ, sheep.x - retreat.x, sheep.z - retreat.z))) {
+          position.x = retreat.x;
+          position.z = retreat.z;
+          heading = yaw;
+          break;
+        }
+      }
+    }
+    position.x += combined.dx;
+    position.z += combined.dz;
+    heading = combined.heading;
+    const { push, plannedPush } = combined;
     if (push > EPSILON) {
       const { sheep, nx, nz } = plannedPush;
       context.sheep.moveContact(sheep, sheep.position.x + nx * push, sheep.position.z + nz * push);
       pushedLeft -= push;
-    }
-    if (turnSteps) {
-      const { x: px, z: pz } = position;
-      const feet = feetAt(px, pz);
-      const canTurn = amount => {
-        const nextHeading = heading + turnIncrement * amount;
-        return barrierAllows(barriers, px, pz, px, pz, DOG_FOOTPRINT, nextHeading, heading, verticalAt(nextHeading)) &&
-          flock.every(sheep => clearsHeight(sheep, feet) || canPassSheep(sheep, position, heading, px, pz, nextHeading));
-      };
-      for (let i = 0; i < turnSteps; i++) {
-        const available = freeFraction(canTurn);
-        heading += turnIncrement * available;
-        if (available < 1) break;
-      }
     }
   }
   velocity.x = (position.x - startX) / dt;
@@ -343,21 +387,25 @@ export function clipSheepStep(context, barriers, sheep, dx, dz) {
     dx = moved.x - start.x;
     dz = moved.z - start.z;
   }
-  const { dog } = context;
-  if ((!dx && !dz) || dog?.feetY === undefined || dog.ridingSheep === sheep ||
-      dog.feetY >= sheepBackHeight(sheep) - EPSILON || dog.feetY + DOG_HEIGHT <= start.y) return { dx, dz };
-  const priorX = dog.position.x - start.x;
-  const priorZ = dog.position.z - start.z;
   const reach = Math.max(contactBody.side, contactBody.front, contactBody.back) + DOG_FOOTPRINT.front;
-  if (Math.abs(priorX) > reach + Math.abs(dx) || Math.abs(priorZ) > reach + Math.abs(dz)) return { dx, dz };
-  const priorGap = contact(contactBody, heading, DOG_FOOTPRINT, dog.yaw, priorX, priorZ).gap;
-  const fraction = freeFraction(amount => {
-    const nx = priorX - dx * amount;
-    const nz = priorZ - dz * amount;
-    const gap = contact(contactBody, heading, DOG_FOOTPRINT, dog.yaw, nx, nz).gap;
-    return gap >= -EPSILON || (priorGap < 0 && gap >= priorGap && movingApart(priorX, priorZ, nx, nz));
-  });
-  return { dx: dx * fraction, dz: dz * fraction };
+  for (const dog of getDogs(context)) {
+    if (!dx && !dz) break;
+    if (dog.feetY === undefined || dog.ridingSheep === sheep ||
+        dog.feetY >= sheepBackHeight(sheep) - EPSILON || dog.feetY + DOG_HEIGHT <= start.y) continue;
+    const priorX = dog.position.x - start.x;
+    const priorZ = dog.position.z - start.z;
+    if (Math.abs(priorX) > reach + Math.abs(dx) || Math.abs(priorZ) > reach + Math.abs(dz)) continue;
+    const priorGap = contact(contactBody, heading, DOG_FOOTPRINT, dog.yaw, priorX, priorZ).gap;
+    const fraction = freeFraction(amount => {
+      const nx = priorX - dx * amount;
+      const nz = priorZ - dz * amount;
+      const gap = contact(contactBody, heading, DOG_FOOTPRINT, dog.yaw, nx, nz).gap;
+      return gap >= -EPSILON || (priorGap < 0 && gap >= priorGap && movingApart(priorX, priorZ, nx, nz));
+    });
+    dx *= fraction;
+    dz *= fraction;
+  }
+  return { dx, dz };
 }
 
 function localPropRoof(prop, x, z, yaw) {
@@ -440,8 +488,8 @@ export function clearObstacleSpawns(context) {
     }
     return false;
   }
-  if (context.dog?.feetY !== undefined) {
-    move(context.dog.position, context.dog.position.y - context.dog.feetY, DOG_FOOTPRINT, context.dog.yaw, DOG_HEIGHT);
+  for (const dog of getDogs(context)) {
+    if (dog.feetY !== undefined) move(dog.position, dog.position.y - dog.feetY, DOG_FOOTPRINT, dog.yaw, DOG_HEIGHT);
   }
   for (const sheep of context.sheep?.list ?? []) {
     const { contactBody, footprint } = sheep.model.userData;

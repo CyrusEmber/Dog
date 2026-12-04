@@ -22,15 +22,10 @@ import { createNoiseTexture, Hy, Vy } from './sky.js';
 import { fitDirectionalShadows, installSoftShadows } from './shadows.js';
 import { createPostprocessing } from './saltline-post.js';
 import { createOutlinePass } from './outline-pass.js';
-
-// 场地范围（米），用于太阳阴影视锥
-const FIELD_MIN = new Vector3(-48, -1, -40);
-const FIELD_MAX = new Vector3(48, 8, 40);
-const CASTER_MIN = new Vector3(-48, -1, -70);
-const CASTER_MAX = new Vector3(48, 24, 40);
+import { FIELD_BOUNDS } from '../world/field.js';
 
 export function createRenderer(context) {
-  const { scene, camera, params } = context;
+  const { scene, camera, params, fieldBounds = FIELD_BOUNDS } = context;
 
   const gl = new WebGLRenderer({
     antialias: false,
@@ -70,7 +65,10 @@ export function createRenderer(context) {
   const sun = new DirectionalLight(SUN_LIGHT.color, SUN_LIGHT.intensity);
   sun.name = 'sun';
   sun.castShadow = true;
-  const frustum = fitDirectionalShadows(sun, FIELD_MIN, FIELD_MAX, CASTER_MIN, CASTER_MAX);
+  const { minX, minZ, maxX, maxZ } = fieldBounds;
+  const frustum = fitDirectionalShadows(sun,
+    new Vector3(minX, -1, minZ - 9), new Vector3(maxX, 8, maxZ + 9),
+    new Vector3(minX, -1, minZ - 39), new Vector3(maxX, 24, maxZ + 9));
   const shadowSize = () => Math.min(context.quality.shadow || 2048, gl.capabilities.maxTextureSize);
   sun.shadow.mapSize.set(shadowSize(), shadowSize());
   sun.shadow.bias = -12e-5;

@@ -1,49 +1,55 @@
-# Run: blender.exe -b modeling/dog.blend -P modeling/refine_tail.py
-# Replaces only the Tail mesh data. Object, origin, parent and material slots stay.
-# Every piece is a convex hull of joint-local points (Tail local, +Y = backward, +Z = up, +X = L).
-import bpy
-import bmesh
-from mathutils import Vector
+# blender -b modeling/dog.blend -P modeling/refine_tail.py
+import math
+import sys
+from pathlib import Path
 
-me = bpy.data.objects['Tail'].data
-mats = {m.name: i for i, m in enumerate(me.materials) if m}
-bm = bmesh.new()
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from refine_mesh import Mesh, save
 
-
-def piece(pts, mat, mirror=False):
-    mi = mats[mat]
-    for sx in ((1, -1) if mirror else (1,)):
-        vs = [bm.verts.new((x * sx, y, z)) for x, y, z in pts]
-        c = sum((v.co for v in vs), Vector()) / len(vs)
-        for f in [g for g in bmesh.ops.convex_hull(bm, input=vs)['geom'] if isinstance(g, bmesh.types.BMFace)]:
-            f.material_index = mi
-            f.normal_update()
-            if (f.calc_center_median() - c).dot(f.normal) < 0:
-                f.normal_flip()
-
-
-# SECTION: base and mid (dark, flaring and rising)
-piece([(-0.06, 0.00, -0.06), (0.06, 0.00, -0.06), (-0.06, 0.00, 0.07), (0.06, 0.00, 0.07),
-       (-0.12, 0.18, -0.06), (0.12, 0.18, -0.06), (-0.11, 0.18, 0.12), (0.11, 0.18, 0.12)], 'dark')
-piece([(-0.12, 0.18, -0.06), (0.12, 0.18, -0.06), (-0.11, 0.18, 0.12), (0.11, 0.18, 0.12),
-       (-0.13, 0.42, 0.02), (0.13, 0.42, 0.02), (-0.10, 0.42, 0.22), (0.10, 0.42, 0.22)], 'dark')
-
-# SECTION: side fur (mirrored dark wedges)
-piece([(0.10, 0.14, 0.00), (0.10, 0.30, -0.06), (0.10, 0.34, 0.14), (0.22, 0.24, -0.04), (0.20, 0.40, 0.06), (0.16, 0.36, 0.20)], 'dark', True)
-
-# SECTION: tip and underside (cream)
-piece([(-0.10, 0.40, 0.02), (0.10, 0.40, 0.02), (-0.09, 0.40, 0.22), (0.09, 0.40, 0.22),
-       (0.00, 0.62, 0.34), (0.00, 0.60, 0.10), (-0.05, 0.54, 0.06), (0.05, 0.54, 0.06)], 'cream')
-piece([(-0.05, 0.20, -0.07), (0.05, 0.20, -0.07), (-0.08, 0.44, -0.04), (0.08, 0.44, -0.04), (0.00, 0.52, -0.10)], 'cream')
-
-
-# SECTION: main
-bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
-me.clear_geometry()
-bm.to_mesh(me)
-bm.free()
-for p in me.polygons:
-    p.use_smooth = False
-me.update()
-print('tail tris', sum(len(p.vertices) - 2 for p in me.polygons))
-bpy.ops.wm.save_mainfile()
+tail = Mesh('Tail')
+# Extend from the rump into a full, fluffy brush, then sweep upward to a sharp ivory tip.
+# Each station is a transverse slice (x, y, z, half-width, half-height).
+sections = [
+    (0, -.155, -.055, .085, .085),
+    (0, -.055, -.095, .148, .145),
+    (0,  .055, -.165, .212, .206),
+    (0,  .165, -.228, .240, .228),
+    (0,  .265, -.240, .210, .192),
+    (0,  .345, -.200, .142, .126),
+    (0,  .395, -.132, .064, .058),
+    (0,  .418, -.072, .005, .005),
+]
+# Sawtooth dark/cream boundary around 12 angular spokes (i=0:+X, 3:+Z, 6:-X, 9:-Z):
+# dips low on the flanks with sharp tufted points, rises to a central ivory peak at the top.
+seam = [3.75, 2.95, 4.25, 2.65, 4.25, 2.95, 3.75, 2.55, 2.95, 1.75, 2.95, 2.55]
+flare = [.030, -.010, .028, -.006, .028, -.010, .030, -.008, .016, -.004, .016, -.008]
+rings = []
+ring_specs = [
+    ([0]*12, 0.0),
+    ([1]*12, 0.0),
+    ([(1+s)/2 for s in seam], 0.35),
+    (seam, 1.0),
+    ([(s+5.35)/2 for s in seam], 0.35),
+    ([5.50]*12, 0.15),
+    ([6.25]*12, 0.0),
+    ([7]*12, 0.0),
+]
+for stations, tuft in ring_specs:
+    ring = []
+    for i, station in enumerate(stations):
+        j = min(int(station), len(sections)-2)
+        t = station - j
+        x, y, z, rx, rz = (a+(b-a)*t for a, b in zip(sections[j], sections[j+1]))
+        angle = math.tau * i / len(stations)
+        ca, sa = math.cos(angle), math.sin(angle)
+        boost = 1.0 + tuft * flare[i] / max(rx, .05)
+        # Full belly tuft hangs between the hocks while the distal tip sweeps up.
+        underside = max(0.0, -sa)
+        belly = max(0.0, 1.0 - abs(station - 3.2) / 2.1)
+        ring.append((x + rx * boost * ca,
+                     y,
+                     z + rz * boost * sa - .055 * (underside**4) * belly))
+    rings.append(ring)
+tail.loft(rings, 'dark', lambda band, k: 'cream' if band >= 3 else 'dark', end='cream')
+tail.finish()
+save()

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Scene } from 'three';
+import { Group, PerspectiveCamera, Scene } from 'three';
 import { createEventBus } from '../src/core/events.js';
-import { createDog } from '../src/entities/dog.js';
+import { createTestDog } from '../test-fixtures/dog.js';
 import { createGameFlow } from '../src/game/flow.js';
 import { createHUD } from '../src/ui/hud.js';
 
@@ -44,7 +44,7 @@ function hudDocument(t) {
   return { root, elements, writes: () => writes };
 }
 
-test('HUD follows live flow and bark cooldown, freezes while hidden, and only mutates on change', t => {
+test('HUD follows live flow and bark cooldown, freezes while hidden, and only mutates on change', async t => {
   const { root, elements, writes } = hudDocument(t);
   const events = createEventBus();
   let barking = false;
@@ -54,7 +54,7 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   };
   const context = {
     events,
-    dog: createDog(dogContext),
+    dog: createTestDog(dogContext),
     sheep: { list: Array.from({ length: 5 }) },
     settings: { panel: { open: false } }
   };
@@ -151,4 +151,61 @@ test('HUD can render a degraded flow that exposes its values only in a snapshot'
   assert.equal(elements.get('hud-total').textContent, '12');
   assert.equal(elements.get('hud-time').textContent, '03:00');
   assert.equal(elements.get('hud-cooldown-time').textContent, '1.2');
+});
+
+test('mouth cue follows the player bark direction and clears on expiry, settings, or restart', t => {
+  const { elements } = hudDocument(t);
+  globalThis.window = { innerWidth: 1280, innerHeight: 720 };
+  t.after(() => { delete globalThis.window; });
+  const events = createEventBus();
+  const dog = { mouth: new Group() };
+  const camera = new PerspectiveCamera(75, 1280 / 720, 0.1, 1000);
+  const context = {
+    camera, dog, events, sheep: { list: [] }, settings: { panel: { open: false } }
+  };
+  context.flow = createGameFlow(context);
+  const hud = createHUD(context);
+  const bark = elements.get('hud-bark-cue');
+  const angle = () => Number(bark.style.transform.match(/rotate\(([-.\d]+)rad\)/)[1]);
+  const emitBark = () => events.emit('dog:bark', { dog });
+
+  camera.position.set(6, 4, 0);
+  camera.lookAt(0, 0, 0);
+  events.emit('dog:bark', { dog: {} });
+  hud.update(0);
+  assert.equal(bark.hidden, true);
+
+  emitBark();
+  hud.update(0);
+  assert.equal(bark.hidden, false);
+  assert.ok(angle() < -Math.PI / 2);
+  camera.position.set(0, 4, -6);
+  camera.lookAt(0, 0, 0);
+  hud.update(0.125);
+  assert.ok(Math.abs(angle() + Math.PI / 2) < 1e-6);
+  camera.position.set(-6, 4, 0);
+  camera.lookAt(0, 0, 0);
+  hud.update(0.0625);
+  assert.ok(angle() > -Math.PI / 2);
+  assert.ok(bark.style.opacity > 0 && bark.style.opacity < 1);
+  hud.update(0.0625);
+  assert.equal(bark.hidden, true);
+
+  emitBark();
+  hud.update(0);
+  assert.equal(bark.hidden, false);
+  context.settings.panel.open = true;
+  hud.update(0);
+  assert.equal(bark.hidden, true);
+  emitBark();
+  context.settings.panel.open = false;
+  hud.update(0);
+  assert.equal(bark.hidden, true);
+
+  emitBark();
+  hud.update(0);
+  assert.equal(bark.hidden, false);
+  events.emit('game:reset');
+  hud.update(0);
+  assert.equal(bark.hidden, true);
 });

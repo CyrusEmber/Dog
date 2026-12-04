@@ -1,56 +1,37 @@
-# Run: blender.exe -b modeling/dog.blend -P modeling/refine_body.py
-# Replaces only the Body mesh data. Object, origin, parent and material slots stay.
-# Every piece is a convex hull of joint-local points (Body local, head toward -Y, +X = L).
-import bpy
-import bmesh
-from mathutils import Vector
+# blender -b modeling/dog.blend -P modeling/refine_body.py
+import math
+import sys
+from pathlib import Path
 
-me = bpy.data.objects['Body'].data
-mats = {m.name: i for i, m in enumerate(me.materials) if m}
-bm = bmesh.new()
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from refine_mesh import Mesh, save
 
-
-def piece(pts, mat, mirror=False):
-    mi = mats[mat]
-    for sx in ((1, -1) if mirror else (1,)):
-        vs = [bm.verts.new((x * sx, y, z)) for x, y, z in pts]
-        c = sum((v.co for v in vs), Vector()) / len(vs)
-        for f in [g for g in bmesh.ops.convex_hull(bm, input=vs)['geom'] if isinstance(g, bmesh.types.BMFace)]:
-            f.material_index = mi
-            f.normal_update()
-            if (f.calc_center_median() - c).dot(f.normal) < 0:
-                f.normal_flip()
-
-
-# SECTION: torso (dark back, shoulders wide, waist narrow, haunch wide)
-piece([(-0.14, -0.50, 0.30), (0.14, -0.50, 0.30), (-0.27, -0.50, 0.06), (0.27, -0.50, 0.06), (-0.22, -0.50, -0.12), (0.22, -0.50, -0.12),
-       (-0.11, 0.00, 0.28), (0.11, 0.00, 0.28), (-0.22, 0.00, 0.04), (0.22, 0.00, 0.04), (-0.19, 0.00, -0.14), (0.19, 0.00, -0.14),
-       (-0.13, 0.54, 0.28), (0.13, 0.54, 0.28), (-0.27, 0.54, 0.04), (0.27, 0.54, 0.04), (-0.22, 0.54, -0.12), (0.22, 0.54, -0.12)], 'dark')
-
-# SECTION: belly (cream underside)
-piece([(-0.18, -0.50, -0.28), (0.18, -0.50, -0.28), (-0.26, -0.50, -0.06), (0.26, -0.50, -0.06),
-       (-0.16, 0.50, -0.24), (0.16, 0.50, -0.24), (-0.24, 0.50, -0.08), (0.24, 0.50, -0.08)], 'cream')
-
-# SECTION: chest ruff (jagged cream wedges at front)
-piece([(0.00, -0.50, -0.30), (-0.14, -0.50, -0.04), (0.14, -0.50, -0.04), (0.00, -0.68, -0.26), (-0.09, -0.58, 0.00), (0.09, -0.58, 0.00)], 'cream')
-piece([(0.10, -0.50, -0.28), (0.27, -0.50, -0.04), (0.12, -0.50, 0.04), (0.22, -0.64, -0.24), (0.31, -0.56, -0.02), (0.18, -0.58, 0.04)], 'cream', True)
-
-# SECTION: shoulder and flank fur (mirrored dark wedges)
-piece([(0.22, -0.46, 0.16), (0.22, -0.46, -0.10), (0.22, -0.12, 0.20), (0.36, -0.40, -0.02), (0.38, -0.20, -0.18), (0.30, -0.10, 0.06)], 'dark', True)
-piece([(0.22, 0.00, 0.20), (0.22, 0.00, -0.10), (0.22, 0.40, 0.18), (0.36, 0.10, -0.04), (0.40, 0.30, -0.14), (0.32, 0.44, 0.02)], 'dark', True)
-
-# SECTION: haunch fur (rear)
-piece([(0.22, 0.30, 0.18), (0.22, 0.30, -0.12), (0.22, 0.58, 0.14), (0.36, 0.40, -0.06), (0.38, 0.58, -0.18), (0.30, 0.64, 0.02)], 'dark', True)
-piece([(-0.14, 0.50, 0.22), (0.14, 0.50, 0.22), (-0.10, 0.50, -0.20), (0.10, 0.50, -0.20), (-0.10, 0.70, 0.06), (0.10, 0.70, 0.06), (0.00, 0.72, -0.18)], 'cream')
-
-
-# SECTION: main
-bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
-me.clear_geometry()
-bm.to_mesh(me)
-bm.free()
-for p in me.polygons:
-    p.use_smooth = False
-me.update()
-print('body tris', sum(len(p.vertices) - 2 for p in me.polygons))
-bpy.ops.wm.save_mainfile()
+body = Mesh('Body')
+# Transverse sections run from brisket to croup. A raised waist separates
+# the two supporting masses; pale fur follows only the underside.
+sections = [(-.600,.16,.12,-.30),(-.462,.316,.174,-.431),(-.30,.352,.170,-.465),
+            (-.13,.299,.127,-.338),(.072,.265,.125,-.273),(.225,.318,.155,-.370),
+            (.329,.342,.151,-.423),(.414,.273,.145,-.331),(.480,.214,.135,-.240),
+            (.556,.142,.115,-.121),(.604,.081,.078,-.052)]
+def section(y, width, top, base):
+    half = [(0,1),(.60,.94),(.95,.74),(1,.25),(.82,.055),(0,0)]
+    rim = half + [(-x,h) for x,h in half[-2:0:-1]]
+    return [(width*x,y,base+(top-base)*h) for x,h in rim]
+body.loft([section(*row) for row in sections], 'dark',
+          lambda band,k: 'cream' if band<7 and k in (4,5) else 'dark')
+# One folded ruff. Each height is the hem of a lock going from the nape
+# over one shoulder to the front of the brisket.
+hem = [.107,.112,.074,-.035,-.009,-.205,-.155,-.282,-.395]
+mane = []
+for width,length,cy,drop in [(.226,.224,-.403,0),(.282,.247,-.404,.40),
+                              (.350,.269,-.433,1),(.286,.215,-.431,.91)]:
+    rim = []
+    for i in range(16):
+        a = i*math.tau/16
+        collar = .100+.054*math.cos(a)
+        z = collar+(hem[min(i,16-i)]-collar)*drop
+        rim.append((width*math.sin(a),cy+length*math.cos(a),z))
+    mane.append(rim)
+body.loft(mane,'cream')
+body.finish()
+save()

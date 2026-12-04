@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import { createSheepModel, generateBodyWidth, generateVariant } from './sheep-model.js';
 import { createSheepBehavior, updateSheepAI } from './sheep-ai.js';
-import { initializeSheepAnimation, updateSheepAnimation } from './sheep-animation.js';
+import { initializeSheepAnimation, resetSheepAnimation, updateSheepAnimation } from './sheep-animation.js';
+import { createRandom } from '../core/random.js';
+import { normalizeSheepPersonality } from './sheep-personalities.js';
 import { worldBarriers } from '../world/barrier-contact.js';
 import { limitSheepTurn, limitInsideSheepStep } from './animal-contact.js';
 import { resolveFlockContact } from './sheep-contact.js';
+import { registerMaterial } from '../weather/weather.js';
+import { getDogs } from './dogs.js';
 
 const DEFAULT_SPAWN = [
   { pos: [10, 10], personality: 'normal' },
@@ -22,12 +26,13 @@ const DEFAULT_SPAWN = [
 ];
 
 export function createSheepManager(context, spawnList) {
-  const { scene, weather } = context;
+  const { scene } = context;
   const list = [];
   const mouthPosition = new THREE.Vector3();
   let nextParkingSlot = 0;
 
-  function spawn(pos, personality = 'normal') {
+  function spawn(pos, personality) {
+    personality = normalizeSheepPersonality(personality);
     const rng     = context.rng.fork();
     const variant = generateVariant(rng);
     // 先保留旧的行为和动画分流，再抽取新增的体型变化。
@@ -41,9 +46,9 @@ export function createSheepManager(context, spawnList) {
     model.position.set(pos[0], initY, pos[1]);
     scene.add(model);
     
-    if (weather && weather.registerMaterial && model.userData.materials) {
+    if (model.userData.materials) {
       for (const mat of model.userData.materials) {
-        weather.registerMaterial(mat);
+        registerMaterial(mat);
       }
     }
 
@@ -54,8 +59,11 @@ export function createSheepManager(context, spawnList) {
       velocity:     new THREE.Vector3(),
       plannedStep:  new THREE.Vector3(),
       contactStep:  new THREE.Vector3(),
+      contactVelocity: new THREE.Vector3(),
       state:        'graze',
-      behavior:     createSheepBehavior(behaviorRng),
+      behavior:     createSheepBehavior(behaviorRng, personality),
+      behaviorSeed: behaviorRng.seed,
+      animationSeed: animationRng.seed,
       personality,
       fleeTimer:    0,
       prevPosition: model.position.clone()
@@ -71,6 +79,7 @@ export function createSheepManager(context, spawnList) {
     if (!context.pen?.hasCrossed(sheep.position, sheep.prevPosition)) return;
     sheep.state = 'penned';
     sheep.velocity.set(0, 0, 0);
+    sheep.contactVelocity.set(0, 0, 0);
     sheep.penRoute = context.pen.routeInside?.(sheep.position, nextParkingSlot++);
     context.events.emit('sheep:penned', { id: sheep.id });
   }
@@ -114,9 +123,35 @@ export function createSheepManager(context, spawnList) {
     sheep.position.z += moveZ;
   }
 
+  function captureSpawn() {
+    for (const sheep of list) sheep.spawnPosition = sheep.position.clone();
+  }
+
+  function reset() {
+    nextParkingSlot = 0;
+    for (const sheep of list) {
+      sheep.position.copy(sheep.spawnPosition);
+      sheep.prevPosition.copy(sheep.spawnPosition);
+      sheep.velocity.set(0, 0, 0);
+      sheep.plannedStep.set(0, 0, 0);
+      sheep.contactStep.set(0, 0, 0);
+      sheep.contactVelocity.set(0, 0, 0);
+      sheep.touchingSheep = false;
+      delete sheep.contactSide;
+      sheep.state = 'graze';
+      sheep.fleeTimer = 0;
+      delete sheep.penRoute;
+      sheep.behavior = createSheepBehavior(createRandom(sheep.behaviorSeed), sheep.personality);
+      resetSheepAnimation(sheep);
+      initializeSheepAnimation(sheep, createRandom(sheep.animationSeed), context.terrain);
+    }
+  }
+
   return {
     list,
     spawn,
+    captureSpawn,
+    reset,
     moveContact(sheep, x, z) {
       sheep.prevPosition.copy(sheep.position);
       sheep.position.set(x, context.terrain?.getHeightAt(x, z) ?? sheep.position.y, z);
@@ -129,6 +164,7 @@ export function createSheepManager(context, spawnList) {
     update(dt) {
       if (!(dt > 0)) return;
       const { terrain } = context;
+      const dogs = getDogs(context);
       const barriers = worldBarriers(context);
       const grazing = terrain?.grazing;
       const ordered = list.slice().sort((a, b) => a.id - b.id);
@@ -136,7 +172,7 @@ export function createSheepManager(context, spawnList) {
       const stepTime = dt / steps;
       for (let n = 0; n < steps; n++) {
         const playing = this.active;
-        const pressure = playing ? context.pen?.gatePressure?.(ordered, context.dog) : null;
+        const pressure = playing ? context.pen?.gatePressure?.(ordered, dogs) : null;
         for (const sheep of ordered) {
           sheep.prevPosition.copy(sheep.position);
           sheep.motionHeading = null;
@@ -145,8 +181,10 @@ export function createSheepManager(context, spawnList) {
             sheep.contactStep.set(0, 0, 0);
             movePennedSheep(sheep, stepTime);
           } else if (playing) {
+            // Recovery and roaming carry over only the sheep's own speed.
             if (sheep.state === 'graze' || sheep.state === 'settle' ||
                 (sheep.state === 'roam' && !sheep.behavior.target)) sheep.velocity.set(0, 0, 0);
+            else sheep.velocity.sub(sheep.contactVelocity);
             updateSheepAI(sheep, context, stepTime, pressure?.pressed.has(sheep), pressure?.waiting.has(sheep));
             if (Math.hypot(sheep.velocity.x, sheep.velocity.z) > 0.1) {
               sheep.motionHeading = Math.atan2(sheep.velocity.x, sheep.velocity.z);
@@ -166,7 +204,8 @@ export function createSheepManager(context, spawnList) {
         for (const sheep of ordered) {
           if (!playing && sheep.state !== 'penned') continue;
           sheep.velocity.copy(sheep.plannedStep).multiplyScalar(1 / stepTime);
-          if (sheep.state === 'roam' && sheep.motionHeading !== null && sheep.velocity.lengthSq() < 0.0009) {
+          if (sheep.state === 'roam' && sheep.motionHeading !== null &&
+              sheep.velocity.distanceToSquared(sheep.contactVelocity) < 0.0009) {
             sheep.behavior.target = null;
             sheep.behavior.timeLeft = sheep.behavior.rng.range(0.4, 0.9);
           }
@@ -182,7 +221,7 @@ export function createSheepManager(context, spawnList) {
         }
       }
       grazing?.flush();
-      context.dog?.syncRide?.();
+      for (const dog of dogs) dog.syncRide?.();
     }
   };
 }

@@ -67,6 +67,11 @@ export function createGrazingMap({ minX, maxX, minZ, maxZ }) {
       if (!dirty) return;
       texture.needsUpdate = true;
       dirty = false;
+    },
+    reset() {
+      data.fill(255);
+      dirty = false;
+      texture.needsUpdate = true;
     }
   };
 }

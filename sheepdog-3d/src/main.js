@@ -14,7 +14,8 @@ async function start() {
 
   if (shouldStartGame(params, hasPreview)) {
     document.getElementById('start-menu').hidden = true;
-    await import('./game.js');
+    const { bootGame } = await import('./game.js');
+    await bootGame();
     return;
   }
 

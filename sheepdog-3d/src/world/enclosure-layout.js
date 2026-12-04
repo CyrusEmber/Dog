@@ -1,8 +1,6 @@
-import { FIELD_BOUNDS } from './field.js';
+import { FIELD_BOUNDS, WALL_INSET, WALL_THICKNESS } from './field.js';
 import { clamp, lerp } from '../core/math.js';
 
-const WALL_INSET = 1.5;
-const WALL_THICKNESS = 0.85;
 export const MIN_GATE_WIDTH = 1.8;
 export const DEFAULT_PEN = { pos: [18, 0, -6], width: 4.6, rotation: 180 };
 

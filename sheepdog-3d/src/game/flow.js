@@ -31,6 +31,12 @@ export function createGameFlow(context) {
       }
     },
 
+    reset() {
+      gameState  = 'playing';
+      timeLeft   = 180;
+      sheepInPen = 0;
+    },
+
     getState() {
       return { state: gameState, timeLeft, sheepInPen, totalSheep };
     }

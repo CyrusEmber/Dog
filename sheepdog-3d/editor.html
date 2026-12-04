@@ -14,6 +14,7 @@
   <div class="section-title">放置模式</div>
   <div class="field-grid">
     <button data-mode="sheep" class="active" aria-pressed="true">放置羊</button>
+    <button data-mode="sheep-edit" aria-pressed="false">编辑羊</button>
     <button data-mode="pen" aria-pressed="false">移动圈门</button>
     <button data-mode="dog" aria-pressed="false">设置犬起点</button>
     <button data-mode="rock" aria-pressed="false">放置石头</button>
@@ -21,6 +22,21 @@
     <button data-mode="hay" aria-pressed="false">放置草捆</button>
     <button data-mode="select" aria-pressed="false">编辑道具</button>
     <button data-mode="soil" aria-pressed="false">裸土画笔</button>
+  </div>
+
+  <div id="sheep-placement">
+    <label for="sheep-personality">新羊性格</label>
+    <select id="sheep-personality"></select>
+    <p class="help-text">左键放置，右键删除。</p>
+    <p id="sheep-count" class="help-text" aria-live="polite"></p>
+  </div>
+
+  <div id="sheep-edit-controls" hidden>
+    <label for="sheep-selection">已放置的羊</label>
+    <select id="sheep-selection"></select>
+    <label for="edit-sheep-personality">选中羊的性格</label>
+    <select id="edit-sheep-personality" disabled></select>
+    <p class="help-text">点击地图上的羊或从列表选择。右键删除。</p>
   </div>
 
   <div id="prop-controls" hidden>

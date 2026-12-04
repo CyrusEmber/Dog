@@ -1,5 +1,4 @@
 import { clamp } from './core/math.js';
-import { FIELD_BOUNDS } from './world/field.js';
 import {
   createPropPreset, getPropGroundFootprint, getPropPreviewFootprint, getPropShape, getPropSupportElevation,
   layoutPropPreset, PROP_PRESETS
@@ -62,7 +61,7 @@ export function transformProps(items, from, to, rotation, ground) {
   return transformed;
 }
 
-export function createPropEditor({ ctx, toCanvas, getLayout, setLayout, ground }) {
+export function createPropEditor({ ctx, toCanvas, getBounds, getLayout, setLayout, ground }) {
   let selected = null;
   let wholeGroup = false;
   let support = null;
@@ -210,9 +209,10 @@ export function createPropEditor({ ctx, toCanvas, getLayout, setLayout, ground }
   }
 
   function moveWithinField(point) {
+    const bounds = getBounds();
     return [
-      clamp(point[0], FIELD_BOUNDS.minX, FIELD_BOUNDS.maxX),
-      clamp(point[1], FIELD_BOUNDS.minZ, FIELD_BOUNDS.maxZ)
+      clamp(point[0], bounds.minX, bounds.maxX),
+      clamp(point[1], bounds.minZ, bounds.maxZ)
     ];
   }
 
@@ -235,7 +235,7 @@ export function createPropEditor({ ctx, toCanvas, getLayout, setLayout, ground }
       for (const { soil } of ordered) ctx.fill(soil);
       for (let i = ordered.length - 1; i >= 0; i--) paintPiece(ordered[i]);
       if (point && ['rock', 'hay', 'tree'].includes(mode)) {
-        const spot = point.map(snapped);
+        const spot = moveWithinField(point.map(snapped));
         const key = [mode, ...spot, preset, size, yaw].join('/');
         if (key !== ghostKey) {
           ghostKey = key;
@@ -374,7 +374,8 @@ export function createPropEditor({ ctx, toCanvas, getLayout, setLayout, ground }
       const pivot = center(current);
       const bounds = current.map(prop => measure(prop).bounds);
       const gap = Math.max(3, Math.max(...bounds.map(b => b.x1)) - Math.min(...bounds.map(b => b.x0)) + 0.8);
-      const target = moveWithinField([pivot[0] + (pivot[0] > FIELD_BOUNDS.maxX - gap ? -gap : gap), pivot[1]]);
+      const dx = pivot[0] > getBounds().maxX - gap ? -gap : gap;
+      const target = moveWithinField([pivot[0] + dx, pivot[1]]);
       const group = wholeGroup ? id('group-') : undefined;
       const copies = transformProps(current, pivot, target, 0, ground).map(prop => ({ ...prop, group, id: id('prop-') }));
       setLayout([...getLayout(), ...copies]);

@@ -8,6 +8,7 @@ const EPSILON = 0.00001;
 // Plans are measured from the same starting positions for the entire substep.
 export function resolveFlockContact(context, flock, barriers, dt, waiting) {
   const pairs = [];
+  const stepsPerSecond = 1 / dt;
   let longestStep = 0;
   for (const sheep of flock) {
     const carry = sheep.contactStep;
@@ -15,6 +16,8 @@ export function resolveFlockContact(context, flock, barriers, dt, waiting) {
     if (speed) carry.multiplyScalar(Math.max(0, 1 - STEP_BRAKING * dt / speed));
     const plan = sheep.plannedStep;
     const clipped = clipSheepStep(context, barriers, sheep, plan.x + carry.x * dt, plan.z + carry.z * dt);
+    const own = carry.lengthSq() ? clipSheepStep(context, barriers, sheep, plan.x, plan.z) : clipped;
+    sheep.contactVelocity.set((clipped.dx - own.dx) * stepsPerSecond, 0, (clipped.dz - own.dz) * stepsPerSecond);
     plan.set(clipped.dx, 0, clipped.dz);
     longestStep = Math.max(longestStep, plan.length());
     sheep.touchingSheep = false;
@@ -46,6 +49,22 @@ export function resolveFlockContact(context, flock, barriers, dt, waiting) {
     plan.set(result.dx, 0, result.dz);
   }
 
+  function brake(sheep, x, z) {
+    const { plannedStep, contactVelocity } = sheep;
+    const beforeX = plannedStep.x;
+    const beforeZ = plannedStep.z;
+    change(sheep, x, z);
+    const removedX = (beforeX - plannedStep.x) * stepsPerSecond;
+    const removedZ = (beforeZ - plannedStep.z) * stepsPerSecond;
+    const removedSpeedSq = removedX * removedX + removedZ * removedZ;
+    if (!removedSpeedSq) return;
+    // A blocked direction first loses any push velocity in that direction.
+    const pushed = contactVelocity.x * removedX + contactVelocity.z * removedZ;
+    const share = Math.min(1, Math.max(0, pushed / removedSpeedSq));
+    contactVelocity.x -= removedX * share;
+    contactVelocity.z -= removedZ * share;
+  }
+
   function sideRoom(sheep, driver, dx, dz) {
     let fraction = 1;
     for (const pair of pairs) {
@@ -73,9 +92,9 @@ export function resolveFlockContact(context, flock, barriers, dt, waiting) {
 
       // Two sheep meeting head-on each give up their own share of the closing speed.
       if (approach > EPSILON && ahead < -EPSILON) {
-        const brake = blocked * approach / (approach - ahead);
-        change(a, -nx * brake, -nz * brake);
-        change(b, nx * (blocked - brake), nz * (blocked - brake));
+        const slowing = blocked * approach / (approach - ahead);
+        brake(a, -nx * slowing, -nz * slowing);
+        brake(b, nx * (blocked - slowing), nz * (blocked - slowing));
         continue;
       }
       const sign = approach + ahead >= 0 ? 1 : -1;
@@ -105,6 +124,8 @@ export function resolveFlockContact(context, flock, barriers, dt, waiting) {
         }
         const movedX = plan.x - oldX;
         const movedZ = plan.z - oldZ;
+        other.contactVelocity.x += movedX * stepsPerSecond;
+        other.contactVelocity.z += movedZ * stepsPerSecond;
         const distance = Math.hypot(movedX, movedZ);
         if (distance > EPSILON) {
           const response = Math.min(STEP_SPEED, (approach - ahead) * 0.5 / dt);
@@ -114,8 +135,8 @@ export function resolveFlockContact(context, flock, barriers, dt, waiting) {
         }
       }
       const received = (plan.x - oldX) * x + (plan.z - oldZ) * z;
-      const brake = Math.max(0, blocked - received);
-      change(driver, -x * brake, -z * brake);
+      const slowing = Math.max(0, blocked - received);
+      brake(driver, -x * slowing, -z * slowing);
     }
     if (!changed) break;
   }

@@ -1,44 +1,47 @@
-# Run: blender.exe -b modeling/dog.blend -P modeling/refine_ear.py
-# Replaces only Ear_L / Ear_R mesh data. Object, origin, parent and material slots stay.
-# Pieces are convex hulls of Ear-local points built for L (+X outward); R is mirrored in x.
-import bpy
+# blender -b modeling/dog.blend -P modeling/refine_ear.py
+import sys
+from pathlib import Path
+
 import bmesh
-from mathutils import Vector
 
-SHELL = [
-    [(-0.07, -0.05, 0.0), (0.07, -0.05, 0.0), (-0.07, 0.05, 0.0), (0.07, 0.05, 0.0),
-     (-0.04, -0.03, 0.14), (0.04, -0.03, 0.14), (-0.04, 0.04, 0.14), (0.04, 0.04, 0.14)],
-    [(-0.05, -0.04, 0.14), (0.05, -0.04, 0.14), (-0.05, 0.05, 0.14), (0.05, 0.05, 0.14),
-     (0.14, -0.08, 0.20), (0.16, 0.02, 0.17), (0.09, -0.05, 0.25), (0.12, 0.03, 0.24)],
-]
-INNER = [
-    [(-0.045, -0.062, 0.03), (0.045, -0.062, 0.03), (-0.025, -0.058, 0.15), (0.025, -0.058, 0.15),
-     (-0.045, -0.04, 0.03), (0.045, -0.04, 0.03), (-0.025, -0.04, 0.15), (0.025, -0.04, 0.15)],
-]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from refine_mesh import Mesh, save
 
+# One ear in joint-local space. Follow the front silhouette from the
+# buried medial root over the rounded peak to the tapered outer cheek edge.
+outline = [(-.088,.148,.018),(-.062,.298,.006),(.068,.454,-.008),
+           (.114,.482,-.014),(.160,.448,-.012),(.296,.286,-.020),
+           (.228,.120,.002),(.082,.072,.014)]
+# A softly pointed pink triangle sits inside a thicker outer dark rim,
+# with its base tucked into the crown contour.
+window = [(-.006,.222),(.006,.292),(.072,.386),(.104,.408),
+          (.128,.374),(.168,.276),(.156,.192),(.068,.208)]
 
-def build(obj, sx):
-    me = obj.data
-    mats = {m.name: i for i, m in enumerate(me.materials) if m}
-    bm = bmesh.new()
-    for pts, mat in [(p, 'dark') for p in SHELL] + [(p, 'pink') for p in INNER]:
-        vs = [bm.verts.new((x * sx, y, z)) for x, y, z in pts]
-        c = sum((v.co for v in vs), Vector()) / len(vs)
-        for f in [g for g in bmesh.ops.convex_hull(bm, input=vs)['geom'] if isinstance(g, bmesh.types.BMFace)]:
-            f.material_index = mats[mat]
-            f.normal_update()
-            if (f.calc_center_median() - c).dot(f.normal) < 0:
-                f.normal_flip()
-    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
-    me.clear_geometry()
-    bm.to_mesh(me)
-    bm.free()
-    for p in me.polygons:
-        p.use_smooth = False
-    me.update()
-    print(obj.name, 'tris', sum(len(p.vertices) - 2 for p in me.polygons))
+def pinna(x, z, depth):
+    return (x, .012+.38*(x-.09)-.30*(z-.29)+depth, z)
 
+def taper(z):
+    return max(0.0, min(1.0, (z - .10) / .38))
 
-build(bpy.data.objects['Ear_L'], 1)
-build(bpy.data.objects['Ear_R'], -1)
-bpy.ops.wm.save_mainfile()
+rim = [pinna(x,z,d) for x,z,d in outline]
+shoulder = [pinna(.094+.92*(x-.094), .248+.88*(z-.248),
+                  .036+.082*(1-.60*taper(z))+.30*d)
+            for x,z,d in outline]
+heel = [pinna(.096+.60*(x-.096), .240+.70*(z-.240),
+              .060+.150*(1-.66*taper(z))-.14*abs(x-.096))
+        for x,z,d in outline]
+lip = [pinna(x,z,-.005) for x,z in window]
+lining = [pinna(.082+.86*(x-.082), .278+.86*(z-.278), .022) for x,z in window]
+
+for suffix in ('L','R'):
+    ear = Mesh('Ear_'+suffix)
+    ear.loft([heel,shoulder,rim,lip,lining], 'dark',
+             lambda band, side: 'pink' if band==3 else 'dark', end='pink')
+    # Fix the diagonals before reflection so both GLB surfaces have the
+    # same folds even across non-planar panels.
+    bmesh.ops.triangulate(ear.bm, faces=list(ear.bm.faces), quad_method='FIXED')
+    if suffix=='R':
+        for vertex in ear.bm.verts:
+            vertex.co.x = -vertex.co.x
+    ear.finish()
+save()

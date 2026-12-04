@@ -45,6 +45,20 @@ export function initializeSheepAnimation(sheep, rng, terrain) {
   poseGrazingHead(sheep, terrain, true, pitch, 1);
 }
 
+export function resetSheepAnimation(sheep) {
+  const { head, body, torso, legs } = sheep.model.userData;
+  sheep.grazeTime = 0;
+  sheep.barkJump = 0;
+  sheep.gaitPhase = null;
+  sheep.motionHeading = null;
+  sheep.gateHeading = null;
+  head.rotation.y = 0;
+  torso.position.y = 0;
+  body.position.y = 0;
+  body.rotation.z = 0;
+  for (const { step } of legs) step.mode = 'reset';
+}
+
 export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
   const model = sheep.model;
   const { legs, head, body, torso } = model.userData;
@@ -80,7 +94,7 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
   const previousGrazeTime = sheep.grazeTime ?? 0;
   sheep.grazeTime = grazing ? previousGrazeTime + dt : 0;
   const cycle = sheep.grazeTime / GRAZE_PERIOD;
-  const headPitch = grazing ? grazeHeadPitch(cycle) : 0;
+  const headPitch = sheep.state === 'alert' ? -0.12 : grazing ? grazeHeadPitch(cycle) : 0;
   head.rotation.x = damp(head.rotation.x, headPitch, 8, dt);
   poseGrazingHead(sheep, terrain, grazing, headPitch, 1 - Math.exp(-8 * dt));
 
