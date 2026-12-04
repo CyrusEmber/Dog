@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createSheepModel, generateBodyWidth, generateVariant } from './sheep-model.js';
 import { createSheepBehavior, updateSheepAI } from './sheep-ai.js';
 import { initializeSheepAnimation, updateSheepAnimation } from './sheep-animation.js';
+import { normalizeSheepPersonality } from './sheep-personalities.js';
 import { worldBarriers } from '../world/barrier-contact.js';
 import { keepSheepClearOfBarrier, keepSheepClearOfDog, limitGateSheepTurn, limitInsideSheepStep } from './animal-contact.js';
 import { registerMaterial } from '../weather/weather.js';
@@ -27,7 +28,8 @@ export function createSheepManager(context, spawnList) {
   const mouthPosition = new THREE.Vector3();
   let nextParkingSlot = 0;
 
-  function spawn(pos, personality = 'normal') {
+  function spawn(pos, personality) {
+    personality = normalizeSheepPersonality(personality);
     const rng     = context.rng.fork();
     const variant = generateVariant(rng);
     // 先保留旧的行为和动画分流，再抽取新增的体型变化。
@@ -53,7 +55,7 @@ export function createSheepManager(context, spawnList) {
       position:     model.position,
       velocity:     new THREE.Vector3(),
       state:        'graze',
-      behavior:     createSheepBehavior(behaviorRng),
+      behavior:     createSheepBehavior(behaviorRng, personality),
       personality,
       fleeTimer:    0,
       prevPosition: model.position.clone()

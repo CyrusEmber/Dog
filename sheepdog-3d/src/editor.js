@@ -2,6 +2,7 @@ import { getLevelNames, getLevel, parseLevel, saveLevel, savePreviewLevel } from
 import { createRandom } from './core/random.js';
 import { clamp } from './core/math.js';
 import { createPropEditor, snapped } from './editor-props.js';
+import { normalizeSheepPersonality, SHEEP_PERSONALITY_LABELS } from './entities/sheep-personalities.js';
 import { getFieldBounds } from './world/field.js';
 import { clampGateWidth, createPenLayout, createStoneWallLayout, keepSpawnInsideStoneWall } from './world/enclosure-layout.js';
 import { defaultProps } from './world/prop-layout.js';
@@ -9,6 +10,7 @@ import { createTerrainHeights } from './world/terrain-heights.js';
 
 const WIDTH = 768;
 const SOIL = '#806044';
+const SHEEP_COLORS = { normal: '#fff9ea', timid: '#efbaff', foodie: '#ffd268' };
 
 export function createEditor(canvas, outputEl, onChange = () => {}) {
   const ctx = canvas.getContext('2d');
@@ -22,6 +24,8 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
   let stoneWall;
   let sheepLimit;
   let mode = 'sheep';
+  let sheepPersonality = 'normal';
+  let selectedSheep = null;
   let radius = 1.2;
   let size = 1;
   let yaw = 0;
@@ -130,7 +134,18 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     drawSegments([{ x1, z1, x2, z2, thickness: 0.24 }], '#f0c040');
     ctx.setLineDash([]);
     drawPoint(keepSpawnInsideStoneWall(level.dogStart, bounds, 0.7), '#60bafa', 6);
-    for (const sheep of level.sheep) drawPoint(keepSpawnInsideStoneWall(sheep.pos, bounds), '#fff9ea', 4.5);
+    for (const sheep of level.sheep) {
+      const pos = keepSpawnInsideStoneWall(sheep.pos, bounds);
+      drawPoint(pos, SHEEP_COLORS[normalizeSheepPersonality(sheep.personality)], 4.5);
+    }
+    if (selectedSheep) {
+      const [x, y] = canvasPoint(keepSpawnInsideStoneWall(selectedSheep.pos, bounds));
+      ctx.strokeStyle = '#a2f3ff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x, y, 8, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     if (pointer && mode === 'soil') {
       const [x, y] = canvasPoint(pointer);
@@ -165,6 +180,7 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     sheepLimit = Math.max(level.fieldScale > 1 ? 50 : 12, level.sheep.length);
     terrainHeight = createTerrainHeights(createRandom(level.seed).fork(), bounds).getHeightAt;
     props.reset();
+    selectedSheep = null;
     activeStroke = null;
     pointer = null;
     for (const stroke of level.bareGround) {
@@ -183,6 +199,20 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
 
   function freezeProps() {
     level.props ??= visibleProps();
+  }
+
+  function nearestSheepIndex(pos) {
+    let nearest = -1;
+    let gap = 1.5;
+    for (const [i, sheep] of level.sheep.entries()) {
+      const [x, z] = keepSpawnInsideStoneWall(sheep.pos, bounds);
+      const distance = Math.hypot(pos[0] - x, pos[1] - z);
+      if (distance < gap) {
+        nearest = i;
+        gap = distance;
+      }
+    }
+    return nearest;
   }
 
   canvas.addEventListener('contextmenu', event => event.preventDefault());
@@ -205,25 +235,19 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     } else if (['rock', 'tree', 'hay'].includes(mode)) {
       if (rightClick) props.removeAt(mode, pos);
       else props.add(mode, preset, spot, size, yaw);
-    } else if (mode === 'sheep') {
+    } else if (mode === 'sheep' || mode === 'sheep-edit') {
       if (rightClick) {
-        let nearest = -1;
-        let gap = 1.5;
-        for (const [i, sheep] of level.sheep.entries()) {
-          const [x, z] = keepSpawnInsideStoneWall(sheep.pos, bounds);
-          const distance = Math.hypot(pos[0] - x, pos[1] - z);
-          if (distance < gap) {
-            nearest = i;
-            gap = distance;
-          }
-        }
+        const nearest = nearestSheepIndex(pos);
         if (nearest >= 0) {
           freezeProps();
-          level.sheep.splice(nearest, 1);
+          const [removed] = level.sheep.splice(nearest, 1);
+          if (removed === selectedSheep) selectedSheep = null;
         }
+      } else if (mode === 'sheep-edit') {
+        selectedSheep = level.sheep[nearestSheepIndex(pos)] ?? null;
       } else if (level.sheep.length < sheepLimit) {
         freezeProps();
-        level.sheep.push({ pos: spot, personality: 'normal' });
+        level.sheep.push({ pos: spot, personality: sheepPersonality });
       }
     } else if (!rightClick && mode === 'pen') {
       freezeProps();
@@ -280,6 +304,29 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
       if (value === 'hay') preset = 'hay-1';
       size = 1;
       props.clearSelection();
+      if (value !== 'sheep-edit') selectedSheep = null;
+      redraw();
+    },
+    getSheepView() {
+      return {
+        sheep: level.sheep.map(({ pos, personality }) => {
+          const known = normalizeSheepPersonality(personality);
+          return { pos: [...pos], personality: known, unknown: personality !== undefined && personality !== known };
+        }),
+        selected: level.sheep.indexOf(selectedSheep),
+        limit: sheepLimit
+      };
+    },
+    selectSheep(index) {
+      selectedSheep = mode === 'sheep-edit' && Number.isInteger(index) ? level.sheep[index] ?? null : null;
+      redraw();
+    },
+    setSheepPersonality(value) {
+      if (typeof value === 'string' && Object.hasOwn(SHEEP_PERSONALITY_LABELS, value)) sheepPersonality = value;
+    },
+    editSheepPersonality(value) {
+      if (!selectedSheep || typeof value !== 'string' || !Object.hasOwn(SHEEP_PERSONALITY_LABELS, value)) return;
+      selectedSheep.personality = value;
       redraw();
     },
     setPropPreset(value) { preset = value; draw(); },
@@ -293,7 +340,12 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
       level.pen[key] = key === 'width' ? clampGateWidth(value) : value;
       redraw();
     },
-    clear() { if (level.sheep.length) freezeProps(); level.sheep = []; redraw(); },
+    clear() {
+      if (level.sheep.length) freezeProps();
+      level.sheep = [];
+      selectedSheep = null;
+      redraw();
+    },
     clearProps() { level.props = []; props.clearSelection(); redraw(); },
     clearPaint() {
       level.bareGround = [];

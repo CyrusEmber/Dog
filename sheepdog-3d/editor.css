@@ -56,9 +56,10 @@ select {
   padding: 5px 8px; font: 12px monospace; width: 100%; border-radius: 3px;
 }
 
-#prop-controls, #selection-controls {
+#prop-controls, #selection-controls, #sheep-placement, #sheep-edit-controls {
   background: #111b33; border: 1px solid #234065; border-radius: 4px; padding: 8px;
 }
+#sheep-edit-controls > label:not(:first-child) { margin-top: 8px; }
 #selection-details { display: grid; gap: 8px; }
 #selection-name { color: #fff1c4; font-weight: 600; }
 #prop-controls > div, #edit-piece-fields > .field-grid, #edit-support-row { margin-bottom: 8px; }

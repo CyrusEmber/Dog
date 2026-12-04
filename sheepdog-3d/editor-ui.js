@@ -1,4 +1,5 @@
 import { createEditor } from '/src/editor.js';
+import { SHEEP_PERSONALITY_LABELS } from '/src/entities/sheep-personalities.js';
 import { getLevelTitle, isPreset } from '/src/game/level-loader.js';
 import { clampGateWidth } from '/src/world/enclosure-layout.js';
 import { PROP_PRESETS } from '/src/world/prop-layout.js';
@@ -9,6 +10,11 @@ const modes = document.querySelectorAll('[data-mode]');
 const presets = byId('preset-select');
 const nameInput = byId('level-name');
 const propPreset = byId('prop-preset');
+const sheepPlacement = byId('sheep-placement');
+const sheepEditControls = byId('sheep-edit-controls');
+const sheepPersonality = byId('sheep-personality');
+const sheepSelection = byId('sheep-selection');
+const editSheepPersonality = byId('edit-sheep-personality');
 let selection;
 let editor;
 
@@ -44,6 +50,36 @@ function syncPlacement(mode) {
     .map(({ id, label }) => new Option(label, id)));
 }
 
+function personalityOptions() {
+  return Object.entries(SHEEP_PERSONALITY_LABELS).map(([value, label]) => new Option(label, value));
+}
+
+function syncSheep() {
+  if (!editor || (sheepPlacement.hidden && sheepEditControls.hidden)) return;
+  const { sheep, selected, limit } = editor.getSheepView();
+  if (!sheepPlacement.hidden) {
+    byId('sheep-count').textContent = sheep.length === limit
+      ? `已放置 ${sheep.length} / ${limit} 只。可用「编辑羊」修改性格。`
+      : `已放置 ${sheep.length} / ${limit} 只`;
+  }
+  if (sheepEditControls.hidden) return;
+  sheepSelection.replaceChildren(new Option(sheep.length ? '请选择一只羊' : '地图上没有羊', '-1'),
+    ...sheep.map(({ pos, personality, unknown }, i) => {
+      const label = unknown ? '未识别' : SHEEP_PERSONALITY_LABELS[personality];
+      return new Option(`羊 ${i + 1} · ${label}（${pos.map(n => Number(n.toFixed(2))).join(', ')}）`, i);
+    }));
+  sheepSelection.value = String(selected);
+  sheepSelection.disabled = sheep.length === 0;
+  editSheepPersonality.replaceChildren(...personalityOptions());
+  editSheepPersonality.disabled = selected < 0;
+  if (sheep[selected]?.unknown) {
+    const option = new Option('未识别（按普通）', '');
+    option.disabled = true;
+    editSheepPersonality.prepend(option);
+  }
+  editSheepPersonality.value = sheep[selected]?.unknown ? '' : sheep[selected]?.personality ?? '';
+}
+
 function syncSelection() {
   selection = editor?.getPropView();
   byId('selection-details').hidden = !selection;
@@ -72,12 +108,19 @@ function syncSelection() {
     : '';
 }
 
-editor = createEditor(byId('editor-canvas'), byId('json-out'), syncSelection);
+sheepPersonality.replaceChildren(...personalityOptions());
+editor = createEditor(byId('editor-canvas'), byId('json-out'), () => {
+  syncSelection();
+  syncSheep();
+});
 window.editor = editor;
+syncSheep();
 
 for (const button of modes) {
   button.addEventListener('click', () => {
     const mode = button.dataset.mode;
+    sheepPlacement.hidden = mode !== 'sheep';
+    sheepEditControls.hidden = mode !== 'sheep-edit';
     editor.setMode(mode);
     for (const item of modes) {
       const active = item === button;
@@ -90,6 +133,9 @@ for (const button of modes) {
   });
 }
 
+sheepPersonality.onchange = () => editor.setSheepPersonality(sheepPersonality.value);
+sheepSelection.onchange = () => editor.selectSheep(Number(sheepSelection.value));
+editSheepPersonality.onchange = () => editor.editSheepPersonality(editSheepPersonality.value);
 propPreset.onchange = () => {
   editor.setPropPreset(propPreset.value);
   byId('prop-size-row').hidden = ['hay-2', 'hay-3', 'rock-cluster'].includes(propPreset.value);
