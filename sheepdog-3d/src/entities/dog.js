@@ -33,6 +33,7 @@ const LEG_LENGTH = 0.5;
 const MAX_LEG_REACH = LEG_LENGTH * 2;
 const LOWER_PAW_REACH = LEG_LENGTH * 1.6;
 const PAW_STEP_HEIGHT = 0.12;
+const PAW_TUCK_DEPTH = 0.005;
 const PAW_RADIUS = 0.085;
 const PAW_HEIGHT = PAW_RADIUS * 0.8;
 const GROUND_SAMPLE = 0.08;
@@ -67,20 +68,51 @@ function readIntent(context) {
   };
 }
 
+function pawContactSamples(paw) {
+  const points = [];
+  const meshToPaw = new THREE.Matrix4();
+  paw.updateWorldMatrix(true, true);
+  const worldToPaw = paw.matrixWorld.clone().invert();
+  paw.traverse(node => {
+    if (!node.isMesh) return;
+    const positions = node.geometry.attributes.position;
+    meshToPaw.multiplyMatrices(worldToPaw, node.matrixWorld);
+    for (let i = 0; i < positions.count; i++) {
+      points.push(new THREE.Vector3().fromBufferAttribute(positions, i).applyMatrix4(meshToPaw));
+    }
+  });
+
+  // 分格保留网格的上下边缘，用实际爪形采样石面，避免每帧遍历网格。
+  const { min, max } = new THREE.Box3().setFromPoints(points);
+  const bins = new Map();
+  for (const point of points) {
+    const x = Math.round(8 * (point.x - min.x) / (max.x - min.x || 1));
+    const z = Math.round(10 * (point.z - min.z) / (max.z - min.z || 1));
+    const key = x + z * 9;
+    const bin = bins.get(key);
+    if (!bin) bins.set(key, { bottom: point, top: point });
+    else {
+      if (point.y < bin.bottom.y) bin.bottom = point;
+      if (point.y > bin.top.y) bin.top = point;
+    }
+  }
+  return [...bins.values()].flatMap(({ bottom, top }) => bottom === top ? [bottom] : [bottom, top]);
+}
+
 export async function createDog(context) {
+  const loader = new GLTFLoader();
+  const gltf = await loader.loadAsync(dogModelUrl);
+  return createDogFromModel(context, gltf.scene);
+}
+
+export function createDogFromModel(context, model) {
   const { scene } = context;
 
   const group = new THREE.Group();
-  let root, head, tail;
+  const dogModel = model.getObjectByName('Dog');
+  const root = dogModel?.children.find(node => node.name === 'Root');
+  let head, tail;
   const ears = [];
-  const legMap = new Map();
-  const pawMap = new Map();
-
-  // 加载 dog.glb
-  const loader = new GLTFLoader();
-  const gltf = await new Promise((resolve, reject) => {
-    loader.load(dogModelUrl, resolve, undefined, reject);
-  });
 
   // 映射材质：按 MODEL_SPEC 替换为天气材质
   const materials = {
@@ -93,7 +125,7 @@ export async function createDog(context) {
   Object.values(materials).forEach(registerMaterial);
 
   // 遍历模型，替换材质并映射节点
-  gltf.scene.traverse(obj => {
+  model.traverse(obj => {
     if (obj.isMesh) {
       obj.castShadow = true;
       if (obj.material && obj.material.name) {
@@ -113,13 +145,10 @@ export async function createDog(context) {
     }
     
     // 映射关键节点
-    if (obj.name === 'Root') root = obj;
-    else if (obj.name === 'Head') head = obj;
+    if (obj.name === 'Head') head = obj;
     else if (obj.name === 'Tail') tail = obj;
     else if (obj.name === 'Ear_L') ears.push({ pivot: obj, side: 1 });
     else if (obj.name === 'Ear_R') ears.push({ pivot: obj, side: -1 });
-    else if (/^Leg_[FB][LR]$/.test(obj.name)) legMap.set(obj.name, obj);
-    else if (/^Paw_[FB][LR]$/.test(obj.name)) pawMap.set(obj.name, obj);
   });
 
   // 校验必需节点并确保自动更新矩阵
@@ -128,32 +157,35 @@ export async function createDog(context) {
   if (!tail) console.warn('[dog] Missing Tail node');
   
   // 确保所有节点启用自动矩阵更新
-  gltf.scene.traverse(obj => {
+  model.traverse(obj => {
     obj.matrixAutoUpdate = true;
   });
 
   // 匹配腿和爪，不依赖遍历顺序
   const legs = [];
-  for (const [legName, hip] of legMap) {
-    const pawName = legName.replace('Leg_', 'Paw_');
-    const paw = pawMap.get(pawName);
-    if (!paw) console.warn(`[dog] Missing ${pawName} for ${legName}`);
-    
-    const isRight = legName.includes('R');
-    const isFront = legName.includes('F');
-    const sx = isRight ? 1 : -1;
-    const sz = isFront ? 1 : -1;
+  for (const suffix of ['BL', 'BR', 'FL', 'FR']) {
+    const legName = `Leg_${suffix}`;
+    const pawName = `Paw_${suffix}`;
+    const hip = root?.children.find(node => node.name === legName);
+    const paw = dogModel?.children.find(node => node.name === pawName);
+    if (!hip || !paw) {
+      console.warn(`[dog] Missing ${hip ? pawName : legName}`);
+      continue;
+    }
+
+    const isRight = suffix[1] === 'R';
+    const isFront = suffix[0] === 'F';
     legs.push({
       hip,
       paw,
-      restZ: sz * 0.43,
-      airAngle: sz > 0 ? -0.55 : 0.5,
-      phaseOffset: sx === sz ? 0.5 : 0,
+      samples: pawContactSamples(paw),
+      airAngle: isFront ? -0.55 : 0.5,
+      phaseOffset: isRight === isFront ? 0.5 : 0,
       step: createFootstep()
     });
   }
 
-  group.add(gltf.scene);
+  group.add(model);
   group.position.set(0, HIP_HEIGHT, 0);
   scene.add(group);
 
@@ -162,10 +194,12 @@ export async function createDog(context) {
   const contact = new THREE.Vector3();
   const normal = new THREE.Vector3();
   const hipWorld = new THREE.Vector3();
-  const tuckedLocal = new THREE.Vector3();
+  const airPaw = new THREE.Vector3();
+  const pawPoint = new THREE.Vector3();
+  const tuckedPosition = new THREE.Vector3();
   const legDirection = new THREE.Vector3();
-  const groupToRoot = new THREE.Matrix4();
-  const worldToGroup = new THREE.Matrix4();
+  const pawParentToRoot = new THREE.Matrix4();
+  const worldToPawParent = new THREE.Matrix4();
   const heightAt = (x, z) => context.terrain?.getHeightAt(x, z) ?? 0;
   let yaw = 0;
   let onGround = true;
@@ -188,6 +222,38 @@ export async function createDog(context) {
   let stepOffLeft = 0;
   const rideOrigin = new THREE.Vector3();
   let rideYaw = 0;
+
+  function tuckPaw(hip, paw, samples, airAngle, surfaces) {
+    const tuckAmount = LEG_LENGTH - 0.045;
+    const y = hip.position.y - Math.cos(airAngle) * tuckAmount;
+    const forward = -Math.sin(airAngle) * tuckAmount;
+    const outward = Math.sign(hip.position.x) * 0.16;
+    let bestDepth = Infinity;
+    paw.quaternion.identity();
+
+    // 优先保留常规收腿姿势。遇到石壁时向髋部和身体外侧收回，不把爪抬到不可达的岩顶。
+    for (const [dx, dz] of [[0, forward], [0, 0], [0, -forward / 2], [outward, 0], [outward, -forward / 2]]) {
+      paw.position.set(hip.position.x + dx, y, hip.position.z + dz).applyMatrix4(root.matrix);
+      let depth = 0;
+      for (const point of samples) {
+        pawPoint.copy(point).add(paw.position).applyMatrix4(dogModel.matrixWorld);
+        for (const prop of surfaces) {
+          if (pawPoint.y <= prop.bottom || pawPoint.y >= prop.top) continue;
+          const span = Math.hypot(prop.radiusX, prop.radiusZ);
+          if (Math.abs(pawPoint.x - prop.x) > span || Math.abs(pawPoint.z - prop.z) > span) continue;
+          const range = prop.heightRangeAt?.(pawPoint.x, pawPoint.z);
+          if (range) depth = Math.max(depth, Math.min(pawPoint.y - range[0], range[1] - pawPoint.y));
+        }
+        if (depth >= bestDepth) break;
+      }
+      if (depth <= PAW_TUCK_DEPTH) return;
+      if (depth < bestDepth) {
+        bestDepth = depth;
+        tuckedPosition.copy(paw.position);
+      }
+    }
+    paw.position.copy(tuckedPosition);
+  }
 
   function syncRide() {
     if (!ridingSheep) return;
@@ -510,20 +576,17 @@ export async function createDog(context) {
 
       // 支撑脚保持落点，另一对脚抬起向前摆。
       const stepBlend = saturate(planarSpeed / 2);
-      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
-      
+
       if (root) {
         root.updateWorldMatrix(true, false);
-        groupToRoot.copy(root.matrix).invert();
+        pawParentToRoot.copy(root.matrix).invert();
+        worldToPawParent.copy(dogModel.matrixWorld).invert();
       }
-      worldToGroup.copy(group.matrixWorld).invert();
       
       const onProp = onGround && !ridingSheep && support.prop;
       const pawSurfaces = onProp ? context.props.colliders : [];
       
-      for (const { hip, paw, restZ, airAngle, phaseOffset, step } of legs) {
-        if (!hip || !paw) continue;
-        
+      for (const { hip, paw, samples, airAngle, phaseOffset, step } of legs) {
         const cycle = (phase + phaseOffset) % 1;
         let belowSupport = false;
         hip.getWorldPosition(hipWorld);
@@ -535,25 +598,43 @@ export async function createDog(context) {
           const { x, z } = step.position;
           let floor = ridingSheep ? sheepBackSurface(ridingSheep, x, z) : heightAt(x, z);
           let sample = heightAt;
-          
-          for (const prop of pawSurfaces) {
-            if (!prop.surfaceAt || prop.top <= floor || prop.top < support.height - LOWER_PAW_REACH) continue;
-            const span = Math.hypot(prop.radiusX, prop.radiusZ);
-            if (Math.abs(x - prop.x) > span || Math.abs(z - prop.z) > span) continue;
+
+          const highestReachable = support.height + PAW_STEP_HEIGHT;
+          const nearbySurfaces = pawSurfaces.filter(prop => {
+            if (!prop.surfaceAt || prop.top < support.height - LOWER_PAW_REACH ||
+                (prop !== support.prop && prop.bottom > highestReachable)) return false;
+            const span = Math.hypot(prop.radiusX, prop.radiusZ) + 0.2;
+            return Math.abs(x - prop.x) <= span && Math.abs(z - prop.z) <= span;
+          });
+          for (const prop of nearbySurfaces) {
             const surface = prop.surfaceAt(x, z);
-            if (surface != null && surface > floor && (prop === support.prop || surface <= support.height + PAW_STEP_HEIGHT)) {
+            if (surface != null && surface > floor && (prop === support.prop || surface <= highestReachable)) {
               floor = surface;
               sample = prop.surfaceAt;
             }
           }
           
           belowSupport = onProp && floor < support.height - PAW_STEP_HEIGHT;
-          const slopeX = ridingSheep ? 0 : surfaceRise(sample, x, z, floor, cosY * GROUND_SAMPLE, -sinY * GROUND_SAMPLE);
-          const slopeZ = ridingSheep ? 0 : surfaceRise(sample, x, z, floor, sinY * GROUND_SAMPLE, cosY * GROUND_SAMPLE);
-          normal.set(-slopeX, GROUND_SAMPLE, -slopeZ).normalize();
-          
-          paw.position.set(x, floor + lift + PAW_HEIGHT, z).applyMatrix4(worldToGroup);
+          const slopeX = ridingSheep ? 0 : surfaceRise(sample, x, z, floor, GROUND_SAMPLE, 0);
+          const slopeZ = ridingSheep ? 0 : surfaceRise(sample, x, z, floor, 0, GROUND_SAMPLE);
+          normal.set(-slopeX, GROUND_SAMPLE, -slopeZ).transformDirection(worldToPawParent);
           paw.quaternion.setFromUnitVectors(UP, normal);
+          let contactY = floor + PAW_HEIGHT;
+          if (sample !== heightAt && samples.length) {
+            paw.position.set(x, contactY, z).applyMatrix4(worldToPawParent);
+            let correction = -Infinity;
+            for (const point of samples) {
+              pawPoint.copy(point).applyQuaternion(paw.quaternion).add(paw.position).applyMatrix4(dogModel.matrixWorld);
+              let surfaceY = heightAt(pawPoint.x, pawPoint.z);
+              for (const prop of nearbySurfaces) {
+                const top = prop.surfaceAt(pawPoint.x, pawPoint.z);
+                if (top != null && (prop === support.prop || top <= highestReachable)) surfaceY = Math.max(surfaceY, top);
+              }
+              correction = Math.max(correction, surfaceY - pawPoint.y);
+            }
+            contactY += correction;
+          }
+          paw.position.set(x, contactY + lift, z).applyMatrix4(worldToPawParent);
         } else {
           // 跳跃时收腿，在局部坐标系计算
           const legLength = LEG_LENGTH - airBlend * 0.07;
@@ -564,41 +645,33 @@ export async function createDog(context) {
           }
           
           // 收腿目标位置（髋部局部坐标系）
-          tuckedLocal.set(
+          airPaw.set(
             hip.position.x,
             hip.position.y - Math.cos(airAngle) * legLength,
             hip.position.z - Math.sin(airAngle) * legLength
           );
           
           // 转到世界坐标
-          if (root) {
-            tuckedLocal.applyMatrix4(root.matrixWorld);
-          } else {
-            tuckedLocal.applyMatrix4(group.matrixWorld);
-          }
+          airPaw.applyMatrix4(root.matrixWorld);
           
           // 从起跳位置插值到收腿位置
-          contact.copy(step.takeoff).lerp(tuckedLocal, airBlend);
+          contact.copy(step.takeoff).lerp(airPaw, airBlend);
           contact.y = Math.max(contact.y, heightAt(contact.x, contact.z) + PAW_HEIGHT);
           
-          paw.position.copy(contact).applyMatrix4(worldToGroup);
+          paw.position.copy(contact).applyMatrix4(worldToPawParent);
           paw.quaternion.identity();
           step.position.copy(contact);
         }
 
         // 腿部缩放：从髋部指向脚掌
         if (root) {
-          legDirection.copy(paw.position).applyMatrix4(groupToRoot).sub(hip.position);
+          legDirection.copy(paw.position).applyMatrix4(pawParentToRoot).sub(hip.position);
           let reach = legDirection.length();
           
           // 爪下表面超出伸腿范围时，收腿避免穿模（比跳跃时收得更紧）
           if (belowSupport && reach > LOWER_PAW_REACH) {
-            const tuckAmount = LEG_LENGTH - 0.045;  // 比跳跃时(LEG_LENGTH - 0.07)收得更紧
-            const tuckedY = hip.position.y - Math.cos(airAngle) * tuckAmount;
-            const tuckedZ = hip.position.z - Math.sin(airAngle) * tuckAmount;
-            paw.position.set(hip.position.x, tuckedY, tuckedZ).applyMatrix4(root.matrix);
-            paw.quaternion.identity();
-            legDirection.copy(paw.position).applyMatrix4(groupToRoot).sub(hip.position);
+            tuckPaw(hip, paw, samples, airAngle, pawSurfaces);
+            legDirection.copy(paw.position).applyMatrix4(pawParentToRoot).sub(hip.position);
             reach = legDirection.length();
           }
           

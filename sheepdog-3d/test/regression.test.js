@@ -3,14 +3,15 @@ import { after, before, test } from 'node:test';
 import { Box3, Color, Raycaster, Scene, Vector3 } from 'three';
 import { createEventBus } from '../src/core/events.js';
 import { createRandom } from '../src/core/random.js';
-import { createDog } from '../src/entities/dog.js';
-import { clearObstacleSpawns } from '../src/entities/animal-contact.js';
+import { createTestDog, getDogLimbs } from '../test-fixtures/dog.js';
+import { clearObstacleSpawns, overlapsSheepBody } from '../src/entities/animal-contact.js';
 import { initSheepBarkListener } from '../src/entities/sheep-ai.js';
 import { createSheepModel, HOOF_HEIGHT } from '../src/entities/sheep-model.js';
 import { createSheepManager } from '../src/entities/sheep.js';
 import { createGameFlow } from '../src/game/flow.js';
 import { getLevel, parseLevel } from '../src/game/level-loader.js';
 import { runTests } from '../src/test/deterministic.js';
+import { barrierAllows, contact } from '../src/world/barrier-contact.js';
 import { FIELD_BOUNDS } from '../src/world/field.js';
 import { createGrazingMap } from '../src/world/meadow.js';
 import { createMeadowCover } from '../src/world/meadow-cover.js';
@@ -50,7 +51,7 @@ after(() => {
   delete globalThis.document;
 });
 
-async function createGame(spawnList, { pen, dogStart, seed = 12345, getHeightAt = () => 0, useTerrain = false } = {}) {
+function createGame(spawnList, { pen, dogStart, seed = 12345, getHeightAt = () => 0, useTerrain = false } = {}) {
   const context = {
     scene: new Scene(),
     renderer: { capabilities: { getMaxAnisotropy: () => 1 } },
@@ -68,7 +69,7 @@ async function createGame(spawnList, { pen, dogStart, seed = 12345, getHeightAt 
   if (useTerrain) context.terrain = createTerrain(context);
   if (dogStart) {
     context.input = { move: { x: 0, y: 0 }, sprint: false, down: () => false, pressed: () => false };
-    context.dog = await createDog(context);
+    context.dog = createTestDog(context);
     const [x, z] = dogStart;
     context.dog.position.set(x, context.terrain.getHeightAt(x, z) + context.dog.position.y, z);
   }
@@ -151,6 +152,122 @@ test('an off-center approach slides around a rotated sheep without changing the 
   assert.deepEqual(sheep.position.toArray(), [0, 0, 0]);
 });
 
+function createTightSheepPair(dogZ, mirror) {
+  const game = createGame([{ pos: [-0.9 * mirror, 0] }, { pos: [0.9 * mirror, 0] }], {
+    dogStart: [0, dogZ]
+  });
+  const [first, second] = game.sheep.list;
+  first.model.rotation.y = -0.5 * mirror;
+  second.model.rotation.y = 0.5 * mirror;
+  const gap = contact(first.model.userData.footprint, first.model.rotation.y,
+    second.model.userData.footprint, second.model.rotation.y, second.position.x - first.position.x, 0).gap;
+  assert(gap > 0, 'the sheep must begin with clear footprints');
+  assertDogClearOfSheep(game);
+  game.input.sprint = true;
+  return game;
+}
+
+function assertDogClearOfSheep({ dog, sheep }) {
+  assert(sheep.list.every(animal => !overlapsSheepBody(animal, dog.position, dog.yaw)),
+    'the dog entered a sheep torso');
+}
+
+test('the dog backs out and turns after entering a tight gap between parked sheep', () => {
+  for (const dt of [DT, 0.05]) {
+    for (const mirror of [-1, 1]) {
+      for (const side of [0, 0.2 * mirror, Math.SQRT1_2 * mirror]) {
+        const game = createTightSheepPair(-3.5, mirror);
+        for (const sheep of game.sheep.list) sheep.state = 'penned';
+        game.input.move.y = -1;
+        for (let frame = 0; frame < Math.round(2 / dt); frame++) {
+          tick(game, dt, () => assertDogClearOfSheep(game));
+        }
+        const { dog } = game;
+        assert(dog.position.z > -1 && dog.position.z < 0 && dog.speed < 0.1,
+          'the forward approach must stop inside the narrow entrance');
+        const start = dog.position.clone();
+        game.input.move.x = side;
+        game.input.move.y = Math.sqrt(1 - side * side);
+        for (let frame = 0; frame < Math.round(1 / dt); frame++) {
+          const previous = dog.position.clone();
+          tick(game, dt, () => assertDogClearOfSheep(game));
+          assert(dog.position.distanceTo(previous) <= 9 * dt + 1e-5, 'the dog exceeded its sprint step');
+        }
+        assert(start.z - dog.position.z > 1, 'the dog stopped despite having clear space behind it');
+        if (side !== 0) assert((dog.position.x - start.x) * mirror > 0.3, 'the dog lost the sideways input');
+        assert(Math.sin(dog.yaw) * side - Math.cos(dog.yaw) * game.input.move.y > 0.85,
+          'the dog did not turn to face its exit');
+      }
+    }
+  }
+});
+
+test('nearby live sheep do not cancel the start of a clear retreat', () => {
+  const dogZ = -0.84;
+  for (const dt of [DT, 0.05]) {
+    for (const mirror of [-1, 1]) {
+      // Recreate the moment the dog is already squeezed between two mobile sheep.
+      const game = createTightSheepPair(dogZ, mirror);
+      const open = createGame([], { dogStart: [0, dogZ] });
+      open.input.sprint = true;
+      open.input.move.y = game.input.move.y = 1;
+      for (let frame = 0; frame < Math.round(0.1 / dt); frame++) {
+        tick(game, dt, () => assertDogClearOfSheep(game));
+        tick(open, dt);
+      }
+      const openRetreat = dogZ - open.dog.position.z;
+      const retreat = dogZ - game.dog.position.z;
+      assert(retreat > openRetreat / 2, 'turning toward clear space swallowed the initial retreat');
+      assert(game.sheep.list.every(sheep => sheep.state === 'yield'), 'the sheep must respond to the dog');
+      for (let frame = 0; frame < Math.round(0.6 / dt); frame++) {
+        tick(game, dt, () => assertDogClearOfSheep(game));
+      }
+      assert(Math.cos(game.dog.yaw) < -0.85, 'the dog did not turn to face its retreat');
+    }
+  }
+});
+
+test('open routes still allow a dog to turn and pass beside parked sheep', () => {
+  const wall = { x1: -5, x2: 5, z1: 0, z2: 0, thickness: 0.31 };
+  const routes = [
+    { start: [0.85, -0.88], yaw: 1.22, heading: 5.14, sheep: [[0, -1.79, 5.03]], barriers: [wall] },
+    { start: [0, 0], yaw: 4.961, heading: 1.784, sheep: [[0.635, 1.152, 2.756], [0.277, -1.479, 1.037]] },
+    { start: [0, 0], yaw: 5.260, heading: 2.924, sheep: [[1.250, 0.346, 5.107], [1.011, -1.444, 3.482]] },
+    { start: [0, 0], yaw: 0.350, heading: 3.200, sheep: [[1.022, 0.551, 3.179]],
+      pen: { width: 1.8, rotation: 0, pos: [-0.35, 0, -0.7] } },
+  ];
+  const footprint = { side: 0.29, front: 0.62, back: 0.62 };
+  const dt = 0.05;
+  for (const { start: [x, z], yaw, heading, sheep, barriers, pen } of routes) {
+    const game = createGame(sheep.map(([sx, sz]) => ({ pos: [sx, sz] })), { dogStart: [20, -20] });
+    const { dog, input } = game;
+    game.sheep.list.forEach((animal, index) => {
+      animal.state = 'penned';
+      animal.model.rotation.y = sheep[index][2];
+      animal.model.userData.contactBody = { side: 0.61, front: 0.816, back: 0.816 };
+    });
+    input.sprint = true;
+    input.move.x = Math.sin(yaw);
+    input.move.y = -Math.cos(yaw);
+    for (let frame = 0; frame < 30; frame++) dog.update(dt);
+    dog.position.set(x, dog.position.y, z);
+    dog.velocity.set(0, 0, 0);
+    game.pen = pen ? createPen(game, pen) : { barriers };
+    assertDogClearOfSheep(game);
+
+    input.move.x = Math.sin(heading);
+    input.move.y = -Math.cos(heading);
+    for (let frame = 0; frame < 15; frame++) {
+      dog.update(dt);
+      assertDogClearOfSheep(game);
+      assert(barrierAllows(game.pen.barriers, dog.position.x, dog.position.z,
+        dog.position.x, dog.position.z, footprint, dog.yaw), 'the dog entered the fence');
+    }
+    const progress = (dog.position.x - x) * input.move.x - (dog.position.z - z) * input.move.y;
+    assert(progress > 4, 'a turn cut off a route that had space to pass');
+  }
+});
+
 test('a large height difference keeps a dog and sheep out of contact', async () => {
   for (const dogOnUpperPath of [false, true]) {
     const game = await createGame([{ pos: [0, 0] }], {
@@ -216,7 +333,7 @@ test('a dog can jump onto a sheep from level ground and jump off at 60 fps and t
     const wool = sheep.model.userData.body.children.find(child => child.userData.isFur);
     const shell = wool.children.findLast(child => child.material.opacity > child.material.alphaTest);
     const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0));
-    for (const paw of game.dog.group.children.filter(child => child.isMesh)) {
+    for (const { paw } of getDogLimbs(game.dog)) {
       const center = paw.getWorldPosition(new Vector3());
       ray.ray.origin.set(center.x, support + 1, center.z);
       const fleece = ray.intersectObject(shell)[0];

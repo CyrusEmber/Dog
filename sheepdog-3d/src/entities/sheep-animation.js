@@ -88,7 +88,7 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
   const previousGrazeTime = sheep.grazeTime ?? 0;
   sheep.grazeTime = grazing ? previousGrazeTime + dt : 0;
   const cycle = sheep.grazeTime / GRAZE_PERIOD;
-  const headPitch = grazing ? grazeHeadPitch(cycle) : 0;
+  const headPitch = sheep.state === 'alert' ? -0.12 : grazing ? grazeHeadPitch(cycle) : 0;
   head.rotation.x = damp(head.rotation.x, headPitch, 8, dt);
   poseGrazingHead(sheep, terrain, grazing, headPitch, 1 - Math.exp(-8 * dt));
 

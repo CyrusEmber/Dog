@@ -5,7 +5,7 @@ import { createDogCamera } from '../src/camera/camera.js';
 import { createEventBus } from '../src/core/events.js';
 import { createRandom } from '../src/core/random.js';
 import { keepSheepClearOfBarrier } from '../src/entities/animal-contact.js';
-import { createDog } from '../src/entities/dog.js';
+import { createTestDog } from '../test-fixtures/dog.js';
 import { createSheepManager } from '../src/entities/sheep.js';
 import { getLevel } from '../src/game/level-loader.js';
 import { createStoneWallLayout, keepSpawnInsideStoneWall } from '../src/world/enclosure-layout.js';
@@ -43,7 +43,7 @@ before(async () => {
     })
   };
   context.terrain = createTerrain(context);
-  context.dog = await createDog(context);
+  context.dog = createTestDog(context);
   context.sheep = createSheepManager(context, level.sheep);
   context.pen = createPen(context, level.pen);
   context.props = createProps(context, {

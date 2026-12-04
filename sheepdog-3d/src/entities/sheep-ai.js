@@ -14,14 +14,25 @@ const ARRIVAL_RADIUS = 0.05;
 const EDGE_MARGIN = 0.55;
 const WALK_BRAKE_TIME = 0.8;
 const NEIGHBOR_LOOKAHEAD = [0, 0.4];
+const TIMID_YIELD_DIST = 10;
+const ALERT_DIST = 12;
+const ALERT_RELEASE_DIST = 12.6;
+const ALERT_ENTRY_ADVANCE = 0.4;
+const ALERT_SUSTAIN_ADVANCE = 0.04;
+const ALERT_HOLD = 0.85;
+const FOODIE_MEAL = [5, 9];
 
-export function createSheepBehavior(rng) {
-  return {
+export function createSheepBehavior(rng, personality) {
+  const behavior = {
     rng,
     walkSpeed: 0,
-    timeLeft: rng.range(0.8, 7),
+    timeLeft: personality === 'foodie' ? rng.range(...FOODIE_MEAL) : rng.range(0.8, 7),
     target: null
   };
+  if (personality === 'timid') {
+    behavior.alert = { dogPosition: null, advance: 0, hold: 0, resumeState: null };
+  }
+  return behavior;
 }
 
 function startRoaming(sheep, delay = 0) {
@@ -76,6 +87,9 @@ function clearanceAhead(sheep, directionX, directionZ, flock) {
 
 function chooseGrazePoint(sheep, context) {
   const { rng } = sheep.behavior;
+  const foodie = sheep.personality === 'foodie';
+  const minDistance = foodie ? 1 : 1.5;
+  const maxDistance = foodie ? 2.5 : 4;
   const bounds = context.terrain?.bounds ?? FIELD_BOUNDS;
   const minX = bounds.minX + EDGE_MARGIN;
   const maxX = bounds.maxX - EDGE_MARGIN;
@@ -89,7 +103,7 @@ function chooseGrazePoint(sheep, context) {
   const vertical = groundBarrierFilter(context.terrain, sheep.model.userData.footprint.height);
   for (let attempt = 0; attempt < 12; attempt++) {
     const direction = rng.range(0, 2 * Math.PI);
-    const distance = rng.range(1.5, 4);
+    const distance = rng.range(minDistance, maxDistance);
     target.set(
       startX + Math.cos(direction) * distance,
       0,
@@ -121,7 +135,7 @@ function updateNaturalActivity(sheep, context, dt) {
       startRoaming(sheep, behavior.rng.range(0.5, 1));
     } else {
       sheep.state = 'graze';
-      behavior.timeLeft = behavior.rng.range(3, 7);
+      behavior.timeLeft = sheep.personality === 'foodie' ? behavior.rng.range(...FOODIE_MEAL) : behavior.rng.range(3, 7);
     }
   }
   if (sheep.state === 'graze' &&
@@ -190,6 +204,38 @@ function recoverFromDog(sheep, context, dt) {
   startRoaming(sheep, sheep.behavior.rng.range(0.3, 0.6));
 }
 
+function updateTimidAlert(sheep, dogPosition, distToDog, dt) {
+  const { alert } = sheep.behavior;
+  const canAlert = distToDog <= ALERT_RELEASE_DIST &&
+    sheep.state !== 'yield' && sheep.state !== 'flee' && sheep.state !== 'recover';
+  // Compare both dog positions against the sheep's current position. Its own grazing walk cannot trigger alert.
+  if (canAlert && alert.dogPosition) {
+    const alerted = sheep.state === 'alert';
+    alert.advance += sheep.position.distanceTo(alert.dogPosition) - distToDog;
+    // While alerted, keep retreat in the tally so the dog must close beyond its last approach to extend the hold.
+    if (!alerted) alert.advance = Math.max(0, alert.advance);
+    alert.hold = Math.max(0, alert.hold - dt);
+    const requiredAdvance = alerted ? ALERT_SUSTAIN_ADVANCE : ALERT_ENTRY_ADVANCE;
+    if (distToDog <= ALERT_DIST && alert.advance >= requiredAdvance) {
+      alert.advance = 0;
+      alert.hold = ALERT_HOLD;
+      if (!alerted) {
+        alert.resumeState = sheep.state;
+        sheep.state = 'alert';
+      }
+    }
+  } else {
+    alert.advance = 0;
+    alert.hold = 0;
+  }
+  alert.dogPosition ??= new Vector3();
+  alert.dogPosition.copy(dogPosition);
+  if (sheep.state === 'alert' && alert.hold === 0) {
+    sheep.state = alert.resumeState;
+    alert.advance = 0;
+  }
+}
+
 export function initSheepBarkListener(context) {
   context.events.on('dog:bark', ({ pos }) => {
     if (!context.sheep.active) return;
@@ -234,7 +280,7 @@ function steerAroundProps(sheep, context) {
 
 export function updateSheepAI(sheep, context, dt, gatePressure = false, waitAtGate = false) {
   if (dt <= 0) return;
-  const { position, velocity } = sheep;
+  const { position, velocity, behavior } = sheep;
   const dogs = getDogs(context);
   const carryingDog = dogs.some(candidate => candidate.ridingSheep === sheep);
   let dog = null;
@@ -247,14 +293,16 @@ export function updateSheepAI(sheep, context, dt, gatePressure = false, waitAtGa
       distToDog = distance;
     }
   }
+  const yieldDistance = behavior.alert ? TIMID_YIELD_DIST : YIELD_DIST;
 
   if (sheep.state === 'flee') {
     sheep.fleeTimer -= dt;
     if (sheep.fleeTimer <= 0) sheep.state = 'recover';
-  } else if (sheep.state === 'yield' && distToDog > YIELD_DIST + 2) {
+  } else if (sheep.state === 'yield' && distToDog > yieldDistance + 2) {
     sheep.state = 'recover';
   }
-  if (sheep.state !== 'flee' && (distToDog <= YIELD_DIST || gatePressure)) sheep.state = 'yield';
+  if (sheep.state !== 'flee' && (distToDog <= yieldDistance || gatePressure)) sheep.state = 'yield';
+  if (behavior.alert) updateTimidAlert(sheep, dog.position, distToDog, dt);
 
   if (sheep.state === 'yield' || sheep.state === 'flee') {
     const speed = sheep.state === 'flee' ? FLEE_SPEED : YIELD_SPEED;
@@ -282,6 +330,8 @@ export function updateSheepAI(sheep, context, dt, gatePressure = false, waitAtGa
     if (!waitAtGate) steerAroundProps(sheep, context);
   } else if (sheep.state === 'recover') {
     recoverFromDog(sheep, context, dt);
+  } else if (sheep.state === 'alert') {
+    velocity.set(0, 0, 0);
   } else {
     updateNaturalActivity(sheep, context, dt);
   }

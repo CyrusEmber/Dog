@@ -2,19 +2,29 @@ import { defaultObstacleProps, PROP_TYPES } from '../world/prop-layout.js';
 import { DEFAULT_PEN } from '../world/enclosure-layout.js';
 
 const PASTURE_TEST_2 = 'pasture-test-2';
-const TEST_2_TITLE = '测试关卡2';
-const SAVED_TEST_2_PREFIX = 'local:' + PASTURE_TEST_2;
+const SHEEP_PERSONALITIES = 'sheep-personalities';
+const PRESET_TITLES = new Map([
+  [PASTURE_TEST_2, '测试关卡2'],
+  [SHEEP_PERSONALITIES, '羊性格试验场']
+]);
 const TEST_START = { pen: { pos: [35, 0, -25], width: 3.5, rotation: 45 }, dogStart: [-5, -5] };
+const DEFAULT_LEVEL = {
+  sheep: [1, 3.6, 6.2, 8.8].flatMap(z => [15.6, 18, 20.4].map(x => ({
+    pos: [x, z], personality: 'normal'
+  }))),
+  pen: DEFAULT_PEN,
+  dogStart: [18, 22],
+  props: defaultObstacleProps()
+};
+const MIXED_PERSONALITIES = [
+  'normal', 'timid', 'foodie',
+  'foodie', 'normal', 'normal',
+  'normal', 'normal', 'timid',
+  'timid', 'foodie', 'normal'
+];
 
 const LEVELS = {
-  default: {
-    sheep: [1, 3.6, 6.2, 8.8].flatMap(z => [15.6, 18, 20.4].map(x => ({
-      pos: [x, z], personality: 'normal'
-    }))),
-    pen: DEFAULT_PEN,
-    dogStart: [18, 22],
-    props: defaultObstacleProps()
-  },
+  default: DEFAULT_LEVEL,
 
   test: {
     sheep: [
@@ -32,6 +42,12 @@ const LEVELS = {
       { pos: [20, 20], personality: 'normal' }
     ],
     ...TEST_START
+  },
+
+  [SHEEP_PERSONALITIES]: {
+    ...DEFAULT_LEVEL,
+    seed: 12345,
+    sheep: DEFAULT_LEVEL.sheep.map((sheep, i) => ({ ...sheep, personality: MIXED_PERSONALITIES[i] }))
   },
 
   [PASTURE_TEST_2]: {
@@ -118,8 +134,8 @@ export function isPreset(name) {
 }
 
 export function getLevelTitle(name) {
-  if (name === PASTURE_TEST_2) return TEST_2_TITLE;
-  if (name === TEST_2_TITLE) return TEST_2_TITLE + '（本地）';
+  if (PRESET_TITLES.has(name)) return PRESET_TITLES.get(name);
+  if ([...PRESET_TITLES.values()].includes(name)) return name + '（本地）';
   return getSavedLevelName(name);
 }
 
@@ -141,24 +157,27 @@ function getSavedLevelNames() {
   return names;
 }
 
-function savedTest2Alias(savedNames) {
-  if (!savedNames.has(PASTURE_TEST_2)) return null;
-  // Keep old saves selectable if their name is now used by the preset.
-  let alias = SAVED_TEST_2_PREFIX;
-  while (savedNames.has(alias)) alias += ':';
-  return alias;
+function getSavedLevelAliases(savedNames) {
+  const aliases = new Map();
+  for (const name of PRESET_TITLES.keys()) {
+    if (!savedNames.has(name)) continue;
+    // Keep old saves selectable if their name is now used by a preset.
+    let alias = 'local:' + name;
+    while (savedNames.has(alias)) alias += ':';
+    aliases.set(alias, name);
+  }
+  return aliases;
 }
 
 function getSavedLevelName(name) {
-  return typeof name === 'string' && name.startsWith(SAVED_TEST_2_PREFIX) &&
-    name === savedTest2Alias(getSavedLevelNames()) ? PASTURE_TEST_2 : name;
+  if (typeof name !== 'string' || !name.startsWith('local:')) return name;
+  return getSavedLevelAliases(getSavedLevelNames()).get(name) ?? name;
 }
 
 export function getLevelNames() {
   const savedNames = getSavedLevelNames();
-  const alias = savedTest2Alias(savedNames);
-  if (alias) {
-    savedNames.delete(PASTURE_TEST_2);
+  for (const [alias, name] of getSavedLevelAliases(savedNames)) {
+    savedNames.delete(name);
     savedNames.add(alias);
   }
   return [...new Set([...Object.keys(LEVELS), ...savedNames])];

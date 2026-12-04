@@ -150,8 +150,9 @@ export function getPropCollider(prop, groundY = 0) {
     return [wx, wz];
   });
   const slices = new Map();
+  const heightRangeAt = (x, z) => heightRange(triangles, x, z);
   return {
-    ...extents, triangles, footprint,
+    ...extents, triangles, footprint, heightRangeAt,
     footprintBetween(feet, head) {
       // 保守外扩到厘米，避免坡地移动时每次接触都重新裁切网格。
       const minY = Math.max(extents.bottom, Math.floor(feet * 100) / 100);
@@ -164,7 +165,7 @@ export function getPropCollider(prop, groundY = 0) {
       }
       return slices.get(key);
     },
-    surfaceAt: (x, z) => heightRange(triangles, x, z)?.[1] ?? null
+    surfaceAt: (x, z) => heightRangeAt(x, z)?.[1] ?? null
   };
 }
 

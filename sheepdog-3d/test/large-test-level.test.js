@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createRandom } from '../src/core/random.js';
 import { createEditor } from '../src/editor.js';
 import {
-  getLevel, getLevelNames, getLevelTitle, loadLevel, loadPreviewLevel, parseLevel
+  exportLevel, getLevel, getLevelNames, getLevelTitle, loadLevel, loadPreviewLevel, parseLevel
 } from '../src/game/level-loader.js';
 import { levelUrl, shouldStartGame } from '../src/game/route.js';
 import { createLevelPreview } from '../src/ui/level-preview.js';
@@ -12,6 +12,7 @@ import { FIELD_BOUNDS, getFieldBounds } from '../src/world/field.js';
 import { defaultProps, getPropPreviewFootprint } from '../src/world/prop-layout.js';
 
 const PRESET = 'pasture-test-2';
+const MIXED_PRESET = 'sheep-personalities';
 const STORE_PREFIX = 'sheepdog.level.';
 const distance = ([x, z], [otherX, otherZ]) => Math.hypot(x - otherX, z - otherZ);
 const noop = () => {};
@@ -206,4 +207,93 @@ test('the editor and card use the full playable area and preserve edited bounds'
   const card = createLevelPreview(getLevel(PRESET));
   assert.equal(card.sheepCenters.length, 50);
   assert.ok(new Set(card.sheepCenters).size >= 48);
+});
+
+test('the mixed personality preset keeps the default layout and legacy saves remain available', t => {
+  const oldLevel = { sheep: [{ pos: [3, 4], personality: 'future', custom: { mark: true } }] };
+  const literalAlias = 'local:' + MIXED_PRESET;
+  stubGlobal(t, 'localStorage', fakeStorage([
+    [STORE_PREFIX + MIXED_PRESET, JSON.stringify(oldLevel)],
+    [STORE_PREFIX + literalAlias, JSON.stringify({ sheep: [] })]
+  ]));
+  const names = getLevelNames();
+  assert.equal(names.filter(name => name === MIXED_PRESET).length, 1);
+  assert.equal(getLevelTitle(MIXED_PRESET), '羊性格试验场');
+  assert.deepEqual(getLevel(literalAlias + ':').sheep, oldLevel.sheep);
+  assert.deepEqual(getLevel(literalAlias).sheep, []);
+
+  const url = levelUrl('http://localhost/?menu=levels', MIXED_PRESET);
+  assert.equal(url.search, '?level=sheep-personalities');
+  assert.equal(shouldStartGame(url.searchParams, false), true);
+  const mixed = loadLevel(MIXED_PRESET);
+  const baseline = loadLevel('default');
+  const { seed, ...layout } = mixed;
+  assert.equal(seed, 12345);
+  assert.deepEqual({ ...layout, sheep: layout.sheep.map(sheep => ({ ...sheep, personality: 'normal' })) }, baseline);
+  assert.deepEqual(new Set(mixed.sheep.slice(-3).map(sheep => sheep.personality)), new Set(['normal', 'timid', 'foodie']));
+  for (const [personality, count] of [['normal', 6], ['timid', 3], ['foodie', 3]]) {
+    assert.equal(mixed.sheep.filter(sheep => sheep.personality === personality).length, count);
+  }
+});
+
+test('individual sheep traits survive editing, placement, save-as, JSON and game preview', t => {
+  stubGlobal(t, 'document', { createElement: fakeCanvas });
+  stubGlobal(t, 'Path2D', class { moveTo() {} lineTo() {} closePath() {} });
+  stubGlobal(t, 'localStorage', fakeStorage());
+  stubGlobal(t, 'sessionStorage', fakeStorage());
+  stubGlobal(t, 'location', { href: 'http://localhost/editor.html?level=sheep-personalities' });
+  stubGlobal(t, 'window', { open: url => url.endsWith('/?preview=1') && {} });
+  const output = {};
+  const canvas = fakeCanvas();
+  const editor = createEditor(canvas, output);
+
+  editor.loadFrom(MIXED_PRESET);
+  const original = editor.getLevelData();
+  editor.setMode('sheep-edit');
+  canvas.click(original.sheep[0].pos, FIELD_BOUNDS);
+  assert.equal(editor.getSheepView().selected, 0);
+  editor.editSheepPersonality('foodie');
+  const expected = structuredClone(original);
+  expected.sheep[0].personality = 'foodie';
+  assert.deepEqual(editor.getLevelData(), expected);
+  assert.deepEqual(getLevel(MIXED_PRESET), original);
+  canvas.click(original.sheep[0].pos, FIELD_BOUNDS, 2);
+  assert.equal(editor.getSheepView().selected, -1);
+  editor.setMode('sheep');
+  editor.setSheepPersonality('timid');
+  canvas.click([16, 1], FIELD_BOUNDS);
+  assert.deepEqual(editor.getLevelData().sheep.at(-1), { pos: [16, 1], personality: 'timid' });
+
+  const edited = editor.getLevelData();
+  const json = output.value;
+  const copyName = 'mixed-traits-regression';
+  editor.saveAs(copyName);
+  editor.preview();
+  assert.deepEqual(loadPreviewLevel(), edited);
+  assert.deepEqual(parseLevel(json), edited);
+  assert.deepEqual(parseLevel(exportLevel(copyName)), edited);
+  editor.loadFrom('default');
+  editor.loadFrom(copyName);
+  assert.deepEqual(editor.getLevelData(), edited);
+  editor.importFromJson(json);
+  assert.deepEqual(editor.getLevelData(), edited);
+
+  const legacy = {
+    seed: 123, extra: 'keep',
+    sheep: [
+      { pos: [4, 4], notes: ['legacy'] },
+      { pos: [4, 4], personality: 'future', notes: ['future'] }
+    ]
+  };
+  editor.importFromJson(JSON.stringify(legacy));
+  editor.setMode('sheep-edit');
+  canvas.click([4, 4], FIELD_BOUNDS);
+  assert.equal(editor.getSheepView().selected, 0);
+  assert.equal(editor.getSheepView().sheep[0].personality, 'normal');
+  editor.selectSheep(1);
+  assert.equal(editor.getSheepView().sheep[1].unknown, true);
+  assert.deepEqual(parseLevel(output.value), parseLevel(JSON.stringify(legacy)));
+  editor.editSheepPersonality('normal');
+  legacy.sheep[1].personality = 'normal';
+  assert.deepEqual(parseLevel(output.value), parseLevel(JSON.stringify(legacy)));
 });

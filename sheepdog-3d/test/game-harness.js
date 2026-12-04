@@ -1,7 +1,7 @@
 import { Scene, Vector3 } from 'three';
 import { createEventBus } from '../src/core/events.js';
 import { createRandom } from '../src/core/random.js';
-import { createDog } from '../src/entities/dog.js';
+import { createTestDog } from '../test-fixtures/dog.js';
 import { initSheepBarkListener } from '../src/entities/sheep-ai.js';
 import { createSheepManager } from '../src/entities/sheep.js';
 import { createGameFlow } from '../src/game/flow.js';
@@ -46,7 +46,7 @@ export async function createGame(spawnList, { pen, dogStart, seed = 12345, useTe
   if (useTerrain) context.terrain = createTerrain(context);
   if (dogStart) {
     context.input = { move: { x: 0, y: 0 }, sprint: false, down: () => false, pressed: () => false };
-    context.dog = await createDog(context);
+    context.dog = createTestDog(context);
     const [x, z] = dogStart;
     context.dog.position.set(x, context.terrain.getHeightAt(x, z) + context.dog.position.y, z);
   }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Scene } from 'three';
 import { createEventBus } from '../src/core/events.js';
-import { createDog } from '../src/entities/dog.js';
+import { createTestDog } from '../test-fixtures/dog.js';
 import { createGameFlow } from '../src/game/flow.js';
 import { createHUD } from '../src/ui/hud.js';
 
@@ -54,7 +54,7 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   };
   const context = {
     events,
-    dog: await createDog(dogContext),
+    dog: createTestDog(dogContext),
     sheep: { list: Array.from({ length: 5 }) },
     settings: { panel: { open: false } }
   };
