@@ -3,7 +3,7 @@ import { after, before, test } from 'node:test';
 import { Box3, Color, Raycaster, Scene, Vector3 } from 'three';
 import { createEventBus } from '../src/core/events.js';
 import { createRandom } from '../src/core/random.js';
-import { createDog } from '../src/entities/dog.js';
+import { createTestDog, getDogLimbs } from '../test-fixtures/dog.js';
 import { clearObstacleSpawns } from '../src/entities/animal-contact.js';
 import { initSheepBarkListener } from '../src/entities/sheep-ai.js';
 import { createSheepModel, HOOF_HEIGHT } from '../src/entities/sheep-model.js';
@@ -68,7 +68,7 @@ function createGame(spawnList, { pen, dogStart, seed = 12345, getHeightAt = () =
   if (useTerrain) context.terrain = createTerrain(context);
   if (dogStart) {
     context.input = { move: { x: 0, y: 0 }, sprint: false, down: () => false, pressed: () => false };
-    context.dog = createDog(context);
+    context.dog = createTestDog(context);
     const [x, z] = dogStart;
     context.dog.position.set(x, context.terrain.getHeightAt(x, z) + context.dog.position.y, z);
   }
@@ -216,7 +216,7 @@ test('a dog can jump onto a sheep from level ground and jump off at 60 fps and t
     const wool = sheep.model.userData.body.children.find(child => child.userData.isFur);
     const shell = wool.children.findLast(child => child.material.opacity > child.material.alphaTest);
     const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0));
-    for (const paw of game.dog.group.children.filter(child => child.isMesh)) {
+    for (const { paw } of getDogLimbs(game.dog)) {
       const center = paw.getWorldPosition(new Vector3());
       ray.ray.origin.set(center.x, support + 1, center.z);
       const fleece = ray.intersectObject(shell)[0];
