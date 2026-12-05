@@ -226,6 +226,16 @@ export function importLevel(name, json) {
   }
 }
 
+export function importLevelFile(filename, json) {
+  const level = parseLevel(json);
+  const names = new Set(getLevelNames());
+  const base = filename.replace(/\.json$/i, '').trim() || '自定义关卡';
+  let name = base;
+  for (let copy = 2; names.has(name); copy++) name = `${base} (${copy})`;
+  saveLevel(name, level);
+  return name;
+}
+
 export function savePreviewLevel(data) {
   const level = parseLevel(JSON.stringify(data));
   sessionStorage.setItem(PREVIEW_KEY, JSON.stringify(level));

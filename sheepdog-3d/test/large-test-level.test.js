@@ -3,12 +3,13 @@ import { test } from 'node:test';
 import { createRandom } from '../src/core/random.js';
 import { createEditor } from '../src/editor.js';
 import {
-  exportLevel, getLevel, getLevelNames, getLevelTitle, loadLevel, loadPreviewLevel, parseLevel
+  exportLevel, getLevel, getLevelNames, getLevelTitle, importLevelFile, loadLevel, loadPreviewLevel, parseLevel
 } from '../src/game/level-loader.js';
 import { levelUrl, shouldStartGame } from '../src/game/route.js';
 import { createLevelPreview } from '../src/ui/level-preview.js';
 import { createPenLayout, keepSpawnInsideStoneWall } from '../src/world/enclosure-layout.js';
 import { FIELD_BOUNDS, getFieldBounds } from '../src/world/field.js';
+import { createLevelRandom, resolveLevelSeed } from '../src/world/level-random.js';
 import { defaultProps, getPropPreviewFootprint } from '../src/world/prop-layout.js';
 
 const PRESET = 'pasture-test-2';
@@ -39,10 +40,11 @@ function fakeStorage(initial = []) {
 function fakeCanvas() {
   const handlers = new Map();
   const sheepCenters = [];
+  const strokeColors = [];
   let ellipseX;
   let captured = false;
   const ctx = {
-    beginPath: noop, arc: noop, moveTo: noop, lineTo: noop, stroke: noop,
+    beginPath: noop, arc: noop, moveTo: noop, lineTo: noop, stroke() { strokeColors.push(this.strokeStyle); },
     drawImage: noop, clearRect: noop, fillRect: noop, setLineDash: noop,
     strokeText: noop, fillText: noop, isPointInPath: () => false,
     createLinearGradient: () => ({ addColorStop: noop }),
@@ -50,7 +52,7 @@ function fakeCanvas() {
     fill() { if (this.fillStyle === '#fff9e4') sheepCenters.push(ellipseX); }
   };
   return {
-    sheepCenters,
+    sheepCenters, strokeColors,
     clientWidth: 1000,
     clientHeight: 600,
     clientLeft: 1,
@@ -163,6 +165,8 @@ test('replacing a colored sheep keeps both save-as and game preview usable', t =
   const editor = createEditor(canvas);
   editor.loadFrom('party-colors');
   assert.equal(editor.getSheepView().hasTeams, true);
+  assert(canvas.strokeColors.includes('#e7534f'));
+  assert(canvas.strokeColors.includes('#4598ff'));
   const level = editor.getLevelData();
   const { pos, team } = level.sheep.find(sheep => sheep.team === 'blue');
   const bounds = getFieldBounds(level);
@@ -177,6 +181,33 @@ test('replacing a colored sheep keeps both save-as and game preview usable', t =
     assert.equal(result.sheep.length, level.sheep.length);
     assert.equal(result.sheep.at(-1).team, team);
   }
+});
+
+test('the host can import an exported level without overwriting an existing name', t => {
+  const storage = fakeStorage([[STORE_PREFIX + '移植关卡', JSON.stringify({ sheep: [{ pos: [0, 0] }] })]]);
+  stubGlobal(t, 'localStorage', storage);
+  const json = exportLevel('party-colors');
+  const name = importLevelFile('移植关卡.json', json);
+  assert.equal(name, '移植关卡 (2)');
+  assert(getLevelNames().includes(name));
+  assert.deepEqual(getLevel(name), parseLevel(json));
+  assert.deepEqual(getLevel('移植关卡').sheep, [{ pos: [0, 0] }]);
+  assert.throws(() => importLevelFile('坏关卡.json', '{"sheep":false}'), /羊群格式无效/);
+  assert(!getLevelNames().includes('坏关卡'));
+});
+
+test('authored and legacy level seeds use the original terrain, sheep, and prop streams', () => {
+  const level = getLevel('party-colors');
+  const seed = resolveLevelSeed(level);
+  assert.equal(seed, level.seed);
+  assert.equal(resolveLevelSeed(level, 0), 0);
+  assert.equal(resolveLevelSeed(getLevel('test')), 123);
+  const previous = createRandom(seed);
+  const { root, terrain, sheep, props } = createLevelRandom(seed, level.sheep.length);
+  assert.equal(terrain.seed, previous.fork().seed);
+  for (const stream of sheep) assert.equal(stream.seed, previous.fork().seed);
+  assert.equal(props.seed, previous.fork().seed);
+  assert.equal(root.fork().seed, previous.fork().seed);
 });
 
 test('the editor and card use the full playable area and preserve edited bounds', t => {

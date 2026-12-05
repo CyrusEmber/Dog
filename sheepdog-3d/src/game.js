@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { parseParams } from './core/config.js';
-import { createRandom } from './core/random.js';
+import { createLevelRandom, resolveLevelSeed } from './world/level-random.js';
 import { createEventBus } from './core/events.js';
 import { createInput } from './input/input.js';
 import { createGamepadInput } from './input/gamepad.js';
 import { createTerrain } from './world/terrain.js';
 import { getFieldBounds } from './world/field.js';
 import { createDog } from './entities/dog.js';
-import { clearObstacleSpawns, separateDogs } from './entities/animal-contact.js';
+import { clearObstacleSpawns } from './entities/animal-contact.js';
 import { createSheepManager } from './entities/sheep.js';
 import { initSheepBarkListener } from './entities/sheep-ai.js';
 import { createPens } from './world/pen.js';
@@ -18,6 +18,7 @@ import { createPartyRound } from './game/party.js';
 import { nextCampaignLevel } from './game/campaign.js';
 import { createPartyTerrain } from './world/party-terrain.js';
 import { captureWorldSpawn, resetWorld } from './game/reset.js';
+import { createSimulationStep } from './game/simulation.js';
 import { createGameOverUI } from './ui/game-over.js';
 import { createHUD } from './ui/hud.js';
 import { createDebugVisualizers } from './debug/visualizers.js';
@@ -64,8 +65,7 @@ const localCoop = !network && urlParams.get('coop') === '1';
 const preview = urlParams.has('preview') ? loadPreviewLevel() : null;
 const levelData = options.level ?? preview ?? loadLevel(params.level);
 if (network) params.dt = undefined;
-if (options.seed !== undefined) params.seed = options.seed;
-else if (!urlParams.has('seed') && Number.isInteger(levelData.seed)) params.seed = levelData.seed;
+params.seed = resolveLevelSeed(levelData, options.seed ?? Number.parseInt(urlParams.get('seed'), 10));
 console.log('Params:', params);
 
 // --- context (render needs scene+camera before it can init) ---
@@ -73,7 +73,8 @@ const scene  = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(params.fov, window.innerWidth / window.innerHeight, 0.1, 1000);
 camera.position.set(0, 20, 20);
 camera.lookAt(15, 0, 12);
-const rng    = createRandom(params.seed);
+const random = createLevelRandom(params.seed, levelData.sheep.length);
+const rng    = random.root;
 const events = createEventBus();
 const time   = { t: 0, dt: 0, frame: 0, real: 0 };
 
@@ -82,8 +83,6 @@ const context = { THREE, scene, camera, params, rng, events, time, fieldBounds, 
 context.objective = levelData.objective;
 context.nextLevel = network ? undefined : nextCampaignLevel(params.level);
 if (localCoop || network || levelData.party) context.party = createPartyRound(context, levelData);
-let dogContacts = new Set();
-events.on('game:reset', () => { dogContacts = new Set(); });
 window.__G = context;
 
 // --- initializeSystem: try factory, fall back to stub on failure ---
@@ -123,7 +122,7 @@ return (async () => {
   window.addEventListener('resize', () => context.render.resize());
 
   await initializeSystem('input',   () => createInput(context));
-  await initializeSystem('terrain', () => createTerrain(context), true);
+  await initializeSystem('terrain', () => createTerrain(context, random.terrain), true);
 
   async function spawnDog(start) {
     const dog = await createDog(context);
@@ -149,13 +148,13 @@ return (async () => {
     const spawnList = levelData.sheep.map(sheep => ({
       ...sheep, pos: keepSpawnInsideStoneWall(sheep.pos, context.terrain.bounds)
     }));
-    const mgr = createSheepManager(context, spawnList);
+    const mgr = createSheepManager(context, spawnList, random.sheep);
     initSheepBarkListener(context);
     return mgr;
   }, !!network);
 
   await initializeSystem('pen',         () => createPens(context, levelData), !!network);
-  await initializeSystem('props',       () => createProps(context, levelData), !!network);
+  await initializeSystem('props',       () => createProps(context, levelData, random.props), !!network);
   if (levelData.party) await initializeSystem('partyTerrain', () => createPartyTerrain(context, levelData), !!network);
   if (network) {
     const [x, z] = levelData.dogStart;
@@ -237,6 +236,7 @@ return (async () => {
 });
 
 function startGameLoop() {
+  const stepSimulation = createSimulationStep(context, updateSystem);
   // --- __stats for console inspection ---
   window.__stats = () => ({
     ...(context.render ? context.render.stats() : {}),
@@ -267,39 +267,14 @@ function startGameLoop() {
     time.real = now / 1000;
     time.frame++;
 
-    updateSystem('gamepad', dt);
     const playing = context.flow.state === 'playing';
+    const advanced = stepSimulation(dt);
     if (network) {
-      const active = network.playing && !context.settings?.panel.open;
-      if (active) updateSystem('input', dt);
-      if (network.playing || network.phase === 'countdown') {
-        updateSystem('dog', dt, context.dog, active ? undefined : network.neutral(context.dogCamera));
-      }
-      if (network.playing) dogContacts = separateDogs(context, dogContacts);
-      if (network.host && ['playing', 'victory', 'defeat'].includes(network.phase)) {
-        if (playing) updateSystem('party', dt);
-        updateSystem('sheep', dt);
-        updateSystem('flow', dt);
-      }
-      network.frame(dt);
       if (!['victory', 'defeat'].includes(network.phase)) updateSystem('dogCamera', dt);
       if (playing) updateSystem('grass', dt);
-    } else if (!context.settings?.panel.open && (!playing || !context.gamepad || context.gamepad.connected)) {
-      if (playing) {
-        updateSystem('input', dt);
-        updateSystem('dog', dt);
-        if (context.gamepad) {
-          updateSystem('dog2', dt, context.dogs[1], context.gamepad.intent(context.dogCamera));
-          dogContacts = separateDogs(context, dogContacts);
-        }
-        updateSystem('party', dt);
-      }
-      updateSystem('sheep', dt);
-      if (playing) {
-        updateSystem('dogCamera', dt);
-        updateSystem('grass', dt);
-        updateSystem('flow', dt);
-      }
+    } else if (advanced && playing) {
+      updateSystem('dogCamera', dt);
+      updateSystem('grass', dt);
     }
     updateSystem('weather', dt);
     if (context.party && context.flow.state === 'victory') {

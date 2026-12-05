@@ -48,7 +48,8 @@ export function createInterpolation(delay = 100) {
 export function worldHash(context) {
   let hash = 2166136261;
   const { bounds, getHeightAt } = context.terrain;
-  const parts = [context.pen.layout.position, context.pen.layout.rotation, context.pen.layout.width,
+  const pens = context.pen.layouts ?? [context.pen.layout];
+  const parts = [pens.map(({ position, rotation, width, team }) => [position, rotation, width, team]),
     ...context.props.colliders.map(prop => [prop.x, prop.z, prop.bottom, prop.top, prop.radiusX, prop.radiusZ])];
   for (let z = 0; z <= 16; z++) for (let x = 0; x <= 16; x++) {
     parts.push(Math.round(getHeightAt(bounds.minX + (bounds.maxX - bounds.minX) * x / 16,

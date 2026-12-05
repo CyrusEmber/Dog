@@ -1,11 +1,11 @@
 import { getLevelNames, getLevel, parseLevel, saveLevel, savePreviewLevel } from './game/level-loader.js';
-import { createRandom } from './core/random.js';
 import { clamp } from './core/math.js';
 import { createPropEditor, snapped } from './editor-props.js';
 import { normalizeSheepPersonality, SHEEP_PERSONALITY_LABELS } from './entities/sheep-personalities.js';
 import { getFieldBounds } from './world/field.js';
-import { clampGateWidth, createPenLayout, createStoneWallLayout, keepSpawnInsideStoneWall } from './world/enclosure-layout.js';
-import { defaultProps } from './world/prop-layout.js';
+import { clampGateWidth, createLevelPenLayouts, createStoneWallLayout, keepSpawnInsideStoneWall } from './world/enclosure-layout.js';
+import { createLevelRandom, resolveLevelSeed } from './world/level-random.js';
+import { resolveLevelProps } from './world/prop-layout.js';
 import { createTerrainHeights } from './world/terrain-heights.js';
 
 const WIDTH = 768;
@@ -69,15 +69,12 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     paintCtx.globalCompositeOperation = 'source-over';
   }
 
-  function visibleProps(penPosition = createPenLayout(level.pen, bounds, level.sheep.length).position) {
+  function visibleProps(penPosition = createLevelPenLayouts(level, bounds)[0].position) {
     if (level.props !== undefined) return level.props;
     const key = JSON.stringify([level.seed, level.fieldScale, level.sheep.length, penPosition]);
     if (key !== cachedLegacyKey) {
-      const rng = createRandom(level.seed);
-      // 游戏先为地形和每只羊分出一个随机流，再为道具分流。
-      rng.fork();
-      for (const sheep of level.sheep) rng.fork();
-      cachedLegacyLayout = defaultProps(bounds, penPosition, rng.fork());
+      const { props: rng } = createLevelRandom(level.seed, level.sheep.length);
+      cachedLegacyLayout = resolveLevelProps(level, bounds, penPosition, rng);
       cachedLegacyKey = key;
     }
     return cachedLegacyLayout;
@@ -123,17 +120,21 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     }
     ctx.stroke();
 
-    const pen = createPenLayout(level.pen, bounds, level.sheep.length);
+    const pens = createLevelPenLayouts(level, bounds);
     drawSegments(stoneWall.segments, '#aba99d');
-    drawSegments(pen.segments, '#d1aa72');
-    for (const { x, z, gate } of pen.posts) drawPoint([x, z], SOIL, gate ? 2.6 : 1.7);
+    for (const pen of pens) {
+      drawSegments(pen.segments, TEAM_COLORS[pen.team] ?? '#d1aa72');
+      for (const { x, z, gate } of pen.posts) drawPoint([x, z], SOIL, gate ? 2.6 : 1.7);
+    }
 
-    props.draw(visibleProps(pen.position), mode, pointer, preset, size, yaw);
+    props.draw(visibleProps(pens[0].position), mode, pointer, preset, size, yaw);
 
-    const [x1, z1] = pen.toWorld(-pen.width / 2, 0);
-    const [x2, z2] = pen.toWorld(pen.width / 2, 0);
     ctx.setLineDash([4, 3]);
-    drawSegments([{ x1, z1, x2, z2, thickness: 0.24 }], '#f0c040');
+    for (const pen of pens) {
+      const [x1, z1] = pen.toWorld(-pen.width / 2, 0);
+      const [x2, z2] = pen.toWorld(pen.width / 2, 0);
+      drawSegments([{ x1, z1, x2, z2, thickness: 0.24 }], '#f0c040');
+    }
     ctx.setLineDash([]);
     drawPoint(keepSpawnInsideStoneWall(level.dogStart, bounds, 0.7), '#60bafa', 6);
     for (const sheep of level.sheep) {
@@ -171,7 +172,7 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
   }
 
   function restore(snapshot) {
-    level = { ...snapshot, seed: Number.isInteger(snapshot.seed) ? snapshot.seed : 123 };
+    level = { ...snapshot, seed: resolveLevelSeed(snapshot) };
     bounds = getFieldBounds(level);
     fieldWidth = bounds.maxX - bounds.minX;
     fieldDepth = bounds.maxZ - bounds.minZ;
@@ -181,7 +182,7 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     canvas.style.setProperty('--field-aspect', canvas.width / canvas.height);
     stoneWall = createStoneWallLayout(bounds);
     sheepLimit = Math.max(level.fieldScale > 1 ? 50 : 12, level.sheep.length);
-    terrainHeight = createTerrainHeights(createRandom(level.seed).fork(), bounds).getHeightAt;
+    terrainHeight = createTerrainHeights(createLevelRandom(level.seed, level.sheep.length).terrain, bounds).getHeightAt;
     props.reset();
     selectedSheep = null;
     activeStroke = null;

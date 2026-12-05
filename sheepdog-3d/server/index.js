@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { WebSocketServer, WebSocket } from 'ws';
-import { DOG_PACKET, WORLD_PACKET, PROTOCOL } from '../src/net/protocol.js';
+import { DOG_PACKET, WORLD_PACKET, PROTOCOL, MAX_MESSAGE_BYTES } from '../src/net/protocol.js';
 
 const dist = new URL('../dist/', import.meta.url);
 const isLoopback = address => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address);
@@ -45,9 +45,10 @@ export function createRelay({ lag = 0, jitter = 0, loss = 0 } = {}) {
       } else stream.pipe(res);
     });
   });
-  const sockets = new WebSocketServer({ server: http, path: '/session', maxPayload: 256 * 1024,
+  const sockets = new WebSocketServer({ server: http, path: '/session', maxPayload: MAX_MESSAGE_BYTES,
     perMessageDeflate: false, verifyClient: acceptsOrigin });
   const players = new Map();
+  const delayed = new WeakMap();
   let build;
   let load;
   let state = 'lobby';
@@ -55,15 +56,41 @@ export function createRelay({ lag = 0, jitter = 0, loss = 0 } = {}) {
   let latestState;
   let readyTimeout;
 
+  function queuedBytes(socket) {
+    return socket.bufferedAmount + (delayed.get(socket)?.bytes ?? 0);
+  }
+
+  function drain(socket, queue) {
+    if (socket.readyState !== WebSocket.OPEN) {
+      delayed.delete(socket);
+      return;
+    }
+    const now = Date.now();
+    while (queue.packets[0]?.at <= now) {
+      const { value } = queue.packets.shift();
+      queue.bytes -= value.length;
+      socket.send(value, { binary: true });
+    }
+    if (queue.packets.length) {
+      queue.timer = setTimeout(() => drain(socket, queue), queue.packets[0].at - now).unref();
+    } else delayed.delete(socket);
+  }
+
   function send(peer, value, binary = false) {
     const socket = peer?.socket;
     if (socket?.readyState !== WebSocket.OPEN) return false;
-    if (binary && (socket.bufferedAmount > MAX_QUEUE || (loss && Math.random() < loss))) return false;
-    const deliver = () => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(binary ? value : control(value), { binary });
-    };
-    if (binary && (lag || jitter)) setTimeout(deliver, Math.max(0, lag + jitter * (Math.random() * 2 - 1))).unref();
-    else deliver();
+    if (binary && (queuedBytes(socket) > MAX_QUEUE || (loss && Math.random() < loss))) return false;
+    if (binary && (lag || jitter)) {
+      const now = Date.now();
+      const at = now + Math.max(0, lag + jitter * (Math.random() * 2 - 1));
+      const queue = delayed.get(socket) ?? { packets: [], bytes: 0 };
+      queue.packets.push({ value, at });
+      queue.bytes += value.length;
+      if (!delayed.has(socket)) {
+        delayed.set(socket, queue);
+        drain(socket, queue);
+      }
+    } else socket.send(binary ? value : control(value), { binary });
     return true;
   }
 
@@ -77,7 +104,7 @@ export function createRelay({ lag = 0, jitter = 0, loss = 0 } = {}) {
     for (const guest of players.values()) {
       if (!guest.id || !guest.ready || guest.socket?.readyState !== WebSocket.OPEN) continue;
       if (guest.needsFullSnapshot && !full) {
-        if (guest.socket.bufferedAmount <= MAX_QUEUE) requestFull = true;
+        if (queuedBytes(guest.socket) <= MAX_QUEUE) requestFull = true;
         continue;
       }
       guest.needsFullSnapshot = !send(guest, packet, true);
@@ -159,6 +186,11 @@ export function createRelay({ lag = 0, jitter = 0, loss = 0 } = {}) {
       }
       if (peer.socket !== socket) return;
       if (msg.type === 'ping') return send(peer, { type: 'pong', sent: msg.sent, at: Date.now() });
+      if (msg.type === 'resync' && peer.id && peer.ready && msg.epoch === epoch &&
+          ['countdown', 'playing', 'victory', 'defeat'].includes(state)) {
+        peer.needsFullSnapshot = true;
+        return send(players.get(0), { type: 'resync', epoch });
+      }
       if (msg.type === 'rename' && state === 'lobby') {
         peer.name = String(msg.name ?? '').trim().slice(0, 20) || `玩家 ${peer.id + 1}`;
         roster();
@@ -228,6 +260,8 @@ export function createRelay({ lag = 0, jitter = 0, loss = 0 } = {}) {
     });
 
     socket.on('close', () => {
+      clearTimeout(delayed.get(socket)?.timer);
+      delayed.delete(socket);
       if (!peer || peer.socket !== socket) return;
       peer.socket = null;
       if (peer.id === 0) {

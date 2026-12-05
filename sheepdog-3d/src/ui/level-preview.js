@@ -1,6 +1,8 @@
 import { clamp } from '../core/math.js';
-import { createPenLayout } from '../world/enclosure-layout.js';
+import { createLevelPenLayouts } from '../world/enclosure-layout.js';
 import { FIELD_WIDTH, getFieldBounds } from '../world/field.js';
+import { createLevelRandom, resolveLevelSeed } from '../world/level-random.js';
+import { resolveLevelProps } from '../world/prop-layout.js';
 
 const WIDTH = 376;
 const HEIGHT = 200;
@@ -110,12 +112,12 @@ export function createLevelPreview(level) {
   }
 
   paintField(ctx);
-  for (const pen of level.pens ?? [level.pen]) {
-    paintPen(ctx, createPenLayout({ ...pen, rotation: pen.rotation % 360 }, bounds, level.sheep.length), project, symbolScale);
-  }
+  const pens = createLevelPenLayouts(level, bounds);
+  for (const pen of pens) paintPen(ctx, pen, project, symbolScale);
+  const { props: rng } = createLevelRandom(resolveLevelSeed(level), level.sheep.length);
   const markers = [
     ...mapMarkers(level.sheep, 150, 'sheep'),
-    ...mapMarkers(level.props ?? [], 60, 'prop'),
+    ...mapMarkers(resolveLevelProps(level, bounds, pens[0].position, rng), 60, 'prop'),
     { kind: 'dog', item: { pos: level.dogStart } }
   ];
   markers.sort((a, b) => a.item.pos[1] - b.item.pos[1]);

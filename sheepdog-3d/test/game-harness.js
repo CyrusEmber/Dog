@@ -5,6 +5,7 @@ import { createTestDog } from '../test-fixtures/dog.js';
 import { initSheepBarkListener } from '../src/entities/sheep-ai.js';
 import { createSheepManager } from '../src/entities/sheep.js';
 import { createGameFlow } from '../src/game/flow.js';
+import { createSimulationStep } from '../src/game/simulation.js';
 import { FIELD_BOUNDS } from '../src/world/field.js';
 import { createGrazingMap } from '../src/world/meadow.js';
 import { createMeadowCover } from '../src/world/meadow-cover.js';
@@ -28,7 +29,9 @@ export function removeDocument() {
   delete globalThis.document;
 }
 
-export async function createGame(spawnList, { pen, dogStart, seed = 12345, useTerrain = false, fieldBounds = FIELD_BOUNDS } = {}) {
+export function createGame(spawnList, {
+  pen, dogStart, seed = 12345, getHeightAt = () => 0, useTerrain = false, fieldBounds = FIELD_BOUNDS
+} = {}) {
   const context = {
     scene: new Scene(),
     renderer: { capabilities: { getMaxAnisotropy: () => 1 } },
@@ -39,7 +42,7 @@ export async function createGame(spawnList, { pen, dogStart, seed = 12345, useTe
     dog: { position: new Vector3(-30, 0, -30) },
     terrain: {
       bounds: fieldBounds,
-      getHeightAt: () => 0,
+      getHeightAt,
       cover: createMeadowCover(fieldBounds),
       grazing: createGrazingMap(fieldBounds)
     }
@@ -51,17 +54,18 @@ export async function createGame(spawnList, { pen, dogStart, seed = 12345, useTe
     const [x, z] = dogStart;
     context.dog.position.set(x, context.terrain.getHeightAt(x, z) + context.dog.position.y, z);
   }
+  context.dog.id = 0;
+  context.dogs = [context.dog];
   context.sheep = createSheepManager(context, spawnList);
   initSheepBarkListener(context);
   if (pen) context.pen = createPen(context, pen);
   context.flow = createGameFlow(context);
+  context.step = createSimulationStep(context);
   return context;
 }
 
-export function tick(game, dt = DT) {
-  game.dog.update?.(dt);
-  game.sheep.update(dt);
-  game.flow.update(dt);
+export function tick(game, dt = DT, afterDogs) {
+  game.step(dt, afterDogs);
 }
 
 // 固定的犬输入脚本：前冲、横移、倒退、斜移，期间周期性吠叫和跳跃。只依赖帧号，所以可重复。

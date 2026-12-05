@@ -1,27 +1,20 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { Box3, Color, Raycaster, Scene, Vector3 } from 'three';
-import { createEventBus } from '../src/core/events.js';
+import { Box3, Color, Raycaster, Vector3 } from 'three';
 import { createRandom } from '../src/core/random.js';
-import { createTestDog, getDogLimbs } from '../test-fixtures/dog.js';
+import { getDogLimbs } from '../test-fixtures/dog.js';
 import { clearObstacleSpawns, overlapsSheepBody } from '../src/entities/animal-contact.js';
-import { initSheepBarkListener } from '../src/entities/sheep-ai.js';
 import { createSheepModel, HOOF_HEIGHT } from '../src/entities/sheep-model.js';
-import { createSheepManager } from '../src/entities/sheep.js';
-import { createGameFlow } from '../src/game/flow.js';
 import { getLevel, parseLevel } from '../src/game/level-loader.js';
 import { runTests } from '../src/test/deterministic.js';
 import { barrierAllows, contact } from '../src/world/barrier-contact.js';
 import { FIELD_BOUNDS } from '../src/world/field.js';
-import { createGrazingMap } from '../src/world/meadow.js';
-import { createMeadowCover } from '../src/world/meadow-cover.js';
 import { createPen } from '../src/world/pen.js';
 import { createProps } from '../src/world/props.js';
 import { createPropPreset } from '../src/world/prop-layout.js';
-import { createTerrain } from '../src/world/terrain.js';
 import { createPenLayout, createStoneWallLayout, keepSpawnInsideStoneWall } from '../src/world/enclosure-layout.js';
+import { createGame, DT, installDocument, removeDocument, tick } from './game-harness.js';
 
-const DT = 1 / 60;
 const speed = sheep => Math.hypot(sheep.velocity.x, sheep.velocity.z);
 
 // World-space targets from the neutral standing design, before adding the visible wool shells.
@@ -29,63 +22,8 @@ const SHEEP_SIZE = [1.498263, 1.410500, 2.335000];
 const HEAD_SIZE = [1.053809, 0.679304, 0.708462];
 const HOOF_SIZE = [0.130200, 0.068200, 0.142600];
 
-before(() => {
-  // The wool material uses a Canvas 2D texture. No GPU is needed for the real game modules below.
-  globalThis.document = {
-    createElement(tagName) {
-      assert.equal(tagName, 'canvas');
-      return {
-        getContext(type) {
-          assert.equal(type, '2d');
-          return {
-            createImageData(width, height) { return { data: new Uint8ClampedArray(width * height * 4) }; },
-            putImageData() {}
-          };
-        }
-      };
-    }
-  };
-});
-
-after(() => {
-  delete globalThis.document;
-});
-
-function createGame(spawnList, { pen, dogStart, seed = 12345, getHeightAt = () => 0, useTerrain = false } = {}) {
-  const context = {
-    scene: new Scene(),
-    renderer: { capabilities: { getMaxAnisotropy: () => 1 } },
-    params: {},
-    rng: createRandom(seed),
-    events: createEventBus(),
-    dog: { position: new Vector3(-30, 0, -30) },
-    terrain: {
-      bounds: FIELD_BOUNDS,
-      getHeightAt,
-      cover: createMeadowCover(FIELD_BOUNDS),
-      grazing: createGrazingMap(FIELD_BOUNDS)
-    }
-  };
-  if (useTerrain) context.terrain = createTerrain(context);
-  if (dogStart) {
-    context.input = { move: { x: 0, y: 0 }, sprint: false, down: () => false, pressed: () => false };
-    context.dog = createTestDog(context);
-    const [x, z] = dogStart;
-    context.dog.position.set(x, context.terrain.getHeightAt(x, z) + context.dog.position.y, z);
-  }
-  context.sheep = createSheepManager(context, spawnList);
-  initSheepBarkListener(context);
-  if (pen) context.pen = createPen(context, pen);
-  context.flow = createGameFlow(context);
-  return context;
-}
-
-function tick(game, dt = DT, afterDog) {
-  game.dog.update?.(dt);
-  afterDog?.();
-  game.sheep.update(dt);
-  game.flow.update(dt);
-}
+before(installDocument);
+after(removeDocument);
 
 test('sprinting dogs move sheep by contact at 60 fps and at the frame limit', async () => {
   for (const dt of [DT, 0.05]) {

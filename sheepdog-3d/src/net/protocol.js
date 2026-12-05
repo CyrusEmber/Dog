@@ -1,4 +1,5 @@
 export const PROTOCOL = 1;
+export const MAX_MESSAGE_BYTES = 256 * 1024;
 export const DOG_PACKET = 1;
 export const WORLD_PACKET = 2;
 const DOG_BYTES = 17;

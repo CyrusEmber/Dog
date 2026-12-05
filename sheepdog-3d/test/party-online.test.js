@@ -10,7 +10,7 @@ import { CAMPAIGN, campaignNames } from '../src/game/campaign.js';
 import { getLevel } from '../src/game/level-loader.js';
 import { createPartyRound, partyPhase } from '../src/game/party.js';
 import { createInterpolation } from '../src/net/interpolation.js';
-import { decodePacket, encodeDog, encodeWorld, PROTOCOL } from '../src/net/protocol.js';
+import { decodePacket, encodeDog, encodeWorld, MAX_MESSAGE_BYTES, PROTOCOL } from '../src/net/protocol.js';
 import { connectSession, createMirrorFlow } from '../src/net/session.js';
 import { FIELD_BOUNDS } from '../src/world/field.js';
 import { createPens } from '../src/world/pen.js';
@@ -45,8 +45,8 @@ test('world packets preserve epoch, team totals and the complete sheep state set
   assert.equal(frames.sample(3, 2800).x, .3);
 });
 
-test('relay locks the roster, accepts only the host outcome, and reopens the round in the same room', async t => {
-  const relay = createRelay();
+test('relay locks the roster, preserves snapshot order under jitter, and recovers after backpressure', async t => {
+  const relay = createRelay({ jitter: 100 });
   await new Promise(resolve => relay.http.listen(0, '127.0.0.1', resolve));
   t.after(() => {
     for (const ws of relay.sockets.clients) ws.terminate();
@@ -130,6 +130,19 @@ test('relay locks the roster, accepts only the host outcome, and reopens the rou
   assert.equal(packet.penned, 1);
   assert.equal(packet.sheep[0].state, 'penned');
 
+  const jitter = [0.99, 0.99, 0, 0];
+  t.mock.method(Math, 'random', () => jitter.shift() ?? 0.5);
+  world(4, true, [sheep]);
+  world(5, false, []);
+  assert.equal((await countdownGuest.take('world')).packet.seq, 4);
+  assert.equal((await countdownGuest.take('world')).packet.seq, 5);
+
+  countdownGuest.send('resync', { epoch: 0 });
+  await host.take('resync');
+  world(6, false, [sheep]);
+  world(7, true, [sheep]);
+  assert.equal((await countdownGuest.take('world')).packet.seq, 7);
+
   countdownGuest.ws.close();
   await new Promise(resolve => countdownGuest.ws.once('close', resolve));
   host.send('kick', { id: 2 });
@@ -187,8 +200,32 @@ function setupSession(t, id) {
   network.attach(game);
   return { game, scene, receive, network, sent, receiveDog(pose) {
     socket.onmessage({ data: encodeDog({ id: 1, x: 0, z: 0, yaw: 0, ...pose }, 0, FIELD_BOUNDS) });
+  }, receiveWorld(packet) {
+    socket.onmessage({ data: encodeWorld({ epoch: 0, timeLeft: 100, dogs: [], sheep: [], ...packet }, FIELD_BOUNDS) });
   } };
 }
+
+test('a guest holds deltas after a sequence gap and resumes with a full snapshot', t => {
+  const { game, receiveWorld, network, sent } = setupSession(t, 1);
+  const at = Date.now() - 500;
+  receiveWorld({ seq: 65535, at, full: true, penned: 1 });
+  receiveWorld({ seq: 1, at: at + 100, penned: 3 });
+  receiveWorld({ seq: 0, at: at + 50, penned: 2 });
+  assert.equal(game.flow.sheepInPen, 1);
+  assert.equal(sent.map(JSON.parse).filter(message => message.type === 'resync').length, 1);
+  receiveWorld({ seq: 0, at: at + 50, full: true, penned: 2 });
+  assert.equal(game.flow.sheepInPen, 2);
+  receiveWorld({ seq: 1, at: at + 100, penned: 3 });
+  assert.equal(game.flow.sheepInPen, 3);
+  assert.equal(network.metrics().dropped, 2);
+});
+
+test('an oversized level is rejected locally before it can close the room socket', t => {
+  const { network, sent } = setupSession(t, 0);
+  const previous = sent.length;
+  assert.throws(() => network.load({ title: '羊'.repeat(MAX_MESSAGE_BYTES / 3 + 1) }, 123, {}), /上限/);
+  assert.equal(sent.length, previous);
+});
 
 test('in-place reconnect removes departed dogs before the following roster message', t => {
   const { game, scene, receive } = setupSession(t, 1);
@@ -208,7 +245,7 @@ test('host accepts a guest standing on and jumping off a high prop, then correct
   const standingY = platform.top + HIP_HEIGHT;
   receiveDog({ y: standingY, flags: 1 });
   assert.equal(corrections().length, 0);
-  network.frame(0);
+  network.applyRemote(0);
   assert(Math.abs(game.dogs[1].position.y - standingY) < .01);
   receiveDog({ y: standingY + 1.5 });
   receiveDog({ x: 4, y: standingY + 1 });

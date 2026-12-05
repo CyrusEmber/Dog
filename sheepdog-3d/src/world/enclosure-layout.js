@@ -8,6 +8,12 @@ export function clampGateWidth(width) {
   return clamp(width, MIN_GATE_WIDTH, 12);
 }
 
+export function createLevelPenLayouts(level, bounds) {
+  return (level.pens ?? [level.pen]).map(config => ({
+    ...createPenLayout(config, bounds, level.sheep?.length), team: config?.team
+  }));
+}
+
 export function createStoneWallLayout(bounds = FIELD_BOUNDS) {
   const corners = [
     [bounds.minX + WALL_INSET, bounds.minZ + WALL_INSET],

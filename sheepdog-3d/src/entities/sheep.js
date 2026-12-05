@@ -26,7 +26,7 @@ const DEFAULT_SPAWN = [
   { pos: [30, 15], personality: 'normal' }
 ];
 
-export function createSheepManager(context, spawnList) {
+export function createSheepManager(context, spawnList, spawnRandom = []) {
   const { scene } = context;
   const list = [];
   const mouthPosition = new THREE.Vector3();
@@ -36,7 +36,7 @@ export function createSheepManager(context, spawnList) {
 
   function spawn(pos, personality, team) {
     personality = normalizeSheepPersonality(personality);
-    const rng     = context.rng.fork();
+    const rng     = spawnRandom[list.length] ?? context.rng.fork();
     const variant = generateVariant(rng);
     // 先保留旧的行为和动画分流，再抽取新增的体型变化。
     const behaviorRng = rng.fork();

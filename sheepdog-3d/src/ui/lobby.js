@@ -1,6 +1,7 @@
 import { connectSession } from '../net/session.js';
-import { getLevel, getLevelNames, getLevelTitle } from '../game/level-loader.js';
+import { getLevel, getLevelNames, getLevelTitle, importLevelFile } from '../game/level-loader.js';
 import { parseParams } from '../core/config.js';
+import { resolveLevelSeed } from '../world/level-random.js';
 import { readSettings } from './settings.js';
 
 export async function showLobby() {
@@ -13,6 +14,11 @@ export async function showLobby() {
     <ul aria-label="房间玩家"></ul>
     <label>昵称 <input type="text" maxlength="20"></label>
     <label hidden>关卡 <select></select></label>
+    <div id="lobby-level-import" hidden>
+      <label>导入关卡 JSON <input type="file" accept=".json,application/json"></label>
+      <a href="/editor.html" target="_blank" rel="noopener">房主关卡编辑器</a>
+      <p role="status"></p>
+    </div>
     <div>
       <button type="button" hidden>开始</button>
       <a href="/?menu=mode">返回模式</a>
@@ -24,7 +30,10 @@ export async function showLobby() {
   const start = panel.querySelector('button');
   const select = panel.querySelector('select');
   const label = select.closest('label');
-  const nickname = panel.querySelector('input');
+  const nickname = panel.querySelector('input[type="text"]');
+  const levelImport = panel.querySelector('#lobby-level-import');
+  const levelFile = levelImport.querySelector('input');
+  const importStatus = levelImport.querySelector('p');
   const params = new URLSearchParams(location.search);
   const relay = import.meta.env.DEV && params.get('relay');
   if (import.meta.env.DEV && !relay) {
@@ -42,7 +51,11 @@ export async function showLobby() {
     return;
   }
   nickname.value = params.get('name') ?? localStorage.getItem('sheepdog.online.name') ?? '';
-  for (const name of getLevelNames()) select.add(new Option(getLevelTitle(name), name));
+  function refreshLevels(selected = select.value) {
+    select.replaceChildren(...getLevelNames().map(name => new Option(getLevelTitle(name), name)));
+    if ([...select.options].some(option => option.value === selected)) select.value = selected;
+  }
+  refreshLevels();
   let state;
   const session = connectSession({
     url: relay || `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/session`,
@@ -64,6 +77,7 @@ export async function showLobby() {
       nickname.closest('label').hidden = next.phase !== 'lobby';
       if (status.textContent !== message) status.textContent = message;
       label.hidden = !hostLobby;
+      levelImport.hidden = !hostLobby;
       start.hidden = !hostLobby;
       start.disabled = next.roster.length < 2;
       if (same) return;
@@ -86,5 +100,29 @@ export async function showLobby() {
     localStorage.setItem('sheepdog.online.name', nickname.value);
     session.rename(nickname.value);
   };
-  start.onclick = () => session.load(getLevel(select.value), Date.now() >>> 0, readSettings(parseParams()));
+  levelFile.onchange = async () => {
+    const [file] = levelFile.files;
+    if (!file) return;
+    try {
+      const json = await file.text();
+      if (levelFile.files[0] !== file || levelImport.hidden) return;
+      const name = importLevelFile(file.name, json);
+      refreshLevels(name);
+      importStatus.textContent = `已导入并选中「${name}」`;
+    } catch (error) {
+      if (levelFile.files[0] === file) importStatus.textContent = `导入失败：${error.message}`;
+    } finally {
+      if (levelFile.files[0] === file) levelFile.value = '';
+    }
+  };
+  window.addEventListener('storage', () => { if (!levelImport.hidden) refreshLevels(); });
+  start.onclick = () => {
+    const level = getLevel(select.value);
+    if (!level) return;
+    try {
+      session.load(level, resolveLevelSeed(level), readSettings(parseParams()));
+    } catch (error) {
+      importStatus.textContent = error.message;
+    }
+  };
 }

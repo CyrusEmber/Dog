@@ -6,19 +6,18 @@ import { createStoneWallLayout } from './enclosure-layout.js';
 import { FIELD_BOUNDS } from './field.js';
 import { renderStoneWall } from './enclosure-visuals.js';
 import { styleStoneMaterial } from './obstacle-models.js';
-import { defaultProps, getPropCollider, getPropGroundFootprint, makePropParts, placeGeometry } from './prop-layout.js';
+import { resolveLevelProps, getPropCollider, getPropGroundFootprint, makePropParts, placeGeometry } from './prop-layout.js';
 
 const ball = new THREE.SphereGeometry(1, 20, 14);
 
-export function createProps(context, level = {}) {
+export function createProps(context, level = {}, rng = context.rng.fork()) {
   const { scene, terrain, pen } = context;
-  const rng = context.rng.fork();
   const h = (x, z) => terrain.getHeightAt(x, z);
   const parts = { hay: [], rock: [], trunk: [], leaf: [], hill: [] };
   const penPos = pen.position.toArray();
   const meshes = renderStoneWall(context, createStoneWallLayout(terrain.bounds));
 
-  const layout = level.props ?? defaultProps(terrain.bounds, penPos, rng);
+  const layout = resolveLevelProps(level, terrain.bounds, penPos, rng);
   const trees = [];
   const colliders = [];
   for (const prop of layout) {

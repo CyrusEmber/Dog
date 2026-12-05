@@ -56,14 +56,13 @@ function createSurroundingLandscape(position, segmentsX, segmentsZ, width, depth
   };
 }
 
-export function createTerrain(context) {
+export function createTerrain(context, rng = context.rng.fork()) {
   const { scene, fieldBounds: bounds = FIELD_BOUNDS } = context;
   const width = bounds.maxX - bounds.minX;
   const depth = bounds.maxZ - bounds.minZ;
   const grazing = createGrazingMap(bounds);
   const cover = createMeadowCover(bounds);
-  // fork 隔离：地形消耗的 rng 序列不影响羊群等后续模块
-  const { heights, segmentsX, segmentsZ, getHeightAt } = createTerrainHeights(context.rng.fork(), bounds);
+  const { heights, segmentsX, segmentsZ, getHeightAt } = createTerrainHeights(rng, bounds);
 
   const geo = new THREE.PlaneGeometry(width, depth, segmentsX, segmentsZ);
   geo.rotateX(-Math.PI / 2);

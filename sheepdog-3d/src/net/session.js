@@ -1,11 +1,12 @@
 import { createInterpolation, worldHash } from './interpolation.js';
-import { PROTOCOL, DOG_PACKET, encodeDog, encodeWorld, decodePacket } from './protocol.js';
+import { PROTOCOL, MAX_MESSAGE_BYTES, DOG_PACKET, encodeDog, encodeWorld, decodePacket } from './protocol.js';
 import { HIP_HEIGHT } from '../entities/dog.js';
 import { dogObstacleSupport } from '../entities/animal-contact.js';
 import { triggerBarkJump } from '../entities/sheep-animation.js';
 
 const tokenKey = 'sheepdog.online.token';
 const RECONNECT_MS = 30_000;
+const STREAM_PHASES = ['countdown', 'playing', 'victory', 'defeat'];
 const zero = { moveX: 0, moveY: 0, sprint: false, jump: false, bark: false };
 
 function frameDog(dog, camera = {}) {
@@ -49,6 +50,8 @@ export function connectSession({ url, name, onLoad, onStatus }) {
   let nextPacket = 0;
   let keyframe = 0;
   let lastSnapshot = 0;
+  let lastSequence = null;
+  let requestedSnapshot = false;
   let sequence = 0;
   let received = 0;
   let bytes = 0;
@@ -66,7 +69,12 @@ export function connectSession({ url, name, onLoad, onStatus }) {
     countdown: phase === 'countdown' ? Math.max(1, Math.ceil((goAt - clock()) / 1000)) : 0 });
 
   function send(type, payload = {}) {
-    if (open()) socket.send(JSON.stringify({ protocol: PROTOCOL, type, epoch, ...payload }));
+    if (!open()) return;
+    const message = JSON.stringify({ protocol: PROTOCOL, type, epoch, ...payload });
+    if (type === 'load' && new TextEncoder().encode(message).byteLength > MAX_MESSAGE_BYTES) {
+      throw new Error('关卡数据超过联机消息上限，请减少关卡数据后再开始。');
+    }
+    socket.send(message);
   }
   function sendBytes(data) {
     if (!open() || socket.bufferedAmount > 65536) return false;
@@ -105,6 +113,14 @@ export function connectSession({ url, name, onLoad, onStatus }) {
       context.dogs.splice(context.dogs.indexOf(dog), 1);
     }
     peers.delete(id);
+  }
+
+  function resetSnapshotState() {
+    dogViews.clear();
+    sheepViews.clear();
+    lastSnapshot = 0;
+    lastSequence = null;
+    requestedSnapshot = false;
   }
   function reconcileDogs(players) {
     for (const dog of [...context.dogs]) {
@@ -145,12 +161,21 @@ export function connectSession({ url, name, onLoad, onStatus }) {
         } else peers.set(dog.id, { frame: packet.dog, at: Date.now(), airSupport: flags & 1 ? height : airSupport });
       }
     } else if (id !== 0 && packet.type !== DOG_PACKET) {
-      if (packet.at <= lastSnapshot || clock() - packet.at > 1000) { dropped++; return; }
+      const now = clock();
+      if (packet.at <= lastSnapshot || now - packet.at > 1000) { dropped++; return; }
+      if (!packet.full && (requestedSnapshot || lastSequence === null || packet.seq !== ((lastSequence + 1) & 65535))) {
+        if (!requestedSnapshot) send('resync');
+        requestedSnapshot = true;
+        dropped++;
+        return;
+      }
       lastSnapshot = packet.at;
+      lastSequence = packet.seq;
+      requestedSnapshot = false;
       received++;
       bytes += buffer.byteLength;
-      dogViews.push(packet.dogs, packet.at, clock());
-      sheepViews.push(packet.sheep, packet.at, clock());
+      dogViews.push(packet.dogs, packet.at, now);
+      sheepViews.push(packet.sheep, packet.at, now);
       if (!['victory', 'defeat'].includes(phase)) context.flow.apply(packet.timeLeft, packet.penned);
     }
   }
@@ -163,7 +188,7 @@ export function connectSession({ url, name, onLoad, onStatus }) {
         id = message.id;
         sessionStorage.setItem(tokenKey, message.token);
         epoch = message.epoch;
-        restoringDog = id > 0 && ['countdown', 'playing', 'victory', 'defeat'].includes(message.state);
+        restoringDog = id > 0 && STREAM_PHASES.includes(message.state);
         if (!context) phase = message.state;
         status = message.state === 'lobby' ? '等待玩家加入' : '已连接';
         closeAt = 0;
@@ -179,9 +204,7 @@ export function connectSession({ url, name, onLoad, onStatus }) {
         epoch = message.epoch;
         if (context) {
           reconcileDogs(message.players);
-          dogViews.clear();
-          sheepViews.clear();
-          lastSnapshot = 0;
+          resetSnapshotState();
           ready();
         } else if (!booting) {
           setPhase(message.resumed ? 'waiting' : 'loading');
@@ -212,12 +235,11 @@ export function connectSession({ url, name, onLoad, onStatus }) {
         epoch = message.epoch;
         restoringDog = false;
         pendingResult = undefined;
-        dogViews.clear();
-        sheepViews.clear();
+        resetSnapshotState();
         sheepBaseline.clear();
         barkTimes.clear();
         peers.clear();
-        keyframe = nextPacket = lastSnapshot = 0;
+        keyframe = nextPacket = 0;
         sequence = 0;
         setPhase('waiting');
         if (context) {
@@ -299,14 +321,10 @@ export function connectSession({ url, name, onLoad, onStatus }) {
     };
   }
 
-  function frame(dt) {
+  function applyRemote(dt) {
+    if (!context || !STREAM_PHASES.includes(phase)) return;
     const now = clock();
-    if (phase === 'countdown') {
-      publish();
-      if (id === 0 && now >= goAt && !document.hidden) send('state', { state: 'playing' });
-    }
-    if (!context || !['countdown', 'playing', 'victory', 'defeat'].includes(phase)) return;
-    const { dogs, dog, sheep, dogCamera, flow, terrain } = context;
+    const { dogs, dog, sheep, terrain } = context;
     if (id === 0) {
       for (const other of dogs) {
         if (!other.remote) continue;
@@ -330,8 +348,18 @@ export function connectSession({ url, name, onLoad, onStatus }) {
         animal.state = sample.state;
       }
       sheep.presentRemote(dt);
-      dog.syncRide();
     }
+  }
+
+  function publishFrame() {
+    const now = clock();
+    if (phase === 'countdown') {
+      publish();
+      if (id === 0 && now >= goAt && !document.hidden) send('state', { state: 'playing' });
+    }
+    if (!context || !STREAM_PHASES.includes(phase)) return;
+    const { dogs, dog, sheep, dogCamera, flow, terrain } = context;
+    if (id !== 0) dog.syncRide();
     if (now < nextPacket || !open()) return;
     nextPacket = now + (id === 0 ? 50 : 1000 / 30);
     if (id !== 0) {
@@ -402,7 +430,7 @@ export function connectSession({ url, name, onLoad, onStatus }) {
     rename(name) { send('rename', { name }); },
     metrics() { return { rtt, received, bytes, dropped, delay: sheepViews.delay }; },
     kick(id) { send('kick', { id }); },
-    frame, ready, restart,
+    applyRemote, publishFrame, ready, restart,
     neutral(camera) { return { ...zero, camYaw: camera.yaw, camPitch: camera.pitch }; },
     close() { ended = true; socket.close(); }
   };

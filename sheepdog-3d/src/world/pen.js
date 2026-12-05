@@ -1,17 +1,22 @@
 import { Vector3 } from 'three';
 import { clamp, lerp } from '../core/math.js';
-import { createPenLayout, createStoneWallLayout } from './enclosure-layout.js';
+import { createLevelPenLayouts, createPenLayout, createStoneWallLayout } from './enclosure-layout.js';
 import { renderPen } from './enclosure-visuals.js';
 
 export function createPen(context, config = {}) {
   const bounds = context.terrain?.bounds;
   const layout = createPenLayout(config, bounds, context.sheep?.list.length);
+  return buildPen(context, layout, config.team);
+}
+
+function buildPen(context, layout, team) {
+  const bounds = context.terrain?.bounds;
   const stone = createStoneWallLayout(bounds);
   const gatePosts = layout.posts.filter(post => post.gate).map(({ x, z }) =>
     ({ x1: x, x2: x, z1: z, z2: z, thickness: 0.31 }));
   const barriers = [...layout.segments, ...gatePosts, ...stone.segments];
   const gap = layout.width / 2;
-  if (context.scene && context.terrain) renderPen(context, layout, config.team);
+  if (context.scene && context.terrain) renderPen(context, layout, team);
   const [insideX, insideZ] = layout.toWorld(0, 1);
 
   function cutAtGate(from, to) {
@@ -26,7 +31,7 @@ export function createPen(context, config = {}) {
   }
 
   return {
-    team: config.team,
+    team,
     layout,
     barriers,
     position: new Vector3(...layout.position),
@@ -129,11 +134,13 @@ export function createPen(context, config = {}) {
 }
 
 export function createPens(context, level) {
-  if (!level.pens) return createPen(context, level.pen);
-  const pens = level.pens.map(config => createPen(context, config));
+  const layouts = createLevelPenLayouts(level, context.terrain?.bounds);
+  const pens = layouts.map(layout => buildPen(context, layout, layout.team));
   const first = pens[0];
+  if (pens.length === 1) return first;
   return {
     ...first,
+    layouts,
     barriers: [...first.barriers, ...pens.slice(1).flatMap(pen => pen.barriers.filter(barrier => barrier.kind !== 'stone'))],
     forSheep: sheep => pens.find(pen => pen.team === sheep.team) ?? first,
     crossed: (to, from) => pens.find(pen => pen.hasCrossed(to, from)),

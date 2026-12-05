@@ -1,6 +1,6 @@
 import { createEditor } from '/src/editor.js';
 import { SHEEP_PERSONALITY_LABELS } from '/src/entities/sheep-personalities.js';
-import { getLevelTitle, isPreset } from '/src/game/level-loader.js';
+import { getLevelTitle, isPreset, parseLevel } from '/src/game/level-loader.js';
 import { clampGateWidth } from '/src/world/enclosure-layout.js';
 import { PROP_PRESETS } from '/src/world/prop-layout.js';
 
@@ -177,6 +177,15 @@ byId('save-level').onclick = () => run(() => {
   updatePresets();
   presets.value = name;
 }, '已保存到本浏览器');
+byId('download-level').onclick = () => run(() => {
+  const level = parseLevel(JSON.stringify(editor.getLevelData()));
+  const url = URL.createObjectURL(new Blob([JSON.stringify(level, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${nameInput.value.trim() || '关卡'}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}, '已导出关卡 JSON');
 function loadSelectedLevel() {
   const name = presets.value;
   editor.loadFrom(name);
