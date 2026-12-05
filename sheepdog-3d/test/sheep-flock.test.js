@@ -49,6 +49,40 @@ test('a bark from the farther dog makes the sheep flee away from the bark', asyn
   assert(sheep.position.z < -0.7);
 });
 
+test('a close dog makes a stationary sheep turn before it walks away', () => {
+  const game = createGame([at(0, 0)], { dogStart: [0, 1.5] });
+  const [sheep] = game.sheep.list;
+  sheep.model.rotation.y = 0;
+
+  tick(game);
+  assert.equal(sheep.state, 'yield');
+  assert(sheep.position.length() < 0.001, 'the sheep slid backwards before turning');
+  assert(Math.abs(sheep.model.rotation.y) > 0 && Math.abs(sheep.model.rotation.y) < 0.1);
+
+  for (let frame = 1; frame < 72; frame++) {
+    const yaw = sheep.model.rotation.y;
+    tick(game);
+    assert(Math.abs(sheep.model.rotation.y - yaw) < 0.13, 'the body snapped to the new heading');
+  }
+  assert(sheep.position.z < -0.8, 'the sheep did not walk away after turning');
+});
+
+test('a moving sheep slows into a gradual turn when a close dog comes alongside', () => {
+  const game = createGame([at(0, 0)]);
+  const [sheep] = game.sheep.list;
+  sheep.model.rotation.y = 0;
+  sheep.velocity.z = 2;
+  game.dog.position.set(-1.5, 0, 0);
+
+  tick(game);
+  const firstTurn = Math.atan2(sheep.velocity.x, sheep.velocity.z);
+  assert(firstTurn > 0 && firstTurn < 0.1, 'the sheep changed course too sharply');
+  assert(sheep.velocity.length() < 2, 'the sheep did not slow down to turn');
+
+  for (let frame = 1; frame < 60; frame++) tick(game);
+  assert(sheep.position.x > 0.8, 'the sheep did not move away after turning');
+});
+
 test('sheep accelerate and decelerate gradually under pressure near the gate', async () => {
   const game = await createGame([at(0, -6)], { pen: { pos: [0, 0, 0], width: 4.6, rotation: 0 } });
   const [sheep] = game.sheep.list;

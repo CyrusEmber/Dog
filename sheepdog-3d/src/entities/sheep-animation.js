@@ -51,6 +51,7 @@ export function resetSheepAnimation(sheep) {
   sheep.barkJump = 0;
   sheep.gaitPhase = 0;
   sheep.motionHeading = null;
+  sheep.pivotHeading = null;
   sheep.gateHeading = null;
   head.rotation.y = 0;
   torso.position.y = 0;
@@ -69,14 +70,15 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn, re
   // 转弯时头部朝移动方向先转，身体随后跟上。
   let headYaw = 0;
   const target = sheep.state === 'roam' ? sheep.behavior.target : null;
-  const intendedHeading = sheep.gateHeading ?? (moving ? Math.atan2(x, z) : sheep.motionHeading);
+  const intendedHeading = sheep.pivotHeading ?? sheep.gateHeading ?? (moving ? Math.atan2(x, z) : sheep.motionHeading);
   if (!remote && (intendedHeading != null || target)) {
     const heading = intendedHeading ?? Math.atan2(target.x - sheep.position.x, target.z - sheep.position.z);
     const turn = heading - model.rotation.y;
     const yawDelta = Math.atan2(Math.sin(turn), Math.cos(turn));
     const oldYaw = model.rotation.y;
+    const turnStep = sheep.pivotHeading == null ? damp(0, yawDelta, 8, dt) : yawDelta;
     const nextYaw = limitBarrierTurn(barriers, sheep.position, model.userData.contactBody,
-      oldYaw, oldYaw + damp(0, yawDelta, 8, dt),
+      oldYaw, oldYaw + turnStep,
       groundBarrierFilter(terrain, model.userData.footprint.height));
     model.rotation.y = limitTurn?.(oldYaw, nextYaw) ?? nextYaw;
     const bodyTurn = model.rotation.y - oldYaw;

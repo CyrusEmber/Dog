@@ -244,6 +244,7 @@ export function createSheepManager(context, spawnList, spawnRandom = []) {
         if (!playing && sheep.state !== 'penned') continue;
         sheep.motionHeading = null;
         sheep.gateHeading = null;
+        sheep.pivotHeading = null;
         if (sheep.state === 'penned') {
           sheep.prevPosition.copy(sheep.position);
           movePennedSheep(sheep, dt);

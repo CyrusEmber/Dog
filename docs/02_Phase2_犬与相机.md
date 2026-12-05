@@ -270,4 +270,4 @@ function animate() {
 
 ## 下一步
 
-完成 Phase 2 后，进入 **Phase 3**：[03_Phase3_羊AI.md](./03_Phase3_羊AI.md)
+完成 Phase 2 后进入 [Phase 3 羊 AI](game-design/archive/03_Phase3_羊AI.md)。

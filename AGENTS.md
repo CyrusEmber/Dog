@@ -20,6 +20,7 @@
 
 以下代码路径相对于 `sheepdog-3d/`。
 
-- 游戏从 `src/main.js` 载入 `src/game.js`。编辑器从 `editor-ui.js` 调用 `src/editor.js`。参见 [核心玩法](docs/牧羊犬模拟器_设计总结.md)、[3D 实施计划](docs/牧羊犬3D化实施计划_v2.md) 和 [关卡编辑器设计](docs/06_Phase6_关卡编辑器.md)。
-- 修改羊群行为时，参照 [羊群 AI 设计](docs/03_Phase3_羊AI.md) 和 `src/entities/sheep-ai.js` 的当前实现。犬模型与导出流程见 [模型规范](modeling/MODEL_SPEC.md)。
+- 游戏从 `src/main.js` 载入 `src/game.js`。编辑器从 `editor-ui.js` 调用 `src/editor.js`。参见 [核心玩法](docs/game-design/牧羊犬模拟器_设计总结.md)、[3D 实施计划](docs/牧羊犬3D化实施计划_v2.md) 和 [关卡编辑器设计](docs/06_Phase6_关卡编辑器.md)。
+- 玩法设计集中在 [游戏设计与玩法](docs/game-design/README.md)。修改羊群行为时，参照 [羊群 AI 与赶羊交互](docs/game-design/sheep-flock-ai.md) 和 `src/entities/sheep-ai.js` 的当前实现。
+- 犬模型与导出流程见 [模型规范](modeling/MODEL_SPEC.md)。
 - 新材质用 `src/render/base-material.js` 中的 `createWeatherMaterial()` 创建，通过 `weather.registerMaterial()` 注册，沿用共享的天气和时段参数。详见 [渲染与材质方案](docs/精致化升级方案.md)。

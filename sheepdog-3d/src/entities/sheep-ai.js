@@ -10,6 +10,7 @@ const YIELD_DIST  = 8;
 const FLEE_DIST   = 11;
 const FLEE_SPEED  = 6;
 const YIELD_SPEED = 2;
+const CLOSE_DOG_DISTANCE = 2;
 const ARRIVAL_RADIUS = 0.05;
 const EDGE_MARGIN = 0.55;
 const WALK_BRAKE_TIME = 0.8;
@@ -23,6 +24,8 @@ const ALERT_HOLD = 0.85;
 const FOODIE_MEAL = [5, 9];
 const DRIVEN_ACCELERATION = 24;
 const DRIVEN_TURN_RATE = 12;
+const YIELD_TURN_RATE = 5;
+const YIELD_TURN_CLEARANCE_SQ = 2.2 ** 2;
 const FOLLOW_DISTANCE_SQ = 6 ** 2;
 
 export function createSheepBehavior(rng, personality) {
@@ -352,17 +355,26 @@ function steerAroundProps(sheep, context, velocity) {
   }
 }
 
-function steerDriven(sheep, desired, dt, queueTurn) {
+function steerDriven(sheep, desired, dt, queueTurn, closeYield) {
   const { velocity } = sheep;
   const currentSpeed = Math.hypot(velocity.x, velocity.z);
   const desiredSpeed = Math.hypot(desired.x, desired.z);
-  const step = DRIVEN_ACCELERATION * dt;
-  const speed = currentSpeed + clamp(desiredSpeed - currentSpeed, -step, step);
-  const currentHeading = Math.atan2(velocity.x, velocity.z);
+  const standing = currentSpeed < 0.05;
+  const currentHeading = closeYield && standing ? sheep.model.rotation.y : Math.atan2(velocity.x, velocity.z);
   const targetHeading = desiredSpeed > 0.001 ? Math.atan2(desired.x, desired.z) : currentHeading;
-  const turn = targetHeading - currentHeading;
-  const heading = queueTurn || currentSpeed < 0.05 ? targetHeading : currentHeading +
-    clamp(Math.atan2(Math.sin(turn), Math.cos(turn)), -DRIVEN_TURN_RATE * dt, DRIVEN_TURN_RATE * dt);
+  const turn = Math.atan2(Math.sin(targetHeading - currentHeading), Math.cos(targetHeading - currentHeading));
+  const turnStep = (closeYield ? YIELD_TURN_RATE : DRIVEN_TURN_RATE) * dt;
+  const heading = queueTurn || (standing && !closeYield) ? targetHeading :
+    currentHeading + clamp(turn, -turnStep, turnStep);
+  if (closeYield && standing && Math.abs(turn) > Math.PI / 3) {
+    sheep.pivotHeading = heading;
+    velocity.set(0, 0, 0);
+    return;
+  }
+
+  const targetSpeed = closeYield ? desiredSpeed * Math.max(0, Math.cos(turn)) : desiredSpeed;
+  const step = DRIVEN_ACCELERATION * dt;
+  const speed = currentSpeed + clamp(targetSpeed - currentSpeed, -step, step);
   velocity.set(Math.sin(heading) * speed, 0, Math.cos(heading) * speed);
 }
 
@@ -457,7 +469,8 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
   if (sheep.state === 'yield' || sheep.state === 'flee') {
     const pen = context.pen?.forSheep?.(sheep) ?? context.pen;
     const speed = sheep.state === 'flee' ? FLEE_SPEED : YIELD_SPEED;
-    if (sheep.state === 'flee' || behavior.barkPush > 0) {
+    const reactingToBark = sheep.state === 'flee' || behavior.barkPush > 0;
+    if (reactingToBark) {
       const { position: source, fromBack, dogId } = behavior.bark;
       context.party?.pressure(sheep.id, dogId);
       const heading = sheep.model.rotation.y;
@@ -474,6 +487,9 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
     }
     const gateTraffic = gatePressure || (pen?.inGateApproach?.(position) &&
       desired.x * pen.forward[0] + desired.z * pen.forward[1] > 0.3);
+    const atGate = pen?.inGateTraffic?.(position);
+    const hasTurnRoom = (neighbors[0]?.distanceSq ?? Infinity) > YIELD_TURN_CLEARANCE_SQ;
+    const closeYield = !reactingToBark && !gateTraffic && !atGate && distToDog <= CLOSE_DOG_DISTANCE && hasTurnRoom;
     if (waitAtGate) {
       const [x, z] = pen.forward;
       const [sideOffset] = pen.layout.toLocal(position.x, position.z);
@@ -487,7 +503,7 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
       sheep.gateHeading = pen?.guideDriven?.(position, desired);
       steerAroundProps(sheep, context, desired);
     }
-    steerDriven(sheep, desired, dt, waitAtGate || (gateTraffic && pen?.inGateTraffic?.(position)));
+    steerDriven(sheep, desired, dt, waitAtGate || (gateTraffic && atGate), closeYield);
   } else if (sheep.state === 'recover') {
     recoverFromDog(sheep, context, dt);
   } else if (sheep.state === 'alert') {
