@@ -364,7 +364,7 @@ export function limitInsideSheepStep(context, sheep, dx, dz) {
   return freeFraction(amount => canPushSheep(context, sheep, dx * amount, dz * amount, true));
 }
 
-export function limitGateSheepTurn(context, sheep, oldYaw, nextYaw) {
+export function limitSheepTurn(context, sheep, oldYaw, nextYaw) {
   const { contactBody } = sheep.model.userData;
   const fraction = freeFraction(amount => {
     const yaw = lerp(oldYaw, nextYaw, amount);

@@ -146,6 +146,7 @@ test('timid sheep resumes eating near a stationary dog and rearms after retreat 
 
   game.tick(-9.95);
   assert.equal(sheep.state, 'yield');
+  for (let frame = 0; frame < 8; frame++) game.tick(sheep.position.z - 9.5);
   game.tick(sheep.position.z - 11.9);
   assert.equal(sheep.state, 'yield');
   game.tick(sheep.position.z - 12.1);
@@ -226,6 +227,7 @@ test('dog pressure within 8 m interrupts a foodie meal and the sheep later bites
   game.tick(-8);
   assert.equal(sheep.state, 'yield');
   assert.equal(sheep.grazeTime, 0);
+  for (let frame = 0; frame < 8; frame++) game.tick(sheep.position.z - 7.5);
   game.tick(sheep.position.z - 9.9);
   assert.equal(sheep.state, 'yield');
   game.tick(-20);
@@ -249,8 +251,9 @@ test('the 11 m bark overrides every personality for 1.5 s and each penned sheep 
     assert.equal(sheep.fleeTimer, 1.5);
     assert(sheep.barkJump > 0);
     game.tick();
-    assert.equal(sheep.velocity.length(), 6);
-    const flightTime = DT + tickUntil(game, () => sheep.state !== 'flee', 2);
+    assert(sheep.velocity.length() > 0 && sheep.velocity.length() < 6);
+    const accelerationTime = tickUntil(game, () => Math.abs(sheep.velocity.length() - 6) < 1e-6, 0.5);
+    const flightTime = DT + accelerationTime + tickUntil(game, () => sheep.state !== 'flee', 2);
     assert(Math.abs(flightTime - 1.5) <= DT + 1e-9);
     assert.equal(sheep.state, 'recover');
     assert.equal(game.bites.length, 0);

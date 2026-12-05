@@ -28,19 +28,20 @@ export function removeDocument() {
   delete globalThis.document;
 }
 
-export async function createGame(spawnList, { pen, dogStart, seed = 12345, useTerrain = false } = {}) {
+export async function createGame(spawnList, { pen, dogStart, seed = 12345, useTerrain = false, fieldBounds = FIELD_BOUNDS } = {}) {
   const context = {
     scene: new Scene(),
     renderer: { capabilities: { getMaxAnisotropy: () => 1 } },
     params: {},
+    fieldBounds,
     rng: createRandom(seed),
     events: createEventBus(),
     dog: { position: new Vector3(-30, 0, -30) },
     terrain: {
-      bounds: FIELD_BOUNDS,
+      bounds: fieldBounds,
       getHeightAt: () => 0,
-      cover: createMeadowCover(FIELD_BOUNDS),
-      grazing: createGrazingMap(FIELD_BOUNDS)
+      cover: createMeadowCover(fieldBounds),
+      grazing: createGrazingMap(fieldBounds)
     }
   };
   if (useTerrain) context.terrain = createTerrain(context);

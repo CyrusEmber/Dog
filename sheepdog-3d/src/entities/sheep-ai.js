@@ -21,10 +21,16 @@ const ALERT_ENTRY_ADVANCE = 0.4;
 const ALERT_SUSTAIN_ADVANCE = 0.04;
 const ALERT_HOLD = 0.85;
 const FOODIE_MEAL = [5, 9];
+const DRIVEN_ACCELERATION = 24;
+const DRIVEN_TURN_RATE = 12;
+const FOLLOW_DISTANCE_SQ = 6 ** 2;
 
 export function createSheepBehavior(rng, personality) {
   const behavior = {
     rng,
+    stress: 0,
+    bark: null,
+    follow: null,
     walkSpeed: 0,
     timeLeft: personality === 'foodie' ? rng.range(...FOODIE_MEAL) : rng.range(0.8, 7),
     target: null
@@ -44,7 +50,7 @@ function startRoaming(sheep, delay = 0) {
 function sheepSpacing(sheep, other, heading, dx, dz) {
   const towardNeighbor = Math.atan2(dx, dz);
   const { x, z } = other.velocity;
-  const neighborHeading = Math.hypot(x, z) > 0.1 ? Math.atan2(x, z) : other.model.rotation.y;
+  const neighborHeading = Math.hypot(x, z) > 0.1 ? Math.atan2(x, z) : other.heading ?? other.model.rotation.y;
   return bodyReach(sheep.model.userData.footprint, towardNeighbor - heading) +
     bodyReach(other.model.userData.footprint, towardNeighbor + Math.PI - neighborHeading) + 0.02;
 }
@@ -85,7 +91,20 @@ function clearanceAhead(sheep, directionX, directionZ, flock) {
   return clearance;
 }
 
-function chooseGrazePoint(sheep, context) {
+function canWalkTo(sheep, context, target) {
+  const { position, model } = sheep;
+  if (context.pen?.blocksRoaming?.(position, target) || !separatedFromSheep(sheep, target, context.sheep.list)) return false;
+  const dx = target.x - position.x;
+  const dz = target.z - position.z;
+  const reach = Math.hypot(dx, dz);
+  if (reach <= ARRIVAL_RADIUS || clearanceAhead(sheep, dx / reach, dz / reach, context.sheep.list) < 0.2) return false;
+  const barriers = worldBarriers(context);
+  const vertical = groundBarrierFilter(context.terrain, model.userData.footprint.height);
+  return barrierPathAllows(barriers, position.x, position.z, dx, dz,
+    model.userData.contactBody, Math.atan2(dx, dz), vertical);
+}
+
+function chooseGrazePoint(sheep, context, nearest) {
   const { rng } = sheep.behavior;
   const foodie = sheep.personality === 'foodie';
   const minDistance = foodie ? 1 : 1.5;
@@ -99,10 +118,11 @@ function chooseGrazePoint(sheep, context) {
   const startZ = clamp(sheep.position.z, minZ, maxZ);
   const target = new Vector3();
   let bareTarget = null;
-  const barriers = worldBarriers(context);
-  const vertical = groundBarrierFilter(context.terrain, sheep.model.userData.footprint.height);
   for (let attempt = 0; attempt < 12; attempt++) {
-    const direction = rng.range(0, 2 * Math.PI);
+    const canRejoin = attempt === 0 && nearest?.distanceSq > 4.5 ** 2 && nearest.distanceSq <= 12 ** 2;
+    const direction = canRejoin
+      ? Math.atan2(nearest.other.position.z - startZ, nearest.other.position.x - startX)
+      : rng.range(0, 2 * Math.PI);
     const distance = rng.range(minDistance, maxDistance);
     target.set(
       startX + Math.cos(direction) * distance,
@@ -110,25 +130,42 @@ function chooseGrazePoint(sheep, context) {
       startZ + Math.sin(direction) * distance
     );
     if (target.x < minX || target.x > maxX || target.z < minZ || target.z > maxZ) continue;
-    if (context.pen?.blocksRoaming?.(sheep.position, target)) continue;
-    if (!separatedFromSheep(sheep, target, context.sheep.list)) continue;
-    const dx = target.x - sheep.position.x;
-    const dz = target.z - sheep.position.z;
-    const reach = Math.hypot(dx, dz);
-    if (reach <= ARRIVAL_RADIUS || clearanceAhead(sheep, dx / reach, dz / reach, context.sheep.list) < 0.2) continue;
-    if (barriers?.length) {
-      const yaw = Math.atan2(dx, dz);
-      if (!barrierPathAllows(barriers, sheep.position.x, sheep.position.z,
-        dx, dz, sheep.model.userData.contactBody, yaw, vertical)) continue;
-    }
+    if (!canWalkTo(sheep, context, target)) continue;
     if (!context.terrain?.cover?.isCovered(target.x, target.z)) return target;
     bareTarget ??= target.clone();
   }
   return bareTarget;
 }
 
-function updateNaturalActivity(sheep, context, dt) {
+function tryFollow(sheep, context, neighbors, dt) {
+  const { behavior, position } = sheep;
+  if (sheep.state !== 'graze') return;
+  if (!behavior.follow) {
+    const leader = neighbors.find(({ other, distanceSq }) =>
+      distanceSq <= FOLLOW_DISTANCE_SQ && other.state === 'roam' && other.startedWalking);
+    if (leader) behavior.follow = { id: leader.other.id, delay: behavior.rng.range(0.22, 0.44) };
+    return;
+  }
+  behavior.follow.delay -= dt;
+  if (behavior.follow.delay > 0) return;
+  const leader = neighbors.find(({ other, distanceSq }) =>
+    other.id === behavior.follow.id && distanceSq <= FOLLOW_DISTANCE_SQ &&
+    other.state === 'roam' && other.velocity.lengthSq() > 0.01);
+  behavior.follow = null;
+  if (!leader) return;
+  const target = leader.other.velocity.clone().setLength(2.4).add(position);
+  const bounds = context.terrain?.bounds ?? FIELD_BOUNDS;
+  if (target.x < bounds.minX + EDGE_MARGIN || target.x > bounds.maxX - EDGE_MARGIN ||
+      target.z < bounds.minZ + EDGE_MARGIN || target.z > bounds.maxZ - EDGE_MARGIN ||
+      !canWalkTo(sheep, context, target)) return;
+  startRoaming(sheep);
+  behavior.target = target;
+  behavior.walkSpeed = behavior.rng.range(0.5, 1);
+}
+
+function updateNaturalActivity(sheep, context, neighbors, dt) {
   const { behavior, position, velocity } = sheep;
+  tryFollow(sheep, context, neighbors, dt);
   behavior.timeLeft -= dt;
   if (sheep.state === 'settle' && behavior.timeLeft <= 0) {
     if (context.terrain?.cover?.isCovered(position.x, position.z)) {
@@ -145,7 +182,7 @@ function updateNaturalActivity(sheep, context, dt) {
   if (sheep.state !== 'roam') return;
 
   if (!behavior.target && behavior.timeLeft <= 0) {
-    behavior.target = chooseGrazePoint(sheep, context);
+    behavior.target = chooseGrazePoint(sheep, context, neighbors[0]);
     if (behavior.target) {
       behavior.walkSpeed = behavior.rng.range(0.5, 1);
       behavior.timeLeft = behavior.rng.range(0.3, 0.45);
@@ -228,8 +265,7 @@ function updateTimidAlert(sheep, dogPosition, distToDog, dt) {
     alert.advance = 0;
     alert.hold = 0;
   }
-  alert.dogPosition ??= new Vector3();
-  alert.dogPosition.copy(dogPosition);
+  alert.dogPosition = dogPosition ? (alert.dogPosition ?? new Vector3()).copy(dogPosition) : null;
   if (sheep.state === 'alert' && alert.hold === 0) {
     sheep.state = alert.resumeState;
     alert.advance = 0;
@@ -237,22 +273,24 @@ function updateTimidAlert(sheep, dogPosition, distToDog, dt) {
 }
 
 export function initSheepBarkListener(context) {
-  context.events.on('dog:bark', ({ pos }) => {
+  context.events.on('dog:bark', ({ pos, ridingSheepId }) => {
     if (!context.sheep.active) return;
     for (const sheep of context.sheep.list) {
       if (sheep.state === 'penned') continue;
       if (sheep.position.distanceTo(pos) <= FLEE_DIST) {
         sheep.state = 'flee';
         sheep.fleeTimer = 1.5;
+        sheep.behavior.bark = { position: pos.clone(), fromBack: ridingSheepId === sheep.id };
+        sheep.behavior.stress = 1;
         triggerBarkJump(sheep);
       }
     }
   });
 }
 
-function steerAroundProps(sheep, context) {
+function steerAroundProps(sheep, context, velocity) {
   const props = context.props?.colliders;
-  const { position, velocity, model, id } = sheep;
+  const { position, model, id } = sheep;
   const speed = Math.hypot(velocity.x, velocity.z);
   if (!props?.length || speed < 0.1) return;
   const heading = Math.atan2(velocity.x, velocity.z);
@@ -278,62 +316,123 @@ function steerAroundProps(sheep, context) {
   }
 }
 
-export function updateSheepAI(sheep, context, dt, gatePressure = false, waitAtGate = false) {
+function steerDriven(sheep, desired, dt, queueTurn) {
+  const { velocity } = sheep;
+  const currentSpeed = Math.hypot(velocity.x, velocity.z);
+  const desiredSpeed = Math.hypot(desired.x, desired.z);
+  const step = DRIVEN_ACCELERATION * dt;
+  const speed = currentSpeed + clamp(desiredSpeed - currentSpeed, -step, step);
+  const currentHeading = Math.atan2(velocity.x, velocity.z);
+  const targetHeading = desiredSpeed > 0.001 ? Math.atan2(desired.x, desired.z) : currentHeading;
+  const turn = targetHeading - currentHeading;
+  const heading = queueTurn || currentSpeed < 0.05 ? targetHeading : currentHeading +
+    clamp(Math.atan2(Math.sin(turn), Math.cos(turn)), -DRIVEN_TURN_RATE * dt, DRIVEN_TURN_RATE * dt);
+  velocity.set(Math.sin(heading) * speed, 0, Math.cos(heading) * speed);
+}
+
+function steerWithFlock(sheep, neighbors, desired, speed) {
+  const offset = new Vector3();
+  const alignment = new Vector3();
+  const separation = new Vector3();
+  const heading = Math.atan2(desired.x, desired.z);
+  for (const { other, distanceSq } of neighbors) {
+    const dx = other.position.x - sheep.position.x;
+    const dz = other.position.z - sheep.position.z;
+    offset.x += dx;
+    offset.z += dz;
+    alignment.add(other.velocity);
+    const distance = Math.sqrt(distanceSq);
+    const spacing = sheepSpacing(sheep, other, heading, dx, dz);
+    if (distance > 0 && distance < spacing) {
+      const push = 1.8 * (spacing - distance) / distance;
+      separation.x -= dx * push;
+      separation.z -= dz * push;
+    }
+  }
+  offset.divideScalar(neighbors.length);
+  const cohesion = 0.07 * (0.45 + sheep.behavior.stress) * sheep.behavior.rng.range(0.97, 1.03);
+  offset.multiplyScalar(cohesion).clampLength(0, speed * 0.20);
+  desired.add(offset).add(separation.clampLength(0, speed * 0.3))
+    .addScaledVector(alignment, 0.08 / neighbors.length).clampLength(0, speed);
+}
+
+export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitAtGate) {
   if (dt <= 0) return;
   const { position, velocity, behavior } = sheep;
-  const dogs = getDogs(context);
-  const carryingDog = dogs.some(candidate => candidate.ridingSheep === sheep);
+  const yieldDistance = behavior.alert ? TIMID_YIELD_DIST : YIELD_DIST;
+  const desired = new Vector3();
+  let pressure = 0;
   let dog = null;
   let distToDog = Infinity;
-  for (const candidate of dogs) {
+  for (const candidate of getDogs(context)) {
     if (candidate.ridingSheep === sheep) continue;
     const distance = position.distanceTo(candidate.position);
     if (distance < distToDog) {
       dog = candidate;
       distToDog = distance;
     }
+    const weight = Math.max(0, 1 - distance / yieldDistance) ** 2;
+    pressure = Math.max(pressure, weight);
+    const dx = position.x - candidate.position.x;
+    const dz = position.z - candidate.position.z;
+    const planar = Math.hypot(dx, dz);
+    if (weight > 0 && planar > 0) {
+      desired.x += dx / planar * weight;
+      desired.z += dz / planar * weight;
+    }
   }
-  const yieldDistance = behavior.alert ? TIMID_YIELD_DIST : YIELD_DIST;
-
   if (sheep.state === 'flee') {
     sheep.fleeTimer -= dt;
-    if (sheep.fleeTimer <= 0) sheep.state = 'recover';
+    if (sheep.fleeTimer <= 0) {
+      sheep.state = 'recover';
+      behavior.bark = null;
+    }
   } else if (sheep.state === 'yield' && distToDog > yieldDistance + 2) {
     sheep.state = 'recover';
   }
   if (sheep.state !== 'flee' && (distToDog <= yieldDistance || gatePressure)) sheep.state = 'yield';
-  if (behavior.alert) updateTimidAlert(sheep, dog.position, distToDog, dt);
+  behavior.stress = sheep.state === 'flee' ? 1 : Math.max(pressure, behavior.stress - dt * 0.65);
+  if (behavior.alert) updateTimidAlert(sheep, dog?.position, distToDog, dt);
+  if (sheep.state !== 'graze') behavior.follow = null;
 
   if (sheep.state === 'yield' || sheep.state === 'flee') {
     const speed = sheep.state === 'flee' ? FLEE_SPEED : YIELD_SPEED;
-    if (carryingDog) {
-      // 背上的叫声仍惊动这只羊，但骑手相对羊的偏移不能变成回头追逐的逃跑方向。
+    if (sheep.state === 'flee') {
+      const { position: source, fromBack } = behavior.bark;
       const heading = sheep.model.rotation.y;
-      velocity.set(Math.sin(heading) * speed, 0, Math.cos(heading) * speed);
+      if (fromBack) desired.set(Math.sin(heading), 0, Math.cos(heading));
+      else desired.set(position.x - source.x, 0, position.z - source.z);
+      desired.normalize().multiplyScalar(speed);
+    } else if (gatePressure && distToDog > YIELD_DIST) {
+      const [x, z] = context.pen.forward;
+      desired.set(x * speed, 0, z * speed);
+    } else if (desired.length() > pressure * 0.2) {
+      desired.normalize().multiplyScalar(speed);
     } else {
-      if (dog) velocity.subVectors(position, dog.position).normalize().multiplyScalar(speed);
-      else velocity.set(0, 0, 0);
-      if (gatePressure && distToDog > YIELD_DIST) {
-        const [x, z] = context.pen.forward;
-        velocity.set(x * speed, 0, z * speed);
-      }
-      if (waitAtGate) {
-        const [x, z] = context.pen.forward;
-        const [sideOffset] = context.pen.layout.toLocal(position.x, position.z);
-        const side = Math.sign(sideOffset) * 0.35;
-        velocity.set(-x * 0.85 + z * side, 0, -z * 0.85 - x * side);
-        sheep.gateHeading = context.pen.layout.yaw;
-      } else {
-        sheep.gateHeading = context.pen?.guideDriven?.(position, velocity);
-      }
+      desired.set(0, 0, 0);
     }
-    if (!waitAtGate) steerAroundProps(sheep, context);
+    const gateTraffic = gatePressure || (context.pen?.inGateApproach?.(position) &&
+      desired.x * context.pen.forward[0] + desired.z * context.pen.forward[1] > 0.3);
+    if (waitAtGate) {
+      const [x, z] = context.pen.forward;
+      const [sideOffset] = context.pen.layout.toLocal(position.x, position.z);
+      const side = Math.sign(sideOffset) * 0.35;
+      desired.set(-x * 0.85 + z * side, 0, -z * 0.85 - x * side);
+      sheep.gateHeading = context.pen.layout.yaw;
+    } else {
+      if (!gateTraffic && desired.lengthSq() > 0 && neighbors.length) {
+        steerWithFlock(sheep, neighbors, desired, speed);
+      }
+      sheep.gateHeading = context.pen?.guideDriven?.(position, desired);
+      steerAroundProps(sheep, context, desired);
+    }
+    steerDriven(sheep, desired, dt, waitAtGate || (gateTraffic && context.pen?.inGateTraffic?.(position)));
   } else if (sheep.state === 'recover') {
     recoverFromDog(sheep, context, dt);
   } else if (sheep.state === 'alert') {
     velocity.set(0, 0, 0);
   } else {
-    updateNaturalActivity(sheep, context, dt);
+    updateNaturalActivity(sheep, context, neighbors, dt);
   }
 
   position.x += velocity.x * dt;

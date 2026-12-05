@@ -498,7 +498,7 @@ export function createDogFromModel(context, model) {
       if (intent.bark && barkLeft <= 0) {
         barkLeft = MOVE.barkCooldown;
         barkPulse = 1;
-        events.emit('dog:bark', { pos: p.clone() });
+        events.emit('dog:bark', { pos: p.clone(), ridingSheepId: ridingSheep?.id });
       }
 
       // 朝向平滑跟随速度方向

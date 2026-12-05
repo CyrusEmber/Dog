@@ -21,6 +21,10 @@ export function createPen(context, config = {}) {
     return { x: lerp(x1, x2, -z1 / (z2 - z1)), entering: z1 < 0 };
   }
 
+  function inGateApproach(x, z) {
+    return z >= -16 && z < 0 && Math.abs(x) <= layout.halfWidth + 0.5;
+  }
+
   return {
     layout,
     barriers,
@@ -46,6 +50,10 @@ export function createPen(context, config = {}) {
     inGateTraffic(position) {
       const [x, z] = layout.toLocal(position.x, position.z);
       return z > -8 && z < 3.5 && Math.abs(x) < gap + 2.7;
+    },
+
+    inGateApproach(position) {
+      return inGateApproach(...layout.toLocal(position.x, position.z));
     },
 
     gatePressure(flock, dogs) {
@@ -88,7 +96,7 @@ export function createPen(context, config = {}) {
 
     guideDriven(position, velocity) {
       const [x, z] = layout.toLocal(position.x, position.z);
-      if (z < -16 || z >= 0 || Math.abs(x) > layout.halfWidth + 0.5) return;
+      if (!inGateApproach(x, z)) return;
       const [, forward] = layout.toLocal(position.x + velocity.x, position.z + velocity.z);
       if (forward - z <= 0.30) return;
       const lateral = Math.abs(x);
