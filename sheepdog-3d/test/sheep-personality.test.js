@@ -274,7 +274,7 @@ test('the 11 m bark overrides every personality for 1.5 s and each penned sheep 
 });
 
 test('missing and unknown runtime personalities replay the normal sheep exactly', () => {
-  const games = ['normal', undefined, 'leader', 'constructor', null].map(personality => createGame(personality));
+  const games = ['normal', undefined, 'unknown', 'constructor', null].map(personality => createGame(personality));
   const snapshot = ({ sheep, bites }) => ({
     state: sheep.state,
     position: sheep.position.toArray(),

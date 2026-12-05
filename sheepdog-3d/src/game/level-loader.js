@@ -1,11 +1,13 @@
 import { defaultObstacleProps, PROP_TYPES } from '../world/prop-layout.js';
 import { DEFAULT_PEN } from '../world/enclosure-layout.js';
+import { CAMPAIGN } from './campaign.js';
 
 const PASTURE_TEST_2 = 'pasture-test-2';
 const SHEEP_PERSONALITIES = 'sheep-personalities';
 const PRESET_TITLES = new Map([
   [PASTURE_TEST_2, '测试关卡2'],
-  [SHEEP_PERSONALITIES, '羊性格试验场']
+  [SHEEP_PERSONALITIES, '羊性格试验场'],
+  ...Object.entries(CAMPAIGN).map(([name, level]) => [name, level.title])
 ]);
 const TEST_START = { pen: { pos: [35, 0, -25], width: 3.5, rotation: 45 }, dogStart: [-5, -5] };
 const DEFAULT_LEVEL = {
@@ -68,7 +70,8 @@ const LEVELS = {
       [[108, -17], [112, -15], [117, -16], [115, -11]],
       [[73, -65], [77, -63], [80, -66], [82, -60]]
     ].flat().map(pos => ({ pos, personality: 'normal' }))
-  }
+  },
+  ...CAMPAIGN
 };
 
 const STORAGE_PREFIX = 'sheepdog.level.';
@@ -103,6 +106,23 @@ export function parseLevel(json) {
     Array.isArray(stroke.points) && stroke.points.length && stroke.points.every(pos => point(pos, 2)) &&
     (stroke.erase === undefined || typeof stroke.erase === 'boolean'), '裸土笔画');
   const level = { ...data, sheep, pen, dogStart, bareGround, obstacles: data.obstacles ?? [] };
+  if (data.pens !== undefined) {
+    const valid = entry => entry && point(entry.pos, 3) && Number.isFinite(entry.width) && entry.width > 0 &&
+      Number.isFinite(entry.rotation) && ['red', 'blue'].includes(entry.team);
+    const pens = shapeList(data.pens, valid, '分色羊圈');
+    const teams = new Set(pens.map(entry => entry.team));
+    if (pens.length !== 2 || teams.size !== 2 || sheep.some(entry => !teams.has(entry.team))) {
+      throw new Error('分色羊圈需要红蓝各一圈且每只羊有对应颜色');
+    }
+  }
+  for (const name of ['food', 'chaosFood']) {
+    if (data[name] !== undefined) shapeList(data[name], pos => point(pos, 2), '食物点');
+  }
+  if (data.river !== undefined) {
+    const r = data.river;
+    if (!r || ![r.z, r.width, r.bridgeX, r.bridgeWidth].every(Number.isFinite) ||
+        r.width <= 0 || r.bridgeWidth <= 0) throw new Error('河流或桥格式无效');
+  }
   if (data.props !== undefined) {
     level.props = shapeList(data.props, prop => prop && PROP_TYPES.includes(prop.type) && point(prop.pos, 2) &&
       (prop.size === undefined || (Number.isFinite(prop.size) && prop.size > 0 && prop.size <= 12)) &&

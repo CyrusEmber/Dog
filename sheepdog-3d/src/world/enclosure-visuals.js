@@ -95,7 +95,7 @@ function sheepEmblem() {
 
 const emblem = sheepEmblem();
 
-export function renderPen({ scene, terrain, renderer }, { width, yaw, segments, posts, toWorld }) {
+export function renderPen({ scene, terrain, renderer }, { width, yaw, segments, posts, toWorld }, team) {
   const rng = createRandom(31527);
   const wood = [];
   const sign = [];
@@ -142,7 +142,7 @@ export function renderPen({ scene, terrain, renderer }, { width, yaw, segments, 
   const woodMaterial = createWeatherMaterial('wood', {
     map: texture.albedo, normalMap: texture.normal, normalScale: 0.6, snowAccumulation: 0.62
   });
-  const signMaterial = createWeatherMaterial('wood', { roughness: 0.9 });
+  const signMaterial = createWeatherMaterial('wood', { roughness: 0.9, baseColor: team === 'red' ? 0xe76155 : team === 'blue' ? 0x579dea : 0xffffff });
   for (const material of [woodMaterial, signMaterial]) {
     material.vertexColors = true;
     registerMaterial(material);

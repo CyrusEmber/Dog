@@ -29,15 +29,23 @@
           <span class="menu-mode-copy"><b>自定义模式</b><small>选择已有或自己保存的关卡</small></span>
           <svg class="menu-mode-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
         </button>
-        <button type="button" class="menu-mode" disabled>
+        <button type="button" id="menu-coop" class="menu-mode menu-primary" aria-expanded="false" aria-controls="menu-levels">
+          <span class="menu-mode-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h8a4 4 0 0 1 3.9 3l1 4a2 2 0 0 1-3.4 1.9L15 15H9l-2.5 1.9A2 2 0 0 1 3.1 15l1-4A4 4 0 0 1 8 8Zm.5 2v4m-2-2h4m5 0h.1m2-1h.1"/></svg>
+          </span>
+          <span class="menu-mode-copy"><b>同屏双人</b><small>一套键鼠与一只手柄</small></span>
+          <svg class="menu-mode-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+        </button>
+        <button type="button" id="menu-online" class="menu-mode menu-primary">
+          <span class="menu-mode-copy"><b>联机合作</b><small>加入房主的牧场</small></span>
+          <svg class="menu-mode-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+        </button>
+        <button type="button" id="menu-campaign" class="menu-mode menu-primary">
           <span class="menu-mode-icon">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="2.1"/><path d="M8.2 18H15a3 3 0 0 0 0-6h-5a3 3 0 0 1 0-6h2M15 10V3l6 2.5L15 8"/></svg>
           </span>
           <span class="menu-mode-copy"><b>闯关模式</b><small>跟随教学，逐关挑战</small></span>
-          <span class="menu-mode-later">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8.3 10V7.2a3.7 3.7 0 0 1 7.4 0V10"/></svg>
-            待开放
-          </span>
+          <svg class="menu-mode-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
         </button>
         <button type="button" class="menu-mode" disabled>
           <span class="menu-mode-icon">

@@ -28,7 +28,7 @@ const MOVE = {
 };
 
 const JUMP_SPEED = Math.sqrt(2 * MOVE.gravity * MOVE.jumpApex);
-const HIP_HEIGHT = 0.7;
+export const HIP_HEIGHT = 0.7;
 const LEG_LENGTH = 0.5;
 const MAX_LEG_REACH = LEG_LENGTH * 2;
 const LOWER_PAW_REACH = LEG_LENGTH * 1.6;
@@ -121,6 +121,7 @@ export function createDogFromModel(context, model) {
     pink: createWeatherMaterial('fabric', { baseColor: 0xf4b5c8, roughness: 0.75 }),
     eye: createWeatherMaterial('fabric', { baseColor: 0x111111, roughness: 0.2 })
   };
+  materials.cream.name = 'player-coat';
 
   Object.values(materials).forEach(registerMaterial);
 
@@ -323,11 +324,204 @@ export function createDogFromModel(context, model) {
     if (tail) tail.rotation.set(tailLift, 0, 0);
   }
 
-  return {
+  function animate(dt, intent, wasOnGround, moving, sprinting, targetYaw, support) {
+    const p = group.position;
+    const { camYaw } = intent;
+    // 朝向平滑跟随速度方向
+    planarSpeed = Math.hypot(velocity.x, velocity.z);
+    group.rotation.y = yaw;
+
+    // 程序化动画
+    const run = saturate(planarSpeed / MOVE.sprint);
+    const walkF = saturate(planarSpeed / MOVE.walk);
+    const stride = lerp(MOVE.stride.walk, MOVE.stride.sprint,
+      saturate((planarSpeed - MOVE.walk) / (MOVE.sprint - MOVE.walk)));
+    if (onGround) {
+      phase = wasOnGround && planarSpeed >= 0.1 ? (phase + planarSpeed * dt / stride) % 1 : 0;
+    }
+    airBlend = damp(airBlend, onGround ? 0 : 1, 14, dt);
+
+    const bob = onGround ? Math.abs(Math.sin(phase * Math.PI * 2)) * 0.045 * walkF : 0;
+    squash = damp(squash, 0, 10, dt);
+
+    if (root) {
+      root.position.y = bob - squash * 0.12;
+      root.scale.set(1 + squash * 0.3, 1 - squash, 1 + squash * 0.3);
+
+      const pitchTarget = onGround ? (sprinting ? 0.12 : 0) : -clamp(velocity.y * 0.05, -0.35, 0.35);
+      pitch = damp(pitch, pitchTarget, 8, dt);
+      root.rotation.x = pitch;
+    }
+
+    // 尾巴摆动：速度越快摆幅越小、频率越高
+    tailT += dt * (moving ? lerp(14, 20, run) : 7);
+    tailLift = damp(tailLift, sprinting ? 0.25 : (moving ? 0.5 : 0.7), 6, dt);
+
+    if (tail) {
+      tail.rotation.x = tailLift;
+      tail.rotation.y = Math.sin(tailT) * lerp(0.55, 0.25, run) * (moving ? 1 : 1.5);
+      // 跳跃时尾巴向后伸展平衡
+      tail.rotation.x += airBlend * 0.4;
+    }
+
+    // 耳朵：跑动时向后贴、跳跃时上扬
+    const earBounce = onGround ? Math.sin(phase * Math.PI * 4) * 0.08 * walkF : 0;
+    for (const ear of ears) {
+      ear.pivot.rotation.x = run * 0.7 + earBounce + airBlend * 0.3;
+      ear.pivot.rotation.z = ear.side * (0.3 - run * 0.15);
+    }
+
+    // 头部：瞄准鼠标朝向（相机方向）
+    barkPulse = damp(barkPulse, 0, 9, dt);
+    if (head) {
+      // 获取相机俯仰角
+      const camPitch = intent.camPitch;
+
+      // 头部俯仰：跟随相机俯仰 + 身体俯仰 + 吠叫
+      const headPitchTarget = camPitch * 0.5 + pitch * 0.3;
+      head.rotation.x = -barkPulse * 0.35 + headPitchTarget;
+      head.position.z = HEAD_Z + barkPulse * 0.05;
+
+      // 头部偏航：跟随准心方向（相机看向 = camYaw + π），超出范围时带滞后回正
+      const headYawRaw = Math.atan2(-Math.sin(camYaw - yaw), -Math.cos(camYaw - yaw));
+      if (headRecentered) {
+        if (Math.abs(headYawRaw) < 1.25) headRecentered = false;
+      } else if (Math.abs(headYawRaw) > 1.396) {
+        headRecentered = true;
+      }
+      const headYawTarget = headRecentered ? 0 : headYawRaw;
+      head.rotation.y = clamp(dampAngle(head.rotation.y, headYawTarget, 10, dt), -1.396, 1.396);
+
+      // 转向时头部侧倾
+      const turnSpeed = (yaw - targetYaw) / (dt + 1e-6);
+      head.rotation.z = clamp(turnSpeed * -0.08, -0.2, 0.2);
+
+      // 强制更新变换矩阵
+      head.updateMatrix();
+    }
+
+    // 支撑脚保持落点，另一对脚抬起向前摆。
+    const stepBlend = saturate(planarSpeed / 2);
+
+    if (root) {
+      root.updateWorldMatrix(true, false);
+      pawParentToRoot.copy(root.matrix).invert();
+      worldToPawParent.copy(dogModel.matrixWorld).invert();
+    }
+
+    const onProp = onGround && !ridingSheep && support.prop;
+    const pawSurfaces = onProp ? context.props.colliders : [];
+
+    for (const { hip, paw, samples, airAngle, phaseOffset, step } of legs) {
+      const cycle = (phase + phaseOffset) % 1;
+      let belowSupport = false;
+      hip.getWorldPosition(hipWorld);
+
+      if (onGround) {
+        contact.set(hipWorld.x, 0, hipWorld.z);
+        const lift = updateFootstep(step, contact, velocity, cycle, stride * stepBlend,
+          lerp(0.11, 0.18, run) * stepBlend, dt);
+        const { x, z } = step.position;
+        let floor = ridingSheep ? sheepBackSurface(ridingSheep, x, z) : heightAt(x, z);
+        let sample = heightAt;
+
+        const highestReachable = support.height + PAW_STEP_HEIGHT;
+        const nearbySurfaces = pawSurfaces.filter(prop => {
+          if (!prop.surfaceAt || prop.top < support.height - LOWER_PAW_REACH ||
+              (prop !== support.prop && prop.bottom > highestReachable)) return false;
+          const span = Math.hypot(prop.radiusX, prop.radiusZ) + 0.2;
+          return Math.abs(x - prop.x) <= span && Math.abs(z - prop.z) <= span;
+        });
+        for (const prop of nearbySurfaces) {
+          const surface = prop.surfaceAt(x, z);
+          if (surface != null && surface > floor && (prop === support.prop || surface <= highestReachable)) {
+            floor = surface;
+            sample = prop.surfaceAt;
+          }
+        }
+
+        belowSupport = onProp && floor < support.height - PAW_STEP_HEIGHT;
+        const slopeX = ridingSheep ? 0 : surfaceRise(sample, x, z, floor, GROUND_SAMPLE, 0);
+        const slopeZ = ridingSheep ? 0 : surfaceRise(sample, x, z, floor, 0, GROUND_SAMPLE);
+        normal.set(-slopeX, GROUND_SAMPLE, -slopeZ).transformDirection(worldToPawParent);
+        paw.quaternion.setFromUnitVectors(UP, normal);
+        let contactY = floor + PAW_HEIGHT;
+        if (sample !== heightAt && samples.length) {
+          paw.position.set(x, contactY, z).applyMatrix4(worldToPawParent);
+          let correction = -Infinity;
+          for (const point of samples) {
+            pawPoint.copy(point).applyQuaternion(paw.quaternion).add(paw.position).applyMatrix4(dogModel.matrixWorld);
+            let surfaceY = heightAt(pawPoint.x, pawPoint.z);
+            for (const prop of nearbySurfaces) {
+              const top = prop.surfaceAt(pawPoint.x, pawPoint.z);
+              if (top != null && (prop === support.prop || top <= highestReachable)) surfaceY = Math.max(surfaceY, top);
+            }
+            correction = Math.max(correction, surfaceY - pawPoint.y);
+          }
+          contactY += correction;
+        }
+        paw.position.set(x, contactY + lift, z).applyMatrix4(worldToPawParent);
+      } else {
+        // 跳跃时收腿，在局部坐标系计算
+        const legLength = LEG_LENGTH - airBlend * 0.07;
+
+        if (step.mode !== 'air') {
+          step.takeoff.copy(paw.getWorldPosition(new THREE.Vector3()));
+          step.mode = 'air';
+        }
+
+        // 收腿目标位置（髋部局部坐标系）
+        airPaw.set(
+          hip.position.x,
+          hip.position.y - Math.cos(airAngle) * legLength,
+          hip.position.z - Math.sin(airAngle) * legLength
+        );
+
+        // 转到世界坐标
+        airPaw.applyMatrix4(root.matrixWorld);
+
+        // 从起跳位置插值到收腿位置
+        contact.copy(step.takeoff).lerp(airPaw, airBlend);
+        contact.y = Math.max(contact.y, heightAt(contact.x, contact.z) + PAW_HEIGHT);
+
+        paw.position.copy(contact).applyMatrix4(worldToPawParent);
+        paw.quaternion.identity();
+        step.position.copy(contact);
+      }
+
+      // 腿部缩放：从髋部指向脚掌
+      if (root) {
+        legDirection.copy(paw.position).applyMatrix4(pawParentToRoot).sub(hip.position);
+        let reach = legDirection.length();
+
+        // 爪下表面超出伸腿范围时，收腿避免穿模（比跳跃时收得更紧）
+        if (belowSupport && reach > LOWER_PAW_REACH) {
+          tuckPaw(hip, paw, samples, airAngle, pawSurfaces);
+          legDirection.copy(paw.position).applyMatrix4(pawParentToRoot).sub(hip.position);
+          reach = legDirection.length();
+        }
+
+        if (reach > MAX_LEG_REACH) {
+          legDirection.multiplyScalar(MAX_LEG_REACH / reach);
+          paw.position.copy(hip.position).add(legDirection).applyMatrix4(root.matrix);
+          reach = MAX_LEG_REACH;
+        }
+
+        hip.scale.y = reach / LEG_LENGTH;
+        hip.quaternion.setFromUnitVectors(DOWN, legDirection.normalize());
+      }
+    }
+    lastPosition.copy(p);
+  }
+
+  const dog = {
     group,
     velocity,
     syncRide,
     reset,
+    aimYaw: 0,
+    aimPitch: 0,
+    sprinting: false,
 
     update(dt, intent = readIntent(context)) {
       const { events } = context;
@@ -349,6 +543,7 @@ export function createDogFromModel(context, model) {
       const my = intent.moveY;
       const moving = mx * mx + my * my > 0.01;
       const sprinting = moving && intent.sprint;
+      dog.sprinting = sprinting;
       const topSpeed = ridingSheep ? BACK_SPEED : sprinting ? MOVE.sprint : MOVE.walk;
       const wantX = (mx * cosC - my * sinC) * topSpeed;
       const wantZ = (-mx * sinC - my * cosC) * topSpeed;
@@ -489,7 +684,7 @@ export function createDogFromModel(context, model) {
           onGround = true;
           squash = Math.min(impact * 0.025, 0.3);
           jumpTarget = null;
-          events.emit('dog:land', { speed: impact, pos: p.clone() });
+          events.emit('dog:land', { speed: impact, pos: p.clone(), dogId: dog.id });
         }
       }
 
@@ -498,194 +693,42 @@ export function createDogFromModel(context, model) {
       if (intent.bark && barkLeft <= 0) {
         barkLeft = MOVE.barkCooldown;
         barkPulse = 1;
-        events.emit('dog:bark', { pos: p.clone(), ridingSheepId: ridingSheep?.id });
+        events.emit('dog:bark', { pos: p.clone(), ridingSheepId: ridingSheep?.id, dogId: dog.id });
       }
 
-      // 朝向平滑跟随速度方向
-      planarSpeed = Math.hypot(velocity.x, velocity.z);
-      group.rotation.y = yaw;
+      animate(dt, intent, wasOnGround, moving, sprinting, targetYaw, support);
+    },
 
-      // 程序化动画
-      const run = saturate(planarSpeed / MOVE.sprint);
-      const walkF = saturate(planarSpeed / MOVE.walk);
-      const stride = lerp(MOVE.stride.walk, MOVE.stride.sprint,
-        saturate((planarSpeed - MOVE.walk) / (MOVE.sprint - MOVE.walk)));
-      if (onGround) {
-        phase = wasOnGround && planarSpeed >= 0.1 ? (phase + planarSpeed * dt / stride) % 1 : 0;
-      }
-      airBlend = damp(airBlend, onGround ? 0 : 1, 14, dt);
-
-      const bob = onGround ? Math.abs(Math.sin(phase * Math.PI * 2)) * 0.045 * walkF : 0;
-      squash = damp(squash, 0, 10, dt);
-      
-      if (root) {
-        root.position.y = bob - squash * 0.12;
-        root.scale.set(1 + squash * 0.3, 1 - squash, 1 + squash * 0.3);
-        
-        const pitchTarget = onGround ? (sprinting ? 0.12 : 0) : -clamp(velocity.y * 0.05, -0.35, 0.35);
-        pitch = damp(pitch, pitchTarget, 8, dt);
-        root.rotation.x = pitch;
-      }
-      
-      // 尾巴摆动：速度越快摆幅越小、频率越高
-      tailT += dt * (moving ? lerp(14, 20, run) : 7);
-      tailLift = damp(tailLift, sprinting ? 0.25 : (moving ? 0.5 : 0.7), 6, dt);
-      
+    present(dt, frame) {
+      const wasOnGround = onGround;
+      group.position.set(frame.x, frame.y, frame.z);
+      velocity.set(frame.vx, frame.vy, frame.vz);
+      yaw = frame.yaw;
+      onGround = !!(frame.flags & 1);
+      ridingSheep = frame.ride == null ? null : context.sheep.list[frame.ride];
+      barkLeft = frame.cooldown;
+      dog.aimYaw = frame.camYaw;
+      dog.aimPitch = frame.camPitch;
+      dog.sprinting = !!(frame.flags & 2);
+      const ground = heightAt(frame.x, frame.z);
+      const support = onGround && !ridingSheep
+        ? dogObstacleSupport(context, frame.x, frame.z, yaw, frame.y - HIP_HEIGHT, ground)
+        : { height: ground, prop: null };
+      animate(dt, frame, wasOnGround, velocity.lengthSq() > 0.01, dog.sprinting, yaw, support);
+    },
+    barkPose() { barkPulse = 1; },
+    setCoatColor(color) {
+      group.traverse(node => {
+        if (node.isMesh && node.material?.name === 'player-coat') node.material.color.set(color);
+      });
+    },
+    celebrate(dt) {
+      tailT += dt * 18;
       if (tail) {
-        tail.rotation.x = tailLift;
-        tail.rotation.y = Math.sin(tailT) * lerp(0.55, 0.25, run) * (moving ? 1 : 1.5);
-        // 跳跃时尾巴向后伸展平衡
-        tail.rotation.x += airBlend * 0.4;
+        tail.rotation.x = 0.18;
+        tail.rotation.y = Math.sin(tailT) * 0.65;
       }
-
-      // 耳朵：跑动时向后贴、跳跃时上扬
-      const earBounce = onGround ? Math.sin(phase * Math.PI * 4) * 0.08 * walkF : 0;
-      for (const ear of ears) {
-        ear.pivot.rotation.x = run * 0.7 + earBounce + airBlend * 0.3;
-        ear.pivot.rotation.z = ear.side * (0.3 - run * 0.15);
-      }
-
-      // 头部：瞄准鼠标朝向（相机方向）
-      barkPulse = damp(barkPulse, 0, 9, dt);
-      if (head) {
-        // 获取相机俯仰角
-        const camPitch = intent.camPitch;
-        
-        // 头部俯仰：跟随相机俯仰 + 身体俯仰 + 吠叫
-        const headPitchTarget = camPitch * 0.5 + pitch * 0.3;
-        head.rotation.x = -barkPulse * 0.35 + headPitchTarget;
-        head.position.z = HEAD_Z + barkPulse * 0.05;
-        
-        // 头部偏航：跟随准心方向（相机看向 = camYaw + π），超出范围时带滞后回正
-        const headYawRaw = Math.atan2(-Math.sin(camYaw - yaw), -Math.cos(camYaw - yaw));
-        if (headRecentered) {
-          if (Math.abs(headYawRaw) < 1.25) headRecentered = false;
-        } else if (Math.abs(headYawRaw) > 1.396) {
-          headRecentered = true;
-        }
-        const headYawTarget = headRecentered ? 0 : headYawRaw;
-        head.rotation.y = clamp(dampAngle(head.rotation.y, headYawTarget, 10, dt), -1.396, 1.396);
-        
-        // 转向时头部侧倾
-        const turnSpeed = (yaw - targetYaw) / (dt + 1e-6);
-        head.rotation.z = clamp(turnSpeed * -0.08, -0.2, 0.2);
-        
-        // 强制更新变换矩阵
-        head.updateMatrix();
-      }
-
-      // 支撑脚保持落点，另一对脚抬起向前摆。
-      const stepBlend = saturate(planarSpeed / 2);
-
-      if (root) {
-        root.updateWorldMatrix(true, false);
-        pawParentToRoot.copy(root.matrix).invert();
-        worldToPawParent.copy(dogModel.matrixWorld).invert();
-      }
-      
-      const onProp = onGround && !ridingSheep && support.prop;
-      const pawSurfaces = onProp ? context.props.colliders : [];
-      
-      for (const { hip, paw, samples, airAngle, phaseOffset, step } of legs) {
-        const cycle = (phase + phaseOffset) % 1;
-        let belowSupport = false;
-        hip.getWorldPosition(hipWorld);
-        
-        if (onGround) {
-          contact.set(hipWorld.x, 0, hipWorld.z);
-          const lift = updateFootstep(step, contact, velocity, cycle, stride * stepBlend,
-            lerp(0.11, 0.18, run) * stepBlend, dt);
-          const { x, z } = step.position;
-          let floor = ridingSheep ? sheepBackSurface(ridingSheep, x, z) : heightAt(x, z);
-          let sample = heightAt;
-
-          const highestReachable = support.height + PAW_STEP_HEIGHT;
-          const nearbySurfaces = pawSurfaces.filter(prop => {
-            if (!prop.surfaceAt || prop.top < support.height - LOWER_PAW_REACH ||
-                (prop !== support.prop && prop.bottom > highestReachable)) return false;
-            const span = Math.hypot(prop.radiusX, prop.radiusZ) + 0.2;
-            return Math.abs(x - prop.x) <= span && Math.abs(z - prop.z) <= span;
-          });
-          for (const prop of nearbySurfaces) {
-            const surface = prop.surfaceAt(x, z);
-            if (surface != null && surface > floor && (prop === support.prop || surface <= highestReachable)) {
-              floor = surface;
-              sample = prop.surfaceAt;
-            }
-          }
-          
-          belowSupport = onProp && floor < support.height - PAW_STEP_HEIGHT;
-          const slopeX = ridingSheep ? 0 : surfaceRise(sample, x, z, floor, GROUND_SAMPLE, 0);
-          const slopeZ = ridingSheep ? 0 : surfaceRise(sample, x, z, floor, 0, GROUND_SAMPLE);
-          normal.set(-slopeX, GROUND_SAMPLE, -slopeZ).transformDirection(worldToPawParent);
-          paw.quaternion.setFromUnitVectors(UP, normal);
-          let contactY = floor + PAW_HEIGHT;
-          if (sample !== heightAt && samples.length) {
-            paw.position.set(x, contactY, z).applyMatrix4(worldToPawParent);
-            let correction = -Infinity;
-            for (const point of samples) {
-              pawPoint.copy(point).applyQuaternion(paw.quaternion).add(paw.position).applyMatrix4(dogModel.matrixWorld);
-              let surfaceY = heightAt(pawPoint.x, pawPoint.z);
-              for (const prop of nearbySurfaces) {
-                const top = prop.surfaceAt(pawPoint.x, pawPoint.z);
-                if (top != null && (prop === support.prop || top <= highestReachable)) surfaceY = Math.max(surfaceY, top);
-              }
-              correction = Math.max(correction, surfaceY - pawPoint.y);
-            }
-            contactY += correction;
-          }
-          paw.position.set(x, contactY + lift, z).applyMatrix4(worldToPawParent);
-        } else {
-          // 跳跃时收腿，在局部坐标系计算
-          const legLength = LEG_LENGTH - airBlend * 0.07;
-          
-          if (step.mode !== 'air') {
-            step.takeoff.copy(paw.getWorldPosition(new THREE.Vector3()));
-            step.mode = 'air';
-          }
-          
-          // 收腿目标位置（髋部局部坐标系）
-          airPaw.set(
-            hip.position.x,
-            hip.position.y - Math.cos(airAngle) * legLength,
-            hip.position.z - Math.sin(airAngle) * legLength
-          );
-          
-          // 转到世界坐标
-          airPaw.applyMatrix4(root.matrixWorld);
-          
-          // 从起跳位置插值到收腿位置
-          contact.copy(step.takeoff).lerp(airPaw, airBlend);
-          contact.y = Math.max(contact.y, heightAt(contact.x, contact.z) + PAW_HEIGHT);
-          
-          paw.position.copy(contact).applyMatrix4(worldToPawParent);
-          paw.quaternion.identity();
-          step.position.copy(contact);
-        }
-
-        // 腿部缩放：从髋部指向脚掌
-        if (root) {
-          legDirection.copy(paw.position).applyMatrix4(pawParentToRoot).sub(hip.position);
-          let reach = legDirection.length();
-          
-          // 爪下表面超出伸腿范围时，收腿避免穿模（比跳跃时收得更紧）
-          if (belowSupport && reach > LOWER_PAW_REACH) {
-            tuckPaw(hip, paw, samples, airAngle, pawSurfaces);
-            legDirection.copy(paw.position).applyMatrix4(pawParentToRoot).sub(hip.position);
-            reach = legDirection.length();
-          }
-          
-          if (reach > MAX_LEG_REACH) {
-            legDirection.multiplyScalar(MAX_LEG_REACH / reach);
-            paw.position.copy(hip.position).add(legDirection).applyMatrix4(root.matrix);
-            reach = MAX_LEG_REACH;
-          }
-          
-          hip.scale.y = reach / LEG_LENGTH;
-          hip.quaternion.setFromUnitVectors(DOWN, legDirection.normalize());
-        }
-      }
-      lastPosition.copy(p);
+      if (head) head.rotation.x = -0.2 + Math.sin(tailT / 5) * 0.12;
     },
 
     get position() { return group.position; },
@@ -697,4 +740,5 @@ export function createDogFromModel(context, model) {
     get barkCooldownRemaining() { return Math.max(0, barkLeft); },
     get onGround() { return onGround && !ridingSheep; }
   };
+  return dog;
 }

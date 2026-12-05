@@ -1,3 +1,92 @@
+import { PARTY_PHASES } from '../game/party.js';
+
+function createPartyHUD(root, context) {
+  const phase = document.createElement('div');
+  phase.className = 'hud-phase hud-surface';
+  root.appendChild(phase);
+  const marker = document.createElement('span');
+  marker.className = 'hud-player hud-player-2';
+  marker.textContent = '最后一只羊';
+  marker.hidden = true;
+  root.appendChild(marker);
+  let wrongUntil = 0;
+  context.events.on('sheep:wrong-pen', () => { wrongUntil = context.time.t + 1.8; });
+  const projected = new context.THREE.Vector3();
+  return function updatePartyHUD(count, total) {
+    const label = context.time.t < wrongUntil ? '颜色不匹配，请赶往另一侧羊圈'
+      : [PARTY_PHASES[context.party.phase], context.objective].filter(Boolean).join(' · ');
+    if (phase.textContent !== label) phase.textContent = label;
+    const sheep = total - count === 1 && context.sheep.list.find(sheep => sheep.state !== 'penned');
+    marker.hidden = !sheep;
+    if (!sheep) return;
+    const { camera } = context;
+    camera.updateMatrixWorld();
+    projected.copy(sheep.position);
+    projected.y += 1.4;
+    projected.applyMatrix4(camera.matrixWorldInverse);
+    const behind = projected.z >= 0;
+    projected.z = Math.min(projected.z, -camera.near);
+    projected.applyMatrix4(camera.projectionMatrix);
+    const { x } = projected;
+    const y = behind && !x && !projected.y ? -1 : projected.y;
+    const extent = Math.max(behind ? 0 : 1, Math.abs(x) / .82, Math.abs(y) / .73);
+    marker.style.left = `${50 + x / extent * 50}%`;
+    marker.style.top = `${50 - y / extent * 50}%`;
+    marker.classList.toggle('offscreen', behind || extent > 1);
+    marker.style.setProperty('--bearing', `${Math.atan2(x, y)}rad`);
+  };
+}
+
+function createCoopHUD(root, context) {
+  const { THREE, camera, dogs, gamepad } = context;
+  const point = new THREE.Vector3();
+  const screenPositions = dogs.map(() => ({ x: 0, y: 0 }));
+  const markers = dogs.map((_, index) => {
+    const marker = document.createElement('span');
+    marker.className = `hud-player hud-player-${index + 1}`;
+    marker.textContent = `${index + 1}P`;
+    root.appendChild(marker);
+    return marker;
+  });
+  const help = document.createElement('div');
+  help.className = 'hud-coop-help hud-surface';
+  help.textContent = '2P 手柄 · 左摇杆移动 · A 跳跃 · B 吠叫 · RT 冲刺';
+  root.appendChild(help);
+  const waiting = document.createElement('div');
+  waiting.className = 'hud-coop-waiting hud-surface';
+  waiting.setAttribute('role', 'status');
+  waiting.textContent = '等待 2P：连接标准手柄并按任意键';
+  root.appendChild(waiting);
+
+  return function updateCoopHUD() {
+    if (waiting.hidden !== gamepad.connected) waiting.hidden = gamepad.connected;
+    camera.updateMatrixWorld();
+    for (const [index, marker] of markers.entries()) {
+      point.copy(dogs[index].position);
+      point.y += 1.15;
+      point.applyMatrix4(camera.matrixWorldInverse);
+      const behind = point.z >= 0;
+      point.z = Math.min(point.z, -camera.near);
+      point.applyMatrix4(camera.projectionMatrix);
+      const x = point.x;
+      const y = behind && x === 0 && point.y === 0 ? -1 : point.y;
+      const extent = Math.max(behind ? 0 : 1, Math.abs(x) / 0.88, Math.abs(y) / 0.76);
+      const screen = screenPositions[index];
+      screen.x = 50 + x / extent * 50;
+      screen.y = 50 - y / extent * 50;
+      marker.style.left = `${screen.x}%`;
+      marker.style.top = `${screen.y}%`;
+      marker.classList.toggle('offscreen', behind || extent > 1);
+      marker.style.setProperty('--bearing', `${Math.atan2(x, y)}rad`);
+    }
+    const [first, second] = screenPositions;
+    const overlap = Math.abs(first.x - second.x) * (window.innerWidth / 100) < 36 &&
+      Math.abs(first.y - second.y) * (window.innerHeight / 100) < 21;
+    const offset = first.y <= second.y ? -22 : 22;
+    markers[0].style.marginTop = overlap ? `${offset}px` : '';
+  };
+}
+
 export function createHUD(context) {
   const { flow } = context;
   const root = document.createElement('div');
@@ -44,6 +133,16 @@ export function createHUD(context) {
   let gainOpacity = 1;
   count.textContent = shownCount;
   total.textContent = shownTotal;
+  const updateCoopHUD = context.gamepad ? createCoopHUD(root, context) : null;
+  const updatePartyHUD = context.party ? createPartyHUD(root, context) : null;
+  let debug;
+  if (context.network && new URLSearchParams(location.search).has('netdebug')) {
+    debug = document.createElement('pre');
+    debug.className = 'hud-net-debug hud-surface';
+    root.appendChild(debug);
+  }
+  let debugElapsed = 0;
+  let lastMetrics = { received: 0, bytes: 0 };
   document.body.appendChild(root);
 
   return {
@@ -52,6 +151,18 @@ export function createHUD(context) {
       const hidden = state !== 'playing' || !!context.settings?.panel.open;
       if (root.hidden !== hidden) root.hidden = hidden;
       if (hidden) return;
+      updateCoopHUD?.();
+      updatePartyHUD?.(sheepInPen, totalSheep);
+      if (debug) {
+        debugElapsed += dt;
+        if (debugElapsed >= .5) {
+          const metrics = context.network.metrics();
+          debug.textContent = `RTT ${metrics.rtt} ms · ${Math.round((metrics.received - lastMetrics.received) / debugElapsed)} 帧/s\n` +
+            `${Math.round((metrics.bytes - lastMetrics.bytes) / debugElapsed)} B/s · 插值 ${Math.round(metrics.delay)} ms · 丢弃 ${metrics.dropped}`;
+          lastMetrics = metrics;
+          debugElapsed = 0;
+        }
+      }
 
       if (totalSheep !== shownTotal) {
         shownTotal = totalSheep;

@@ -6,6 +6,11 @@ import { createSettings, readSettings } from './ui/settings.js';
 
 async function start() {
   const params = new URLSearchParams(location.search);
+  if (params.get('online') === '1') {
+    const { showLobby } = await import('./ui/lobby.js');
+    await showLobby();
+    return;
+  }
   let hasPreview = false;
   if (params.has('preview') && !getMenuScreen(params)) {
     const { loadPreviewLevel } = await import('./game/level-loader.js');
@@ -22,6 +27,7 @@ async function start() {
   let settings;
   createStartMenu({
     screen: getMenuScreen(params) ?? 'title',
+    localCoop: params.get('coop') === '1',
     onSelect(name) {
       location.assign(levelUrl(location.href, name));
     },
@@ -29,8 +35,10 @@ async function start() {
       settings ??= createSettings(() => readSettings(parseParams()));
       settings.open(trigger);
     },
-    onScreenChange(screen) {
+    onScreenChange(screen, localCoop) {
       const url = menuUrl(location.href, screen);
+      if (localCoop) url.searchParams.set('coop', '1');
+      else url.searchParams.delete('coop');
       if (url.href !== location.href) history.replaceState(history.state, '', url);
     }
   });

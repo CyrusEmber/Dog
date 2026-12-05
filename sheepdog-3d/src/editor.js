@@ -10,7 +10,8 @@ import { createTerrainHeights } from './world/terrain-heights.js';
 
 const WIDTH = 768;
 const SOIL = '#806044';
-const SHEEP_COLORS = { normal: '#fff9ea', timid: '#efbaff', foodie: '#ffd268' };
+const SHEEP_COLORS = { normal: '#fff9ea', timid: '#efbaff', foodie: '#ffd268', mischievous: '#ffac78', leader: '#91d7ff' };
+const TEAM_COLORS = { red: '#e7534f', blue: '#4598ff' };
 
 export function createEditor(canvas, outputEl, onChange = () => {}) {
   const ctx = canvas.getContext('2d');
@@ -25,6 +26,7 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
   let sheepLimit;
   let mode = 'sheep';
   let sheepPersonality = 'normal';
+  let sheepTeam = 'red';
   let selectedSheep = null;
   let radius = 1.2;
   let size = 1;
@@ -136,6 +138,7 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     drawPoint(keepSpawnInsideStoneWall(level.dogStart, bounds, 0.7), '#60bafa', 6);
     for (const sheep of level.sheep) {
       const pos = keepSpawnInsideStoneWall(sheep.pos, bounds);
+      if (level.pens) drawPoint(pos, TEAM_COLORS[sheep.team], 6.5);
       drawPoint(pos, SHEEP_COLORS[normalizeSheepPersonality(sheep.personality)], 4.5);
     }
     if (selectedSheep) {
@@ -247,9 +250,11 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
         selectedSheep = level.sheep[nearestSheepIndex(pos)] ?? null;
       } else if (level.sheep.length < sheepLimit) {
         freezeProps();
-        level.sheep.push({ pos: spot, personality: sheepPersonality });
+        const sheep = { pos: spot, personality: sheepPersonality };
+        if (level.pens) sheep.team = sheepTeam;
+        level.sheep.push(sheep);
       }
-    } else if (!rightClick && mode === 'pen') {
+    } else if (!rightClick && mode === 'pen' && !level.pens) {
       freezeProps();
       level.pen.pos = [spot[0], 0, spot[1]];
     } else if (!rightClick && mode === 'dog') {
@@ -314,7 +319,8 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
           return { pos: [...pos], personality: known, unknown: personality !== undefined && personality !== known };
         }),
         selected: level.sheep.indexOf(selectedSheep),
-        limit: sheepLimit
+        limit: sheepLimit,
+        hasTeams: Boolean(level.pens)
       };
     },
     selectSheep(index) {
@@ -323,6 +329,9 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     },
     setSheepPersonality(value) {
       if (typeof value === 'string' && Object.hasOwn(SHEEP_PERSONALITY_LABELS, value)) sheepPersonality = value;
+    },
+    setSheepTeam(value) {
+      if (Object.hasOwn(TEAM_COLORS, value)) sheepTeam = value;
     },
     editSheepPersonality(value) {
       if (!selectedSheep || typeof value !== 'string' || !Object.hasOwn(SHEEP_PERSONALITY_LABELS, value)) return;
@@ -336,7 +345,7 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     getPropView() { return mode === 'select' ? props.view() : null; },
     editProps(edit) { edit(props); redraw(); },
     setPenProp(key, value) {
-      if (!Number.isFinite(value) || (key === 'width' && value <= 0)) return;
+      if (level.pens || !Number.isFinite(value) || (key === 'width' && value <= 0)) return;
       level.pen[key] = key === 'width' ? clampGateWidth(value) : value;
       redraw();
     },

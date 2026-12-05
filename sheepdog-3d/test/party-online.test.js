@@ -1,0 +1,350 @@
+import assert from 'node:assert/strict';
+import { setTimeout as wait } from 'node:timers/promises';
+import { after, before, test } from 'node:test';
+import { Group, Vector3 } from 'three';
+import WebSocket from 'ws';
+import { createRelay } from '../server/index.js';
+import { createEventBus } from '../src/core/events.js';
+import { HIP_HEIGHT } from '../src/entities/dog.js';
+import { CAMPAIGN, campaignNames } from '../src/game/campaign.js';
+import { getLevel } from '../src/game/level-loader.js';
+import { createPartyRound, partyPhase } from '../src/game/party.js';
+import { createInterpolation } from '../src/net/interpolation.js';
+import { decodePacket, encodeDog, encodeWorld, PROTOCOL } from '../src/net/protocol.js';
+import { connectSession, createMirrorFlow } from '../src/net/session.js';
+import { FIELD_BOUNDS } from '../src/world/field.js';
+import { createPens } from '../src/world/pen.js';
+import { getPropCollider } from '../src/world/prop-layout.js';
+import { createGame, installDocument, removeDocument, tick } from './game-harness.js';
+
+before(installDocument);
+after(removeDocument);
+
+test('world packets preserve epoch, team totals and the complete sheep state set', () => {
+  const payload = encodeWorld({
+    epoch: 9, at: 31232, full: true, timeLeft: 88.2, penned: 1, dogs: [],
+    sheep: [{ id: 2, x: 7, z: -6, speed: 2, yaw: 1, state: 'alert' }]
+  }, FIELD_BOUNDS);
+  const result = decodePacket(payload, FIELD_BOUNDS);
+  assert.equal(result.epoch, 9);
+  assert.equal(result.penned, 1);
+  assert.equal(result.timeLeft, 88.2);
+  assert.equal(result.sheep[0].state, 'alert');
+  assert(Math.abs(result.sheep[0].x - 7) < 0.002);
+  assert.equal(decodePacket(payload.slice(0, -1), FIELD_BOUNDS), null);
+
+  const frames = createInterpolation();
+  frames.push([{ id: 2, x: 0, z: 0, yaw: 6.2 }], 1000, 1000);
+  frames.push([{ id: 2, x: 2, z: 0, yaw: .1 }], 1100, 1100);
+  assert(frames.sample(2, 1150).x > 0 && frames.sample(2, 1150).x < 2);
+  assert(frames.sample(2, 2000).x <= 5);
+
+  frames.push([{ id: 3, x: 0, z: 0, yaw: 0, speed: 6 }], 2100, 2100);
+  frames.push([{ id: 3, x: .3, z: 0, yaw: 0, speed: 0 }], 2150, 2150);
+  frames.push([], 2200, 2200);
+  assert.equal(frames.sample(3, 2800).x, .3);
+});
+
+test('relay locks the roster, accepts only the host outcome, and reopens the round in the same room', async t => {
+  const relay = createRelay();
+  await new Promise(resolve => relay.http.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    for (const ws of relay.sockets.clients) ws.terminate();
+    relay.sockets.close();
+    relay.http.close();
+  });
+  const url = `ws://127.0.0.1:${relay.http.address().port}/session`;
+  async function connect(token) {
+    const ws = new WebSocket(url);
+    const messages = [];
+    ws.on('message', (data, binary) => {
+      messages.push(binary ? { type: 'world', packet: decodePacket(Uint8Array.from(data).buffer, FIELD_BOUNDS) } : JSON.parse(data));
+    });
+    await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+    function send(type, fields) { ws.send(JSON.stringify({ protocol: PROTOCOL, type, ...fields })); }
+    send('hello', { build: 'test', token });
+    return { ws, send, async take(type) {
+      for (let i = 0; i < 200; i++) {
+        const index = messages.findIndex(message => message.type === type);
+        if (index >= 0) return messages.splice(index, 1)[0];
+        await wait(5);
+      }
+      assert.fail('missing message ' + type);
+    }, messages };
+  }
+  const host = await connect();
+  assert.equal((await host.take('welcome')).id, 0);
+  const guest = await connect();
+  const token = (await guest.take('welcome')).token;
+  const third = await connect();
+  const fourth = await connect();
+  assert.equal((await third.take('welcome')).id, 2);
+  assert.equal((await fourth.take('welcome')).id, 3);
+  const extra = await connect();
+  assert.equal((await extra.take('error')).reason, 'full');
+  fourth.ws.close();
+  await host.take('peerLeave');
+  host.send('load', { level: getLevel('default'), seed: 5 });
+  assert.deepEqual((await guest.take('load')).players, [0, 1, 2]);
+  const late = await connect();
+  assert.equal((await late.take('error')).reason, 'started');
+  guest.send('start', { epoch: 0, goAt: 0 });
+  await wait(30);
+  assert(!host.messages.some(message => message.type === 'start'));
+  host.send('ready', { epoch: 0, hash: 'same' });
+  guest.send('ready', { epoch: 0, hash: 'same' });
+  third.send('ready', { epoch: 0, hash: 'same' });
+  for (let roster; !roster?.players.every(player => player.ready);) roster = await host.take('roster');
+  host.send('start', { epoch: 0, goAt: 1 });
+  assert.equal((await guest.take('start')).goAt, 1);
+  guest.ws.close();
+  await new Promise(resolve => guest.ws.once('close', resolve));
+  const countdownGuest = await connect(token);
+  assert.equal((await countdownGuest.take('welcome')).state, 'countdown');
+  assert.equal((await countdownGuest.take('load')).resumed, true);
+  assert.equal((await countdownGuest.take('start')).goAt, 1);
+  countdownGuest.send('ready', { epoch: 0, hash: 'same' });
+  assert.equal((await host.take('keyframe')).id, 1);
+
+  host.send('state', { epoch: 0, state: 'playing' });
+  await countdownGuest.take('state');
+  const world = (seq, full, sheep) => host.ws.send(encodeWorld({
+    epoch: 0, seq, at: 1000 + seq * 50, full, timeLeft: 80, penned: seq > 0 ? 1 : 0, dogs: [], sheep
+  }, FIELD_BOUNDS));
+  const sheep = { id: 0, x: 1, z: 2, yaw: 0, speed: 0, state: 'graze' };
+  world(0, true, [sheep]);
+  await countdownGuest.take('world');
+  await third.take('world');
+  const relayedGuest = [...relay.sockets.clients].find(ws => ws._socket.remotePort === countdownGuest.ws._socket.localPort);
+  Object.defineProperty(relayedGuest, 'bufferedAmount', { configurable: true, value: 256 * 1024 });
+  sheep.state = 'penned';
+  world(1, false, [sheep]);
+  assert.equal((await third.take('world')).packet.sheep[0].state, 'penned');
+  delete relayedGuest.bufferedAmount;
+  world(2, false, []);
+  await host.take('resync');
+  world(3, true, [sheep]);
+  const { packet } = await countdownGuest.take('world');
+  assert.equal(packet.seq, 3);
+  assert.equal(packet.full, true);
+  assert.equal(packet.penned, 1);
+  assert.equal(packet.sheep[0].state, 'penned');
+
+  countdownGuest.ws.close();
+  await new Promise(resolve => countdownGuest.ws.once('close', resolve));
+  host.send('kick', { id: 2 });
+  assert.equal((await host.take('peerLeave')).id, 2);
+  const resumed = await connect(token);
+  assert.equal((await resumed.take('welcome')).id, 1);
+  assert.deepEqual((await resumed.take('load')).players, [0, 1]);
+  assert.equal((await resumed.take('state')).state, 'playing');
+  host.send('game:end', { epoch: 0, result: 'victory', penned: 12 });
+  assert.equal((await resumed.take('game:end')).penned, 12);
+  host.send('restart', { epoch: 0 });
+  assert.equal((await resumed.take('restart')).epoch, 1);
+});
+
+function setupSession(t, id) {
+  let socket;
+  const sent = [];
+  const globals = {
+    WebSocket: class {
+      static OPEN = 1;
+      readyState = 1;
+      constructor() { socket = this; }
+      send(data) { sent.push(data); }
+    },
+    sessionStorage: { setItem() {} },
+    window: new EventTarget(),
+    document: Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else delete globalThis[key];
+    });
+  }
+  t.mock.method(globalThis, 'setInterval', () => {});
+  const network = connectSession({ url: 'ws://localhost/session' });
+  const receive = (type, payload) => socket.onmessage({ data: JSON.stringify({ protocol: PROTOCOL, type, epoch: 0, ...payload }) });
+  receive('welcome', { id, state: 'playing' });
+  receive('roster', { players: [0, 1, 2].map(id => ({ id })) });
+  const scene = new Group();
+  const dogs = [0, 1, 2].map(dogId => {
+    const group = new Group();
+    scene.add(group);
+    return { id: dogId, group, remote: dogId !== id, position: group.position, velocity: new Vector3(),
+      present(dt, frame) { group.position.set(frame.x, frame.y, frame.z); } };
+  });
+  const game = {
+    dogs, dog: dogs[id], sheep: { list: [] }, events: createEventBus(), flow: createMirrorFlow(0),
+    dogSpawns: new Map([[1, { pos: new Vector3(5, .7, 5), yaw: 0 }]]),
+    terrain: { bounds: FIELD_BOUNDS, getHeightAt: () => 0 },
+    pen: { layout: { position: [0, 0, 0] } }, props: { colliders: [] }
+  };
+  network.attach(game);
+  return { game, scene, receive, network, sent, receiveDog(pose) {
+    socket.onmessage({ data: encodeDog({ id: 1, x: 0, z: 0, yaw: 0, ...pose }, 0, FIELD_BOUNDS) });
+  } };
+}
+
+test('in-place reconnect removes departed dogs before the following roster message', t => {
+  const { game, scene, receive } = setupSession(t, 1);
+  const departed = game.dogs[2];
+  receive('load', { resumed: true, players: [0, 1] });
+  assert.deepEqual(game.dogs.map(dog => dog.id), [0, 1]);
+  assert.equal(departed.group.parent, null);
+  assert.equal(scene.children.length, 2);
+});
+
+test('host accepts a guest standing on and jumping off a high prop, then corrects a true out-of-bounds pose', t => {
+  const { game, network, receiveDog, sent } = setupSession(t, 0);
+  const corrections = () => sent.filter(data => typeof data === 'string').map(JSON.parse)
+    .filter(message => message.type === 'dogCorrect');
+  const platform = getPropCollider({ type: 'hay', pos: [0, 0], size: 2, elevation: 9 });
+  game.props.colliders.push(platform);
+  const standingY = platform.top + HIP_HEIGHT;
+  receiveDog({ y: standingY, flags: 1 });
+  assert.equal(corrections().length, 0);
+  network.frame(0);
+  assert(Math.abs(game.dogs[1].position.y - standingY) < .01);
+  receiveDog({ y: standingY + 1.5 });
+  receiveDog({ x: 4, y: standingY + 1 });
+  receiveDog({ x: 5, y: standingY });
+  assert.equal(corrections().length, 0);
+  receiveDog({ x: 5, y: HIP_HEIGHT, flags: 1 });
+  receiveDog({ x: 5, y: standingY });
+  assert.equal(corrections().length, 1);
+  assert.deepEqual(corrections()[0].pos, [5, .7, 5]);
+});
+
+test('party barks build, decay, trigger flee from the actual speaker, and cannot extend it during immunity', async () => {
+  const game = await createGame([{ pos: [0, 0] }]);
+  game.party = createPartyRound(game, {});
+  const [sheep] = game.sheep.list;
+  const hits = [];
+  game.events.on('sheep:startled', ({ dogId }) => hits.push(dogId));
+  const bark = dogId => game.events.emit('dog:bark', { dogId, pos: sheep.position.clone().add(new Vector3(-3, 0, 0)) });
+  bark(0);
+  tick(game);
+  assert.equal(sheep.state, 'yield');
+  for (let i = 1; i < 120; i++) tick(game);
+  bark(0);
+  for (let i = 0; i < 120; i++) tick(game);
+  bark(1);
+  assert.equal(sheep.state, 'flee');
+  tick(game);
+  const left = sheep.fleeTimer;
+  bark(0);
+  assert.equal(sheep.fleeTimer, left);
+  assert.deepEqual(hits, [1]);
+  assert.deepEqual([180, 150, 80, 40].map(partyPhase), [0, 1, 2, 3]);
+});
+
+test('a distant party bark wears off and credits the dog if the sheep reaches the pen', async () => {
+  const game = await createGame([{ pos: [0, 0] }], { pen: { pos: [0, 0, -9], width: 4.6, rotation: 0 } });
+  game.party = createPartyRound(game, {});
+  const [sheep] = game.sheep.list;
+  const bark = () => game.events.emit('dog:bark', { dogId: 1, pos: game.dog.position.clone() });
+  game.dog.position.set(-9, 0, 0);
+  bark();
+  tick(game);
+  assert.equal(sheep.state, 'yield');
+  for (let i = 0; i < 29; i++) tick(game);
+  assert.equal(sheep.state, 'recover');
+
+  game.events.emit('game:reset');
+  const [gateX, gateZ] = game.pen.layout.toWorld(0, -0.29);
+  sheep.position.set(gateX, 0, gateZ);
+  sheep.velocity.set(0, 0, 0);
+  const [x, z] = game.pen.layout.toWorld(0, -9.29);
+  game.dog.position.set(x, 0, z);
+  bark();
+  for (let i = 0; i < 35; i++) tick(game);
+  assert.equal(game.flow.sheepInPen, 1);
+  assert.equal(game.party.results('victory', 1).players[0].penned, 1);
+  assert.equal(game.party.results('victory', 1).players[0].rescue, true);
+});
+
+test('five formal levels load and a wrong color crossing never counts', async () => {
+  assert.equal(campaignNames.length, 5);
+  assert.deepEqual(campaignNames.map(name => getLevel(name).sheep.length), [15, 15, 20, 20, 25]);
+  const level = CAMPAIGN['party-colors'];
+  const game = await createGame([level.sheep[0]]);
+  game.sheep.list[0].team = 'red';
+  game.pen = createPens(game, level);
+  const sheep = game.sheep.list[0];
+  function cross(team) {
+    const pen = game.pen.forSheep({ team });
+    const [x, z] = pen.layout.toWorld(0, -0.1);
+    sheep.position.set(x, 0, z);
+    game.sheep.moveContact(sheep, ...pen.layout.toWorld(0, 0.15));
+  }
+  cross('blue');
+  assert.equal(game.flow.sheepInPen, 0);
+  cross('red');
+  assert.equal(game.flow.sheepInPen, 1);
+  assert.equal(game.flow.state, 'victory');
+});
+
+test('a sheep carrying a dog retains its place at a narrow gate', () => {
+  const pen = createPens({}, CAMPAIGN['party-narrow']);
+  const atGate = z => {
+    const [x, worldZ] = pen.layout.toWorld(0, z);
+    return new Vector3(x, 0, worldZ);
+  };
+  const front = { position: atGate(-1), state: 'yield' };
+  const rear = { position: atGate(-2.5), state: 'yield' };
+  const groundDog = { position: atGate(-5) };
+  const rider = { position: atGate(-1.7), ridingSheep: front };
+  const flock = [front, rear];
+  const pressure = pen.gatePressure(flock, [groundDog, rider]);
+  assert(pressure.pressed.has(front));
+  assert.deepEqual([...pressure.waiting], [rear]);
+  assert.equal(pen.gatePressure([front], [rider]).pressed.size, 0);
+});
+
+test('an award is skipped when the overall winner already has a title', () => {
+  const events = createEventBus();
+  const round = createPartyRound({ events }, {});
+  for (let i = 0; i < 4; i++) {
+    events.emit('dog:bark', { dogId: 0 });
+    events.emit('sheep:startled', { dogId: 0 });
+  }
+  events.emit('sheep:startled', { dogId: 1 });
+  const { awards } = round.results('victory', 90);
+  assert.deepEqual(awards, [{ title: '最佳捣蛋狗', name: '1P' }]);
+});
+
+test('the rescue award requires a sustained separation followed by penning', () => {
+  const events = createEventBus();
+  const sheep = [0, 1].map(id => ({ id, state: 'yield', position: new Vector3(id * 2, 0, 0) }));
+  const flow = { timeLeft: 39 };
+  const round = createPartyRound({ events, flow, sheep: { list: sheep }, dogs: [] }, {});
+  function pen() {
+    for (const animal of sheep) {
+      animal.state = 'penned';
+      events.emit('sheep:penned', { id: animal.id });
+    }
+  }
+  round.update(1);
+  round.update(3);
+  pen();
+  assert(!round.results('victory', 141).team.includes('救援专家'));
+
+  events.emit('game:reset');
+  flow.timeLeft = 100;
+  for (const animal of sheep) animal.state = 'yield';
+  sheep[1].position.x = 12;
+  round.update(1);
+  round.update(2);
+  sheep[1].position.x = 2;
+  round.update(1);
+  pen();
+  assert(round.results('victory', 80).team.includes('救援专家'));
+
+  events.emit('game:reset');
+  assert(!round.results('victory', 80).team.includes('救援专家'));
+});

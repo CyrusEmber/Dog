@@ -1,4 +1,4 @@
-import { menuUrl } from '../game/route.js';
+import { menuUrl, levelUrl } from '../game/route.js';
 
 export function createGameOverUI(context) {
   const overlay = document.createElement('dialog');
@@ -13,10 +13,14 @@ export function createGameOverUI(context) {
       #game-over h1 { margin: 0 0 12px; }
       #game-over p { margin: 0 0 24px; font-size: 20px; }
       #game-over button { padding: .6rem 1rem; font: inherit; cursor: pointer; }
+      #game-over-awards { padding: 0; list-style: none; }
+      #game-over-awards li { margin: .3rem 0; }
     </style>
     <h1 id="game-over-title"></h1>
     <p id="game-over-summary"></p>
+    <ul id="game-over-awards" hidden></ul>
     <button type="button" id="btn-restart" autofocus></button>
+    <button type="button" id="btn-next" hidden>下一关</button>
     <button type="button" id="btn-return-levels">返回选关</button>
   `;
   overlay.addEventListener('cancel', event => event.preventDefault());
@@ -24,9 +28,17 @@ export function createGameOverUI(context) {
 
   const title = overlay.querySelector('#game-over-title');
   const summary = overlay.querySelector('#game-over-summary');
+  const awards = overlay.querySelector('#game-over-awards');
   const restart = overlay.querySelector('#btn-restart');
-  restart.onclick = () => location.reload();
-  overlay.querySelector('#btn-return-levels').onclick = () => location.replace(menuUrl(location.href, 'levels'));
+  const next = overlay.querySelector('#btn-next');
+  restart.onclick = () => context.network ? context.network.restart() : context.resetWorld();
+  next.onclick = () => location.assign(levelUrl(location.href, context.nextLevel));
+  overlay.querySelector('#btn-return-levels').onclick = () => {
+    if (context.network) {
+      context.network.close();
+      location.replace('/?menu=mode');
+    } else location.replace(menuUrl(location.href, 'levels'));
+  };
 
   context.events.on('game:end', (data) => {
     if (data.result === 'victory') {
@@ -43,7 +55,27 @@ export function createGameOverUI(context) {
     }
 
     context.input.setEnabled(false);
+    next.hidden = data.result !== 'victory' || !context.nextLevel;
+    const scores = data.scores ?? context.party?.results(data.result, data.time);
+    awards.replaceChildren();
+    awards.hidden = !scores;
+    if (scores) {
+      const results = scores.players.map(player => `${player.name} · 吠叫 ${player.barks} · 冲刺 ${player.sprint.toFixed(1)} 秒 · 受惊 ${player.startles} · 入圈 ${player.penned} · 相撞 ${player.collisions}`);
+      for (const line of [...scores.team, ...scores.awards.map(winner => `${winner.name} · ${winner.title}`), ...results]) {
+        const item = document.createElement('li');
+        item.textContent = line;
+        awards.append(item);
+      }
+    }
+    if (context.network && !context.network.host) {
+      restart.disabled = true;
+      restart.textContent = '等待房主';
+    }
     overlay.showModal();
+    if (data.result === 'victory' && context.party && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      title.animate([{ transform: 'scale(.84)', opacity: .5 }, { transform: 'scale(1)', opacity: 1 }],
+        { duration: 420, easing: 'ease-out' });
+    }
   });
 
   context.events.on('game:reset', () => {

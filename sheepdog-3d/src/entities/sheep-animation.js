@@ -58,7 +58,7 @@ export function resetSheepAnimation(sheep) {
   for (const { step } of legs) step.mode = 'reset';
 }
 
-export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
+export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn, remote = false) {
   const model = sheep.model;
   const { legs, head, body, torso } = model.userData;
   
@@ -70,7 +70,7 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
   let headYaw = 0;
   const target = sheep.state === 'roam' ? sheep.behavior.target : null;
   const intendedHeading = sheep.gateHeading ?? (moving ? Math.atan2(x, z) : sheep.motionHeading);
-  if (intendedHeading != null || target) {
+  if (!remote && (intendedHeading != null || target)) {
     const heading = intendedHeading ?? Math.atan2(target.x - sheep.position.x, target.z - sheep.position.z);
     const turn = heading - model.rotation.y;
     const yawDelta = Math.atan2(Math.sin(turn), Math.cos(turn));
@@ -84,7 +84,7 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
   }
   head.rotation.y = damp(head.rotation.y, headYaw, 14, dt);
   
-  const grazing = sheep.state === 'graze' && !moving;
+  const grazing = sheep.state === 'graze' && !moving && !(sheep.behavior.mealAlert > 0);
   const previousGrazeTime = sheep.grazeTime ?? 0;
   sheep.grazeTime = grazing ? previousGrazeTime + dt : 0;
   const cycle = sheep.grazeTime / GRAZE_PERIOD;

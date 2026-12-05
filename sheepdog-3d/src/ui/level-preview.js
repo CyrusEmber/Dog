@@ -110,8 +110,9 @@ export function createLevelPreview(level) {
   }
 
   paintField(ctx);
-  const pen = { ...level.pen, rotation: level.pen.rotation % 360 };
-  paintPen(ctx, createPenLayout(pen, bounds, level.sheep.length), project, symbolScale);
+  for (const pen of level.pens ?? [level.pen]) {
+    paintPen(ctx, createPenLayout({ ...pen, rotation: pen.rotation % 360 }, bounds, level.sheep.length), project, symbolScale);
+  }
   const markers = [
     ...mapMarkers(level.sheep, 150, 'sheep'),
     ...mapMarkers(level.props ?? [], 60, 'prop'),
@@ -121,7 +122,11 @@ export function createLevelPreview(level) {
   for (const { kind, item } of markers) {
     const [x, y, scale] = project(...item.pos);
     if (kind === 'prop') paintProp(ctx, x, y, scale, item);
-    else paintAnimal(ctx, x, y, scale, kind === 'sheep');
+    else {
+      paintAnimal(ctx, x, y, scale, kind === 'sheep');
+      if (item.team) ellipse(ctx, x, y - 5 * scale, 2 * scale, 1.4 * scale,
+        item.team === 'red' ? '#d3493f' : '#417ee2');
+    }
   }
   return canvas;
 }

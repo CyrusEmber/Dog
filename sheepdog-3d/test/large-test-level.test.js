@@ -150,6 +150,35 @@ test('existing saves retain their data and can be distinguished from the preset'
   assert.throws(() => editor.saveAs(PRESET), /内置关卡/);
 });
 
+test('replacing a colored sheep keeps both save-as and game preview usable', t => {
+  stubGlobal(t, 'document', { createElement: fakeCanvas });
+  stubGlobal(t, 'Path2D', class { moveTo() {} lineTo() {} closePath() {} });
+  stubGlobal(t, 'localStorage', fakeStorage());
+  stubGlobal(t, 'sessionStorage', fakeStorage());
+  stubGlobal(t, 'location', { href: 'http://localhost/editor.html' });
+  let previewUrl;
+  stubGlobal(t, 'window', { open(url) { previewUrl = new URL(url); return {}; } });
+
+  const canvas = fakeCanvas();
+  const editor = createEditor(canvas);
+  editor.loadFrom('party-colors');
+  assert.equal(editor.getSheepView().hasTeams, true);
+  const level = editor.getLevelData();
+  const { pos, team } = level.sheep.find(sheep => sheep.team === 'blue');
+  const bounds = getFieldBounds(level);
+  canvas.click(pos, bounds, 2);
+  assert.equal(editor.getLevelData().sheep.length, level.sheep.length - 1);
+  editor.setSheepTeam(team);
+  canvas.click(pos, bounds);
+  editor.saveAs('分羊行动-补羊');
+  editor.preview();
+  assert.equal(previewUrl.searchParams.get('preview'), '1');
+  for (const result of [getLevel('分羊行动-补羊'), loadPreviewLevel()]) {
+    assert.equal(result.sheep.length, level.sheep.length);
+    assert.equal(result.sheep.at(-1).team, team);
+  }
+});
+
 test('the editor and card use the full playable area and preserve edited bounds', t => {
   stubGlobal(t, 'document', { createElement: fakeCanvas });
   stubGlobal(t, 'Path2D', class { moveTo() {} lineTo() {} closePath() {} });

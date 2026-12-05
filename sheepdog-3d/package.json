@@ -6,10 +6,13 @@
     "dev": "vite",
     "build": "vite build && vite build --mode editor",
     "preview": "vite preview",
+    "host": "npm run build && npm run host:dev",
+    "host:dev": "node server/index.js",
     "test": "node --import ./test/setup.js --test \"test/*.test.js\""
   },
   "dependencies": {
-    "three": "^0.180.0"
+    "three": "^0.180.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "vite": "^6.0.0",

@@ -13,6 +13,7 @@ const propPreset = byId('prop-preset');
 const sheepPlacement = byId('sheep-placement');
 const sheepEditControls = byId('sheep-edit-controls');
 const sheepPersonality = byId('sheep-personality');
+const sheepTeam = byId('sheep-team');
 const sheepSelection = byId('sheep-selection');
 const editSheepPersonality = byId('edit-sheep-personality');
 let selection;
@@ -36,9 +37,14 @@ function updatePresets() {
 }
 
 function syncPen() {
-  const { pen } = editor.getLevelData();
-  byId('pen-width').value = clampGateWidth(pen.width);
-  byId('pen-rotation').value = pen.rotation;
+  const { pen, pens } = editor.getLevelData();
+  const width = byId('pen-width');
+  const rotation = byId('pen-rotation');
+  const move = document.querySelector('[data-mode="pen"]');
+  width.value = clampGateWidth(pen.width);
+  rotation.value = pen.rotation;
+  width.disabled = rotation.disabled = move.disabled = Boolean(pens);
+  if (move.disabled && move.classList.contains('active')) document.querySelector('[data-mode="sheep"]').click();
 }
 
 function syncPlacement(mode) {
@@ -56,8 +62,9 @@ function personalityOptions() {
 
 function syncSheep() {
   if (!editor || (sheepPlacement.hidden && sheepEditControls.hidden)) return;
-  const { sheep, selected, limit } = editor.getSheepView();
+  const { sheep, selected, limit, hasTeams } = editor.getSheepView();
   if (!sheepPlacement.hidden) {
+    byId('sheep-team-row').hidden = !hasTeams;
     byId('sheep-count').textContent = sheep.length === limit
       ? `已放置 ${sheep.length} / ${limit} 只。可用「编辑羊」修改性格。`
       : `已放置 ${sheep.length} / ${limit} 只`;
@@ -134,6 +141,7 @@ for (const button of modes) {
 }
 
 sheepPersonality.onchange = () => editor.setSheepPersonality(sheepPersonality.value);
+sheepTeam.onchange = () => editor.setSheepTeam(sheepTeam.value);
 sheepSelection.onchange = () => editor.selectSheep(Number(sheepSelection.value));
 editSheepPersonality.onchange = () => editor.editSheepPersonality(editSheepPersonality.value);
 propPreset.onchange = () => {

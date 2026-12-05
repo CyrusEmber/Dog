@@ -30,6 +30,11 @@ export function createSheepBehavior(rng, personality) {
     rng,
     stress: 0,
     bark: null,
+    startle: 0,
+    barkPush: 0,
+    barkDelay: 0,
+    mealAlert: 0,
+    mischief: 7,
     follow: null,
     walkSpeed: 0,
     timeLeft: personality === 'foodie' ? rng.range(...FOODIE_MEAL) : rng.range(0.8, 7),
@@ -117,6 +122,14 @@ function chooseGrazePoint(sheep, context, nearest) {
   const startX = clamp(sheep.position.x, minX, maxX);
   const startZ = clamp(sheep.position.z, minZ, maxZ);
   const target = new Vector3();
+  if (foodie) {
+    const nearbyFood = context.party?.food.find(([x, z]) =>
+      Math.hypot(x - startX, z - startZ) <= 6);
+    if (nearbyFood) {
+      target.set(nearbyFood[0], 0, nearbyFood[1]);
+      if (canWalkTo(sheep, context, target)) return target;
+    }
+  }
   let bareTarget = null;
   for (let attempt = 0; attempt < 12; attempt++) {
     const canRejoin = attempt === 0 && nearest?.distanceSq > 4.5 ** 2 && nearest.distanceSq <= 12 ** 2;
@@ -141,8 +154,9 @@ function tryFollow(sheep, context, neighbors, dt) {
   const { behavior, position } = sheep;
   if (sheep.state !== 'graze') return;
   if (!behavior.follow) {
-    const leader = neighbors.find(({ other, distanceSq }) =>
+    const starters = neighbors.filter(({ other, distanceSq }) =>
       distanceSq <= FOLLOW_DISTANCE_SQ && other.state === 'roam' && other.startedWalking);
+    const leader = starters.find(({ other }) => other.personality === 'leader') ?? starters[0];
     if (leader) behavior.follow = { id: leader.other.id, delay: behavior.rng.range(0.22, 0.44) };
     return;
   }
@@ -272,18 +286,40 @@ function updateTimidAlert(sheep, dogPosition, distToDog, dt) {
   }
 }
 
+function beginFlee(sheep, context) {
+  sheep.state = 'flee';
+  sheep.fleeTimer = 1.5;
+  sheep.behavior.stress = 1;
+  triggerBarkJump(sheep);
+  context.events.emit('sheep:startled', { id: sheep.id, dogId: sheep.behavior.bark.dogId });
+}
+
 export function initSheepBarkListener(context) {
-  context.events.on('dog:bark', ({ pos, ridingSheepId }) => {
+  context.events.on('dog:bark', ({ pos, ridingSheepId, dogId }) => {
     if (!context.sheep.active) return;
     for (const sheep of context.sheep.list) {
       if (sheep.state === 'penned') continue;
-      if (sheep.position.distanceTo(pos) <= FLEE_DIST) {
-        sheep.state = 'flee';
-        sheep.fleeTimer = 1.5;
-        sheep.behavior.bark = { position: pos.clone(), fromBack: ridingSheepId === sheep.id };
-        sheep.behavior.stress = 1;
-        triggerBarkJump(sheep);
+      const distance = sheep.position.distanceTo(pos);
+      if (distance > FLEE_DIST) continue;
+      const behavior = sheep.behavior;
+      if (context.party && (sheep.state === 'flee' || behavior.barkDelay > 0)) continue;
+      behavior.bark = { position: pos.clone(), fromBack: ridingSheepId === sheep.id, dogId };
+      if (context.party) {
+        behavior.startle += 0.8 * (1 - distance / FLEE_DIST);
+        const threshold = sheep.personality === 'timid' ? 0.65 : sheep.personality === 'foodie' ? 1.15 : 1;
+        if (behavior.startle < threshold) {
+          behavior.barkPush = 0.38;
+          continue;
+        }
+        behavior.startle = 0;
+        behavior.barkPush = 0;
+        if (sheep.personality === 'timid') {
+          behavior.barkDelay = 0.3;
+          sheep.state = 'alert';
+          continue;
+        }
       }
+      beginFlee(sheep, context);
     }
   });
 }
@@ -335,12 +371,15 @@ function steerWithFlock(sheep, neighbors, desired, speed) {
   const alignment = new Vector3();
   const separation = new Vector3();
   const heading = Math.atan2(desired.x, desired.z);
+  let weightSum = 0;
   for (const { other, distanceSq } of neighbors) {
     const dx = other.position.x - sheep.position.x;
     const dz = other.position.z - sheep.position.z;
-    offset.x += dx;
-    offset.z += dz;
-    alignment.add(other.velocity);
+    const weight = other.personality === 'leader' ? 2 : 1;
+    offset.x += dx * weight;
+    offset.z += dz * weight;
+    alignment.addScaledVector(other.velocity, weight);
+    weightSum += weight;
     const distance = Math.sqrt(distanceSq);
     const spacing = sheepSpacing(sheep, other, heading, dx, dz);
     if (distance > 0 && distance < spacing) {
@@ -349,16 +388,29 @@ function steerWithFlock(sheep, neighbors, desired, speed) {
       separation.z -= dz * push;
     }
   }
-  offset.divideScalar(neighbors.length);
+  offset.divideScalar(weightSum);
   const cohesion = 0.07 * (0.45 + sheep.behavior.stress) * sheep.behavior.rng.range(0.97, 1.03);
   offset.multiplyScalar(cohesion).clampLength(0, speed * 0.20);
   desired.add(offset).add(separation.clampLength(0, speed * 0.3))
-    .addScaledVector(alignment, 0.08 / neighbors.length).clampLength(0, speed);
+    .addScaledVector(alignment, 0.08 / weightSum).clampLength(0, speed);
 }
 
 export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitAtGate) {
   if (dt <= 0) return;
   const { position, velocity, behavior } = sheep;
+  const barkEnding = behavior.barkPush > 0 && behavior.barkPush <= dt;
+  if (context.party) {
+    behavior.startle = Math.max(0, behavior.startle - dt * 0.15);
+    behavior.barkPush = Math.max(0, behavior.barkPush - dt);
+    if (behavior.barkDelay > 0) {
+      behavior.barkDelay -= dt;
+      if (behavior.barkDelay > 0) {
+        velocity.set(0, 0, 0);
+        return;
+      }
+      beginFlee(sheep, context);
+    }
+  }
   const yieldDistance = behavior.alert ? TIMID_YIELD_DIST : YIELD_DIST;
   const desired = new Vector3();
   let pressure = 0;
@@ -372,6 +424,7 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
       distToDog = distance;
     }
     const weight = Math.max(0, 1 - distance / yieldDistance) ** 2;
+    if (weight > 0) context.party?.pressure(sheep.id, candidate.id);
     pressure = Math.max(pressure, weight);
     const dx = position.x - candidate.position.x;
     const dz = position.z - candidate.position.z;
@@ -387,51 +440,67 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
       sheep.state = 'recover';
       behavior.bark = null;
     }
-  } else if (sheep.state === 'yield' && distToDog > yieldDistance + 2) {
+  } else if (sheep.state === 'yield' && behavior.barkPush === 0 &&
+    distToDog > yieldDistance + (barkEnding ? 0 : 2)) {
     sheep.state = 'recover';
   }
-  if (sheep.state !== 'flee' && (distToDog <= yieldDistance || gatePressure)) sheep.state = 'yield';
+  let nearDog = distToDog <= yieldDistance;
+  if (context.party && sheep.personality === 'foodie' && sheep.state === 'graze' && distToDog > 2 && !behavior.barkPush) {
+    behavior.mealAlert = nearDog ? behavior.mealAlert + dt : 0;
+    nearDog &&= behavior.mealAlert >= 0.5;
+  } else behavior.mealAlert = 0;
+  if (sheep.state !== 'flee' && (nearDog || gatePressure || behavior.barkPush > 0)) sheep.state = 'yield';
   behavior.stress = sheep.state === 'flee' ? 1 : Math.max(pressure, behavior.stress - dt * 0.65);
   if (behavior.alert) updateTimidAlert(sheep, dog?.position, distToDog, dt);
   if (sheep.state !== 'graze') behavior.follow = null;
 
   if (sheep.state === 'yield' || sheep.state === 'flee') {
+    const pen = context.pen?.forSheep?.(sheep) ?? context.pen;
     const speed = sheep.state === 'flee' ? FLEE_SPEED : YIELD_SPEED;
-    if (sheep.state === 'flee') {
-      const { position: source, fromBack } = behavior.bark;
+    if (sheep.state === 'flee' || behavior.barkPush > 0) {
+      const { position: source, fromBack, dogId } = behavior.bark;
+      context.party?.pressure(sheep.id, dogId);
       const heading = sheep.model.rotation.y;
       if (fromBack) desired.set(Math.sin(heading), 0, Math.cos(heading));
       else desired.set(position.x - source.x, 0, position.z - source.z);
       desired.normalize().multiplyScalar(speed);
     } else if (gatePressure && distToDog > YIELD_DIST) {
-      const [x, z] = context.pen.forward;
+      const [x, z] = pen.forward;
       desired.set(x * speed, 0, z * speed);
     } else if (desired.length() > pressure * 0.2) {
       desired.normalize().multiplyScalar(speed);
     } else {
       desired.set(0, 0, 0);
     }
-    const gateTraffic = gatePressure || (context.pen?.inGateApproach?.(position) &&
-      desired.x * context.pen.forward[0] + desired.z * context.pen.forward[1] > 0.3);
+    const gateTraffic = gatePressure || (pen?.inGateApproach?.(position) &&
+      desired.x * pen.forward[0] + desired.z * pen.forward[1] > 0.3);
     if (waitAtGate) {
-      const [x, z] = context.pen.forward;
-      const [sideOffset] = context.pen.layout.toLocal(position.x, position.z);
+      const [x, z] = pen.forward;
+      const [sideOffset] = pen.layout.toLocal(position.x, position.z);
       const side = Math.sign(sideOffset) * 0.35;
       desired.set(-x * 0.85 + z * side, 0, -z * 0.85 - x * side);
-      sheep.gateHeading = context.pen.layout.yaw;
+      sheep.gateHeading = pen.layout.yaw;
     } else {
       if (!gateTraffic && desired.lengthSq() > 0 && neighbors.length) {
         steerWithFlock(sheep, neighbors, desired, speed);
       }
-      sheep.gateHeading = context.pen?.guideDriven?.(position, desired);
+      sheep.gateHeading = pen?.guideDriven?.(position, desired);
       steerAroundProps(sheep, context, desired);
     }
-    steerDriven(sheep, desired, dt, waitAtGate || (gateTraffic && context.pen?.inGateTraffic?.(position)));
+    steerDriven(sheep, desired, dt, waitAtGate || (gateTraffic && pen?.inGateTraffic?.(position)));
   } else if (sheep.state === 'recover') {
     recoverFromDog(sheep, context, dt);
   } else if (sheep.state === 'alert') {
     velocity.set(0, 0, 0);
   } else {
+    if (context.party?.phase === 2 && sheep.personality === 'mischievous' && sheep.state === 'graze') {
+      behavior.mischief -= dt;
+      if (behavior.mischief <= 0) {
+        startRoaming(sheep);
+        triggerBarkJump(sheep);
+        behavior.mischief = behavior.rng.range(8, 15);
+      }
+    }
     updateNaturalActivity(sheep, context, neighbors, dt);
   }
 

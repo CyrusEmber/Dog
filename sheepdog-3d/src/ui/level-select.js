@@ -1,6 +1,7 @@
 import defaultCover from '../assets/menu/default.webp';
 import testCover from '../assets/menu/test.webp';
 import { createLevelPreview } from './level-preview.js';
+import { campaignNames } from '../game/campaign.js';
 
 const PRESET_CARDS = new Map([
   ['default', { title: '默认草场', cover: defaultCover }],
@@ -34,19 +35,23 @@ function createLevelCard(name, label, level, onSelect) {
   return card;
 }
 
-export function createStartMenu({ onSelect, onSettings, onScreenChange, screen = 'title' }) {
+export function createStartMenu({ onSelect, onSettings, onScreenChange, screen = 'title', localCoop = false }) {
   const root = document.getElementById('start-menu');
   const title = root.querySelector('#menu-title');
   const modes = root.querySelector('#menu-modes');
   const drawer = root.querySelector('#menu-levels');
   const start = root.querySelector('#menu-start');
   const custom = root.querySelector('#menu-custom');
+  const coop = root.querySelector('#menu-coop');
+  const online = root.querySelector('#menu-online');
+  const levelTitle = root.querySelector('#menu-levels-title');
   const back = root.querySelector('#menu-back');
   const close = root.querySelector('#menu-levels-close');
   const settings = root.querySelector('#menu-settings');
   const total = root.querySelector('#menu-level-count');
   const grid = root.querySelector('#menu-level-grid');
   let activeScreen = 'title';
+  let coopSelected = false;
   let levelRequest = 0;
 
   async function refreshLevels() {
@@ -79,16 +84,19 @@ export function createStartMenu({ onSelect, onSettings, onScreenChange, screen =
     }
   }
 
-  function setScreen(next, moveFocus = true) {
+  function setScreen(next, moveFocus = true, selectCoop = false) {
     activeScreen = next === 'mode' || next === 'levels' ? next : 'title';
     const atTitle = activeScreen === 'title';
     const levelsOpen = activeScreen === 'levels';
+    coopSelected = levelsOpen && selectCoop;
     root.dataset.screen = activeScreen;
     if (moveFocus) delete root.dataset.intro;
     title.hidden = !atTitle;
     modes.hidden = atTitle;
     drawer.inert = !levelsOpen;
-    custom.setAttribute('aria-expanded', String(levelsOpen));
+    custom.setAttribute('aria-expanded', String(levelsOpen && !coopSelected));
+    coop.setAttribute('aria-expanded', String(coopSelected));
+    levelTitle.textContent = coopSelected ? '选择双人关卡' : '选择关卡';
     if (levelsOpen) {
       grid.scrollTop = 0;
       refreshLevels();
@@ -105,7 +113,7 @@ export function createStartMenu({ onSelect, onSettings, onScreenChange, screen =
         target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       }
     }
-    onScreenChange?.(activeScreen);
+    onScreenChange?.(activeScreen, coopSelected);
   }
 
   function goBack() {
@@ -114,7 +122,16 @@ export function createStartMenu({ onSelect, onSettings, onScreenChange, screen =
   }
 
   start.addEventListener('click', () => setScreen('mode'));
-  custom.addEventListener('click', () => setScreen(activeScreen === 'levels' ? 'mode' : 'levels'));
+  custom.addEventListener('click', () => setScreen(activeScreen === 'levels' && !coopSelected ? 'mode' : 'levels'));
+  coop.addEventListener('click', () => setScreen(coopSelected ? 'mode' : 'levels', true, true));
+  online.addEventListener('click', () => {
+    const url = new URL(location.href);
+    url.searchParams.delete('menu');
+    url.searchParams.delete('coop');
+    url.searchParams.set('online', '1');
+    location.assign(url);
+  });
+  root.querySelector('#menu-campaign').addEventListener('click', () => onSelect(campaignNames[0]));
   back.addEventListener('click', goBack);
   close.addEventListener('click', goBack);
   settings.addEventListener('click', () => onSettings(settings));
@@ -131,7 +148,7 @@ export function createStartMenu({ onSelect, onSettings, onScreenChange, screen =
     if (event.persisted && activeScreen === 'levels' && !root.hidden) refreshLevels();
   });
 
-  setScreen(screen, screen !== 'title');
+  setScreen(screen, screen !== 'title', localCoop);
   if (screen === 'title') {
     const revealTitle = () => {
       if (root.dataset.intro === 'pending') root.dataset.intro = 'ready';

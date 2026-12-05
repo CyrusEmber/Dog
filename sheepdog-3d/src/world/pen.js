@@ -11,7 +11,7 @@ export function createPen(context, config = {}) {
     ({ x1: x, x2: x, z1: z, z2: z, thickness: 0.31 }));
   const barriers = [...layout.segments, ...gatePosts, ...stone.segments];
   const gap = layout.width / 2;
-  if (context.scene && context.terrain) renderPen(context, layout);
+  if (context.scene && context.terrain) renderPen(context, layout, config.team);
   const [insideX, insideZ] = layout.toWorld(0, 1);
 
   function cutAtGate(from, to) {
@@ -26,6 +26,7 @@ export function createPen(context, config = {}) {
   }
 
   return {
+    team: config.team,
     layout,
     barriers,
     position: new Vector3(...layout.position),
@@ -62,11 +63,11 @@ export function createPen(context, config = {}) {
         ({ dog, dogZ: layout.toLocal(dog.position.x, dog.position.z)[1] }));
       const order = [];
       for (const sheep of flock) {
-        if (sheep.state === 'penned' || pushers.some(({ dog }) => dog.ridingSheep === sheep)) continue;
+        if (sheep.state === 'penned') continue;
         const [x, z] = layout.toLocal(sheep.position.x, sheep.position.z);
         if (z <= -8 || z >= 0 || Math.abs(x) >= gap + 2.7) continue;
         order.push({ sheep, x, z });
-        if (pushers.some(({ dog, dogZ }) => dogZ < z - 0.5 &&
+        if (pushers.some(({ dog, dogZ }) => dog.ridingSheep !== sheep && dogZ < z - 0.5 &&
             (sheep.position.distanceTo(dog.position) <= 8 || sheep.state === 'flee'))) {
           pressed.add(sheep);
         }
@@ -123,6 +124,29 @@ export function createPen(context, config = {}) {
       const vz = lerp(velocity.z, dz * speed / reach, weight);
       const length = Math.hypot(vx, vz);
       velocity.set(vx * speed / length, velocity.y, vz * speed / length);
+    }
+  };
+}
+
+export function createPens(context, level) {
+  if (!level.pens) return createPen(context, level.pen);
+  const pens = level.pens.map(config => createPen(context, config));
+  const first = pens[0];
+  return {
+    ...first,
+    barriers: [...first.barriers, ...pens.slice(1).flatMap(pen => pen.barriers.filter(barrier => barrier.kind !== 'stone'))],
+    forSheep: sheep => pens.find(pen => pen.team === sheep.team) ?? first,
+    crossed: (to, from) => pens.find(pen => pen.hasCrossed(to, from)),
+    blocksRoaming: (from, to) => pens.some(pen => pen.blocksRoaming(from, to)),
+    gatePressure(flock, dogs) {
+      const pressed = new Set();
+      const waiting = new Set();
+      for (const pen of pens) {
+        const state = pen.gatePressure(flock.filter(sheep => sheep.team === pen.team), dogs);
+        for (const sheep of state.pressed) pressed.add(sheep);
+        for (const sheep of state.waiting) waiting.add(sheep);
+      }
+      return { pressed, waiting };
     }
   };
 }

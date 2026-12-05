@@ -5,6 +5,7 @@ import { FIELD_WIDTH } from '../world/field.js';
 const INTRO_TIME = 2.5;
 const INTRO_BLEND_RATE = 3;
 const OVERVIEW_DIR = new THREE.Vector3(0, 13, 14).normalize();
+const COOP_MAX_DISTANCE = 28;
 
 const ARM = {
   dist: 7,
@@ -27,6 +28,7 @@ const ARM = {
 
 export function createDogCamera(context) {
   const { camera, dog, sheep, pen, events } = context;
+  const partner = context.network ? null : context.dogs?.[1];
 
   const box = new THREE.Box3();
   const sphere = new THREE.Sphere();
@@ -38,6 +40,11 @@ export function createDogCamera(context) {
   const dir = new THREE.Vector3();
   const probe = new THREE.Vector3();
   const look = new THREE.Vector3();
+  const center = new THREE.Vector3();
+
+  function focusPosition() {
+    return partner ? center.copy(dog.position).lerp(partner.position, 0.5) : dog.position;
+  }
 
   const largeField = context.terrain?.width > FIELD_WIDTH;
   let openingSheep = sheep.list;
@@ -60,7 +67,8 @@ export function createDogCamera(context) {
   const overviewDirection = largeField
     ? new THREE.Vector3(14 * Math.sin(yaw), 13, 14 * Math.cos(yaw)).normalize()
     : OVERVIEW_DIR;
-  let pitch = ARM.pitch;
+  const startPitch = partner ? 0.72 : ARM.pitch;
+  let pitch = startPitch;
   let dist = ARM.dist;
   let introLeft = INTRO_TIME;
   let blend = 1;
@@ -71,12 +79,14 @@ export function createDogCamera(context) {
 
   if (events) {
     events.on('dog:land', (e) => {
+      if (e?.dogId !== undefined && e.dogId !== dog.id) return;
       dipV -= Math.min((e && e.speed ? e.speed : 0) * ARM.landDip, 3.2);
     });
   }
 
   function computeOverview() {
     box.makeEmpty().expandByPoint(dog.position);
+    if (partner) box.expandByPoint(partner.position);
     for (const s of openingSheep) box.expandByPoint(s.position);
     if (pen && !largeField) box.expandByPoint(pen.position);
     box.getBoundingSphere(sphere);
@@ -121,9 +131,9 @@ export function createDogCamera(context) {
       dip = 0;
       dipV = 0;
       yaw = startYaw;
-      pitch = ARM.pitch;
+      pitch = startPitch;
       dist = ARM.dist;
-      pivot.copy(dog.position);
+      pivot.copy(focusPosition());
       if (fovOffset !== 0) {
         camera.fov -= fovOffset;
         fovOffset = 0;
@@ -140,12 +150,12 @@ export function createDogCamera(context) {
 
       if (introLeft <= 0) {
         yaw -= input.look.dx;
-        pitch = clamp(pitch + input.look.dy, ARM.pitchMin, ARM.pitchMax);
+        pitch = clamp(pitch + input.look.dy, partner ? 0.45 : ARM.pitchMin, ARM.pitchMax);
         if (yaw > Math.PI * 4 || yaw < -Math.PI * 4) yaw %= Math.PI * 2;
       }
 
       // pivot：水平紧跟，垂直稍慢，跳跃时镜头不猛抬
-      const dp = dog.position;
+      const dp = focusPosition();
       pivot.x = damp(pivot.x, dp.x, ARM.pivotRateXZ, dt);
       pivot.z = damp(pivot.z, dp.z, ARM.pivotRateXZ, dt);
       pivot.y = damp(pivot.y, dp.y + ARM.pivotLift, ARM.pivotRateY, dt);
@@ -154,8 +164,14 @@ export function createDogCamera(context) {
       dipV += (-dip * 150 - dipV * 17) * dt;
       dip = clamp(dip + dipV * dt, -ARM.landDipMax, 0.05);
 
-      const run = saturate(dog.speed / 9);
-      const wantDist = lerp(ARM.dist, ARM.distSprint, run);
+      const run = saturate(Math.max(dog.speed, partner?.speed ?? 0) / 9);
+      let wantDist = lerp(ARM.dist, ARM.distSprint, run);
+      if (partner) {
+        const vHalf = THREE.MathUtils.degToRad(camera.fov) / 2;
+        const hHalf = Math.atan(Math.tan(vHalf) * camera.aspect);
+        const radius = dog.position.distanceTo(partner.position) / 2 + 2.5;
+        wantDist = clamp(radius / Math.sin(Math.min(vHalf, hHalf)), wantDist, COOP_MAX_DISTANCE);
+      }
       const cp = Math.cos(pitch);
       dir.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
 

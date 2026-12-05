@@ -503,3 +503,33 @@ export function clearObstacleSpawns(context) {
     }
   }
 }
+
+export function separateDogs(context, touching) {
+  const dogs = getDogs(context);
+  const close = new Set();
+  for (let i = 0; i < dogs.length; i++) {
+    const first = dogs[i];
+    for (const second of dogs.slice(i + 1)) {
+      const dx = second.position.x - first.position.x;
+      const dz = second.position.z - first.position.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance >= 0.7 || Math.abs(first.feetY - second.feetY) >= DOG_HEIGHT || first.ridingSheep || second.ridingSheep) continue;
+      const key = [first.id, second.id].sort().join(':');
+      close.add(key);
+      if (!touching.has(key)) context.events.emit('dog:contact', { ids: [first.id, second.id] });
+      const step = (0.7 - distance) * 0.5;
+      const nx = distance ? dx / distance : 1;
+      const nz = distance ? dz / distance : 0;
+      for (const [sign, dog] of [[-1, first], [1, second]]) {
+        if (dog.remote) continue;
+        const p = dog.position;
+        const vertical = prop => propBarrierShape(prop, dog.feetY, dog.feetY + DOG_HEIGHT);
+        const next = resolveBarrierMotion(worldBarriers(context), p.x, p.z, sign * nx * step, sign * nz * step,
+          DOG_FOOTPRINT, dog.yaw, dog.yaw, vertical);
+        p.x = next.x;
+        p.z = next.z;
+      }
+    }
+  }
+  return close;
+}

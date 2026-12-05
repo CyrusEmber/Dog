@@ -365,3 +365,18 @@ canvas { display: block; }
 @media (prefers-reduced-motion: reduce) {
   .menu-levels { transition: none; }
 }
+.online-lobby {
+  position: fixed;
+  z-index: 10;
+  inset: 10vh auto auto 50%;
+  transform: translateX(-50%);
+  width: min(28rem, calc(100% - 2rem));
+  border-radius: .75rem;
+  padding: 1.3rem;
+  color: #f7faf8;
+  background: #252b28;
+  font: 1rem/1.55 system-ui, sans-serif;
+}
+.online-lobby h1 { margin: 0; }
+.online-lobby button, .online-lobby select { font: inherit; margin: .3rem; }
+.online-lobby a { color: #ffdb9c; }
