@@ -1,24 +1,30 @@
-import { PROP_TYPES } from '../world/prop-layout.js';
+import { defaultObstacleProps, PROP_TYPES } from '../world/prop-layout.js';
+import { DEFAULT_PEN } from '../world/enclosure-layout.js';
+
+const PASTURE_TEST_2 = 'pasture-test-2';
+const SHEEP_PERSONALITIES = 'sheep-personalities';
+const PRESET_TITLES = new Map([
+  [PASTURE_TEST_2, '测试关卡2'],
+  [SHEEP_PERSONALITIES, '羊性格试验场']
+]);
+const TEST_START = { pen: { pos: [35, 0, -25], width: 3.5, rotation: 45 }, dogStart: [-5, -5] };
+const DEFAULT_LEVEL = {
+  sheep: [1, 3.6, 6.2, 8.8].flatMap(z => [15.6, 18, 20.4].map(x => ({
+    pos: [x, z], personality: 'normal'
+  }))),
+  pen: DEFAULT_PEN,
+  dogStart: [18, 22],
+  props: defaultObstacleProps()
+};
+const MIXED_PERSONALITIES = [
+  'normal', 'timid', 'foodie',
+  'foodie', 'normal', 'normal',
+  'normal', 'normal', 'timid',
+  'timid', 'foodie', 'normal'
+];
 
 const LEVELS = {
-  default: {
-    sheep: [
-      { pos: [10, 10], personality: 'normal' },
-      { pos: [12, 10], personality: 'normal' },
-      { pos: [14, 10], personality: 'normal' },
-      { pos: [10, 15], personality: 'normal' },
-      { pos: [12, 15], personality: 'normal' },
-      { pos: [14, 15], personality: 'normal' },
-      { pos: [20, 10], personality: 'normal' },
-      { pos: [22, 10], personality: 'normal' },
-      { pos: [20, 15], personality: 'normal' },
-      { pos: [22, 15], personality: 'normal' },
-      { pos: [30, 10], personality: 'normal' },
-      { pos: [30, 15], personality: 'normal' }
-    ],
-    pen: { pos: [40, 0, -20], width: 3.0, rotation: 90 },
-    dogStart: [0, 0]
-  },
+  default: DEFAULT_LEVEL,
 
   test: {
     sheep: [
@@ -35,8 +41,33 @@ const LEVELS = {
       { pos: [15, 22], personality: 'normal' },
       { pos: [20, 20], personality: 'normal' }
     ],
-    pen: { pos: [35, 0, -25], width: 3.5, rotation: 45 },
-    dogStart: [-5, -5]
+    ...TEST_START
+  },
+
+  [SHEEP_PERSONALITIES]: {
+    ...DEFAULT_LEVEL,
+    seed: 12345,
+    sheep: DEFAULT_LEVEL.sheep.map((sheep, i) => ({ ...sheep, personality: MIXED_PERSONALITIES[i] }))
+  },
+
+  [PASTURE_TEST_2]: {
+    ...TEST_START,
+    fieldScale: 3,
+    seed: 123,
+    sheep: [
+      [[5, 5], [8, 5], [5, 8], [10, 9]],
+      [[29, 14], [32, 16], [36, 15], [30, 19], [34, 21]],
+      [[-44, 17], [-40, 18], [-37, 21], [-42, 22]],
+      [[-70, -26], [-66, -24], [-63, -21], [-68, -19]],
+      [[-103, -58], [-99, -56], [-96, -52], [-100, -50]],
+      [[-124, 31], [-120, 34], [-116, 32], [-118, 38], [-113, 39]],
+      [[-68, 63], [-64, 65], [-61, 69], [-66, 71]],
+      [[-11, 59], [-7, 63], [-3, 62], [-6, 68]],
+      [[50, 52], [55, 54], [51, 57], [57, 59]],
+      [[100, 63], [105, 64], [109, 67], [103, 71]],
+      [[108, -17], [112, -15], [117, -16], [115, -11]],
+      [[73, -65], [77, -63], [80, -66], [82, -60]]
+    ].flat().map(pos => ({ pos, personality: 'normal' }))
   }
 };
 
@@ -56,6 +87,10 @@ function shapeList(value, valid, label) {
 export function parseLevel(json) {
   const data = JSON.parse(json);
   if (!data || Array.isArray(data) || typeof data !== 'object') throw new Error('关卡应为 JSON 对象');
+  if (data.fieldScale !== undefined &&
+      (!Number.isFinite(data.fieldScale) || data.fieldScale < 1 || data.fieldScale > 3)) {
+    throw new Error('草场缩放倍率必须在 1 到 3 之间');
+  }
   const sheep = shapeList(data.sheep ?? [], sheep => sheep && point(sheep.pos, 2), '羊群');
   const pen = { ...structuredClone(LEVELS.default.pen), ...data.pen };
   if (!point(pen.pos, 3) || !Number.isFinite(pen.width) || pen.width <= 0 || !Number.isFinite(pen.rotation)) {
@@ -71,20 +106,26 @@ export function parseLevel(json) {
   if (data.props !== undefined) {
     level.props = shapeList(data.props, prop => prop && PROP_TYPES.includes(prop.type) && point(prop.pos, 2) &&
       (prop.size === undefined || (Number.isFinite(prop.size) && prop.size > 0 && prop.size <= 12)) &&
-      (prop.yaw === undefined || Number.isFinite(prop.yaw)), '道具');
+      (prop.yaw === undefined || Number.isFinite(prop.yaw)) &&
+      (prop.elevation === undefined || (Number.isFinite(prop.elevation) && Math.abs(prop.elevation) <= 36)) &&
+      (prop.id === undefined || (typeof prop.id === 'string' && prop.id.trim().length > 0)) &&
+      (prop.group === undefined || (typeof prop.group === 'string' && prop.group.trim().length > 0)), '道具');
+    const ids = level.props.flatMap(prop => prop.id === undefined ? [] : [prop.id]);
+    if (new Set(ids).size !== ids.length) throw new Error('道具 ID 重复');
   }
   return level;
 }
 
 export function getLevel(name) {
   if (isPreset(name)) return parseLevel(JSON.stringify(LEVELS[name]));
+  const savedName = getSavedLevelName(name);
   try {
-    const saved = globalThis.localStorage?.getItem(STORAGE_PREFIX + name);
+    const saved = globalThis.localStorage?.getItem(STORAGE_PREFIX + savedName);
     if (saved) return parseLevel(saved);
   } catch (err) {
     console.warn('无法读取本地关卡', err);
   }
-  if (memory.has(name)) return structuredClone(memory.get(name));
+  if (memory.has(savedName)) return structuredClone(memory.get(savedName));
   return null;
 }
 
@@ -92,12 +133,18 @@ export function isPreset(name) {
   return Object.hasOwn(LEVELS, name);
 }
 
+export function getLevelTitle(name) {
+  if (PRESET_TITLES.has(name)) return PRESET_TITLES.get(name);
+  if ([...PRESET_TITLES.values()].includes(name)) return name + '（本地）';
+  return getSavedLevelName(name);
+}
+
 export function loadLevel(levelName = 'default') {
   return getLevel(levelName) ?? getLevel('default');
 }
 
-export function getLevelNames() {
-  const names = new Set([...Object.keys(LEVELS), ...memory.keys()]);
+function getSavedLevelNames() {
+  const names = new Set(memory.keys());
   try {
     const storage = globalThis.localStorage;
     for (let i = 0; i < (storage?.length ?? 0); i++) {
@@ -107,14 +154,41 @@ export function getLevelNames() {
   } catch (err) {
     console.warn('无法读取本地关卡列表', err);
   }
-  return [...names];
+  return names;
+}
+
+function getSavedLevelAliases(savedNames) {
+  const aliases = new Map();
+  for (const name of PRESET_TITLES.keys()) {
+    if (!savedNames.has(name)) continue;
+    // Keep old saves selectable if their name is now used by a preset.
+    let alias = 'local:' + name;
+    while (savedNames.has(alias)) alias += ':';
+    aliases.set(alias, name);
+  }
+  return aliases;
+}
+
+function getSavedLevelName(name) {
+  if (typeof name !== 'string' || !name.startsWith('local:')) return name;
+  return getSavedLevelAliases(getSavedLevelNames()).get(name) ?? name;
+}
+
+export function getLevelNames() {
+  const savedNames = getSavedLevelNames();
+  for (const [alias, name] of getSavedLevelAliases(savedNames)) {
+    savedNames.delete(name);
+    savedNames.add(alias);
+  }
+  return [...new Set([...Object.keys(LEVELS), ...savedNames])];
 }
 
 export function saveLevel(name, data) {
   if (isPreset(name)) throw new Error('内置关卡请另存为新名称');
+  const savedName = getSavedLevelName(name);
   const level = parseLevel(JSON.stringify(data));
-  globalThis.localStorage?.setItem(STORAGE_PREFIX + name, JSON.stringify(level));
-  memory.set(name, level);
+  globalThis.localStorage?.setItem(STORAGE_PREFIX + savedName, JSON.stringify(level));
+  memory.set(savedName, level);
 }
 
 export function exportLevel(name) {

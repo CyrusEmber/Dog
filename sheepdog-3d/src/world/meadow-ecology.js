@@ -49,7 +49,7 @@ function habitatAt(terrain, trees, x, z, wind) {
   return { moisture, shade, patch, exposure };
 }
 
-export function growMeadow(terrain, vegetation, rng, wind) {
+export function growMeadow(terrain, vegetation, rng, wind, spacing = 1) {
   const { minX, maxX, minZ, maxZ } = terrain.bounds;
   const { trees = [] } = vegetation ?? {};
   const cols = Math.ceil((maxX - minX) / ROOT_CELL);
@@ -112,6 +112,7 @@ export function growMeadow(terrain, vegetation, rng, wind) {
   }
 
   function seedBank(step, generation) {
+    step *= spacing;
     const seeds = [];
     for (let z = minZ; z < maxZ; z += step) {
       for (let x = minX; x < maxX; x += step) {
@@ -167,19 +168,21 @@ export function growMeadow(terrain, vegetation, rng, wind) {
   return crowns;
 }
 
-export function plantMeadowLeaves(terrain, vegetation, rng, wind, lowQuality, chunkSize) {
+export function plantMeadowLeaves(terrain, vegetation, rng, wind, lowQuality, chunkSize, spacing = 1) {
   const { minX, maxX, minZ, maxZ } = terrain.bounds;
   const chunkCols = Math.ceil((maxX - minX) / chunkSize);
-  const crowns = growMeadow(terrain, vegetation, rng, wind);
+  const crowns = growMeadow(terrain, vegetation, rng, wind, spacing);
   const field = new Map();
   const localColor = new Color();
   const tint = new Color();
   const windYaw = Math.atan2(wind.y, wind.x);
+  const leafDensity = 1 / spacing ** 2;
+  const leafSpread = Math.sqrt(spacing);
 
   for (const crown of crowns) {
     const { x, z, species, vigor, radius, generation, habitat } = crown;
     const understory = generation === 5;
-    const count = Math.round(species.blades * lerp(0.68, 1.10, vigor) * (understory ? 0.42 : 1));
+    const count = Math.round(species.blades * lerp(0.68, 1.10, vigor) * (understory ? 0.42 : 1) * leafDensity);
     const phase = rng.range(0, Math.PI * 2);
     const patchYaw = windYaw + (habitat.patch - 0.5) * 1.45;
     const downwindX = Math.cos(patchYaw);
@@ -187,7 +190,7 @@ export function plantMeadowLeaves(terrain, vegetation, rng, wind, lowQuality, ch
     sampleMeadowColor(x, z, localColor);
     for (let i = 0; i < count; i++) {
       const radial = phase + i * 2.39996323 + rng.range(-0.23, 0.23);
-      const offset = radius * Math.sqrt((i + 0.5) / count);
+      const offset = radius * Math.sqrt((i + 0.5) / count) * leafSpread;
       const along = Math.cos(radial) * offset * 1.62;
       const across = Math.sin(radial) * offset * 1.04;
       const rx = x + along * downwindX - across * downwindZ;
@@ -200,7 +203,7 @@ export function plantMeadowLeaves(terrain, vegetation, rng, wind, lowQuality, ch
                              0.61 * Math.cos(outward) + 0.73 * downwindX);
       const height = saturate(lerp(species.height[0], species.height[1], Math.sin(age * Math.PI * 0.79))
         * lerp(0.67, 1.13, vigor) + rng.range(-0.12, 0.12)) * (understory ? 0.52 : 1);
-      const width = rng.range(...species.width) * lerp(0.77, 1.20, age) * (understory ? 1.19 : 1);
+      const width = rng.range(...species.width) * lerp(0.77, 1.20, age) * (understory ? 1.19 : 1) * leafSpread;
       const bend = rng.range(...species.bend) * lerp(0.45, 1.17, age) * (understory ? 1.55 : 1);
       const twist = rng.range(-1.04, 1.04) * lerp(0.43, 1.0, age);
       const stiffness = saturate(species.stiffness + rng.range(-0.13, 0.13));

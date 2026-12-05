@@ -1,93 +1,130 @@
-export function createSettings(context) {
-  const grass = context.grass;
-  const appearance = grass?.appearance;
-  const panel = document.createElement('div');
-  panel.style.cssText =
-    'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);' +
-    'background:#fff;padding:28px 36px;border-radius:10px;display:none;' +
-    'box-shadow:0 4px 24px rgba(0,0,0,0.45);font:16px sans-serif;z-index:200;min-width:300px';
+import { DAYLIGHT } from '../core/config.js';
+import './settings.css';
 
+const STORAGE_KEY = 'sheepdog.settings';
+const WEATHER = ['clear', 'rain', 'snow', 'fog'];
+
+function savedSettings() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+export function readSettings(params, search = location.search) {
+  const query = new URLSearchParams(search);
+  const saved = savedSettings();
+  const pick = (name) => query.has(name) ? params[name] : saved[name] ?? params[name];
+  let fov = Number(pick('fov'));
+  if (!Number.isFinite(fov) || fov <= 0 || fov >= 180) fov = 75;
+  else if (!query.has('fov')) fov = Math.max(50, Math.min(90, fov));
+  const weather = pick('weather');
+  const time = query.has('time') ? query.get('time') : saved.time;
+  return {
+    post: pick('post') === '0' ? '0' : '1',
+    fov,
+    weather: WEATHER.includes(weather) ? weather : 'clear',
+    time: typeof time === 'string' && Object.hasOwn(DAYLIGHT, time) ? time : ''
+  };
+}
+
+function saveSetting(name, value) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...savedSettings(), [name]: value }));
+  } catch {
+    // 游戏仍可使用当前会话已应用的设置。
+  }
+
+  const url = new URL(location.href);
+  if (url.searchParams.has(name)) {
+    url.searchParams.set(name, value);
+    history.replaceState(history.state, '', url);
+  }
+}
+
+export function createSettings(getSettings, { grass, onChange, onVisibilityChange } = {}) {
+  const appearance = grass?.appearance;
+  const panel = document.createElement('dialog');
+  panel.className = 'game-settings';
+  panel.setAttribute('aria-labelledby', 'settings-title');
   panel.innerHTML = `
-    <h2 style="margin:0 0 20px;font-size:20px">⚙️ Settings</h2>
-    <label style="display:block;margin-bottom:12px">
-      <input type="checkbox" id="set-grain" checked> 后期特效
+    <h2 id="settings-title">设置</h2>
+    <label><input type="checkbox" id="set-grain"> 后期特效</label>
+    <label>
+      <span>视野</span>
+      <input type="range" id="set-fov" min="50" max="90" step="any">
+      <output id="fov-val" for="set-fov"></output>
     </label>
-    <label style="display:block;margin-bottom:16px">
-      FOV: <input type="range" id="set-fov" min="50" max="90" value="${context.params.fov}" style="vertical-align:middle">
-      <span id="fov-val">${context.params.fov}</span>°
-    </label>
-    <label style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
-      <span style="min-width:60px">Weather</span>
-      <select id="set-weather" style="flex:1;padding:4px 8px;font-size:15px;border-radius:4px;border:1px solid #ccc">
-        <option value="clear">☀️ Clear</option>
-        <option value="rain">🌧️ Rain</option>
-        <option value="snow">❄️ Snow</option>
+    <label>
+      <span>天气</span>
+      <select id="set-weather">
+        <option value="clear">晴朗</option>
+        <option value="rain">下雨</option>
+        <option value="snow">下雪</option>
+        <option value="fog">有雾</option>
       </select>
     </label>
-    <label style="display:flex;align-items:center;gap:10px;margin-bottom:20px">
-      <span style="min-width:60px">Time</span>
-      <select id="set-time" style="flex:1;padding:4px 8px;font-size:15px;border-radius:4px;border:1px solid #ccc">
-        <option value="dawn">🌅 Dawn</option>
-        <option value="morning">🌤️ Morning</option>
-        <option value="noon">☀️ Noon</option>
-        <option value="afternoon">🌇 Afternoon</option>
-        <option value="dusk">🌆 Dusk</option>
-        <option value="night">🌙 Night</option>
+    <label>
+      <span>时段</span>
+      <select id="set-time">
+        <option value="">默认光照</option>
+        <option value="dawn">黎明</option>
+        <option value="morning">上午</option>
+        <option value="noon">中午</option>
+        <option value="afternoon">下午</option>
+        <option value="dusk">黄昏</option>
+        <option value="night">夜晚</option>
       </select>
     </label>
     ${appearance ? `
-      <fieldset style="margin:0 0 16px;padding:8px 12px">
+      <fieldset>
         <legend>草地</legend>
-        <label style="display:flex;gap:8px;align-items:center">最矮草叶
+        <label><span>最矮草叶</span>
           <input type="range" id="set-grass-min" min="8" max="115" value="${Math.round(appearance.minHeight * 100)}">
           <output id="grass-min-val" for="set-grass-min"></output>
         </label>
-        <label style="display:flex;gap:8px;align-items:center">最高草叶
+        <label><span>最高草叶</span>
           <input type="range" id="set-grass-max" min="8" max="115" value="${Math.round(appearance.maxHeight * 100)}">
           <output id="grass-max-val" for="set-grass-max"></output>
         </label>
-        <label style="display:flex;gap:8px;align-items:center">草根阴影
+        <label><span>草根阴影</span>
           <input type="range" id="set-grass-shade" min="0" max="80" value="${Math.round(appearance.rootShade * 100)}">
           <output id="grass-shade-val" for="set-grass-shade"></output>
         </label>
-        <label style="display:flex;gap:8px;align-items:center">雪天草白
+        <label><span>雪天草白</span>
           <input type="range" id="set-grass-snow" min="0" max="100" value="${Math.round(appearance.snowWhiteness * 100)}">
           <output id="grass-snow-val" for="set-grass-snow"></output>
         </label>
-        <label style="display:flex;gap:8px;align-items:center">草叶可视距离
+        <label><span>草叶可视距离</span>
           <input type="range" id="set-grass-distance" min="20" max="70" value="${appearance.viewDistance}">
           <output id="grass-distance-val" for="set-grass-distance"></output>
         </label>
       </fieldset>
     ` : ''}
-    <button id="btn-settings-close"
-      style="padding:8px 24px;font-size:15px;cursor:pointer;border-radius:4px">Close</button>
+    <form method="dialog"><button id="btn-settings-close" autofocus>关闭</button></form>
   `;
 
   document.body.appendChild(panel);
+  const post = panel.querySelector('#set-grain');
+  const fov = panel.querySelector('#set-fov');
+  const fovValue = panel.querySelector('#fov-val');
+  const weather = panel.querySelector('#set-weather');
+  const time = panel.querySelector('#set-time');
 
-  document.getElementById('set-grain').onchange = (e) => {
-    context.render.setPostEnabled(e.target.checked);
-  };
+  function change(name, value) {
+    onChange?.(name, value);
+    saveSetting(name, value);
+  }
 
-  document.getElementById('set-fov').oninput = (e) => {
-    const fov = parseInt(e.target.value);
-    context.camera.fov = fov;
-    context.camera.updateProjectionMatrix();
-    document.getElementById('fov-val').textContent = fov;
+  post.onchange = () => change('post', post.checked ? '1' : '0');
+  weather.onchange = () => change('weather', weather.value);
+  time.onchange = () => change('time', time.value);
+  fov.oninput = () => {
+    fovValue.value = `${fov.value}°`;
+    onChange?.('fov', fov.valueAsNumber);
   };
-
-  const weatherSel = document.getElementById('set-weather');
-  weatherSel.value = context.params.weather || 'clear';
-  weatherSel.onchange = (e) => {
-    if (context.weather) context.weather.setWeather(e.target.value);
-  };
-
-  const timeSel = document.getElementById('set-time');
-  timeSel.value = context.params.time || 'noon';
-  timeSel.onchange = (e) => {
-    if (context.render) context.render.setTimeOfDay(e.target.value);
-  };
+  fov.onchange = () => saveSetting('fov', fov.valueAsNumber);
 
   if (appearance) {
     const minHeight = panel.querySelector('#set-grass-min');
@@ -101,6 +138,14 @@ export function createSettings(context) {
     const snowLabel = panel.querySelector('#grass-snow-val');
     const distanceLabel = panel.querySelector('#grass-distance-val');
 
+    function updateGrassLabels() {
+      minLabel.value = `${minHeight.value} cm`;
+      maxLabel.value = `${maxHeight.value} cm`;
+      shadeLabel.value = `${rootShade.value}%`;
+      snowLabel.value = `${snowWhiteness.value}%`;
+      distanceLabel.value = `${viewDistance.value} m`;
+    }
+
     function updateGrassAppearance() {
       grass.setAppearance({
         minHeight: minHeight.valueAsNumber / 100,
@@ -109,12 +154,9 @@ export function createSettings(context) {
         snowWhiteness: snowWhiteness.valueAsNumber / 100,
         viewDistance: viewDistance.valueAsNumber
       });
-      minLabel.value = `${minHeight.value} cm`;
-      maxLabel.value = `${maxHeight.value} cm`;
-      shadeLabel.value = `${rootShade.value}%`;
-      snowLabel.value = `${snowWhiteness.value}%`;
-      distanceLabel.value = `${viewDistance.value} m`;
+      updateGrassLabels();
     }
+
     minHeight.oninput = () => {
       if (minHeight.valueAsNumber > maxHeight.valueAsNumber) maxHeight.value = minHeight.value;
       updateGrassAppearance();
@@ -126,18 +168,32 @@ export function createSettings(context) {
     rootShade.oninput = updateGrassAppearance;
     snowWhiteness.oninput = updateGrassAppearance;
     viewDistance.oninput = updateGrassAppearance;
-    updateGrassAppearance();
+    updateGrassLabels();
   }
 
-  document.getElementById('btn-settings-close').onclick = () => {
-    panel.style.display = 'none';
-  };
-
-  document.addEventListener('keydown', (e) => {
-    if (e.code === 'Escape') {
-      panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
-    }
+  let trigger;
+  panel.addEventListener('close', () => {
+    if (panel.open) return;
+    onVisibilityChange?.(false);
+    if (document.activeElement === document.body || panel.contains(document.activeElement)) trigger?.focus();
   });
 
-  return { panel };
+  return {
+    panel,
+    open(from) {
+      if (panel.open) return;
+      const settings = getSettings();
+      post.checked = settings.post !== '0';
+      fov.min = Math.min(50, settings.fov);
+      fov.max = Math.max(90, settings.fov);
+      fov.value = settings.fov;
+      fovValue.value = `${fov.value}°`;
+      weather.value = settings.weather;
+      time.value = settings.time;
+
+      trigger = from;
+      onVisibilityChange?.(true);
+      panel.showModal();
+    }
+  };
 }

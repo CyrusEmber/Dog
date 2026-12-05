@@ -1,35 +1,54 @@
+import { menuUrl } from '../game/route.js';
+
 export function createGameOverUI(context) {
-  const overlay = document.createElement('div');
+  const overlay = document.createElement('dialog');
+  overlay.setAttribute('aria-labelledby', 'game-over-title');
   overlay.style.cssText =
-    'position:fixed;top:0;left:0;width:100%;height:100%;' +
-    'background:rgba(0,0,0,0.75);display:none;' +
-    'justify-content:center;align-items:center;z-index:300';
-
-  const panel = document.createElement('div');
-  panel.style.cssText =
-    'background:#fff;padding:40px 60px;border-radius:12px;text-align:center;' +
-    'font-family:sans-serif;min-width:300px';
-
-  overlay.appendChild(panel);
+    'box-sizing:border-box;width:min(27rem,calc(100% - 2rem));padding:32px;' +
+    'border:0;border-radius:12px;text-align:center;font-family:system-ui,sans-serif';
+  overlay.id = 'game-over';
+  overlay.innerHTML = `
+    <style>
+      #game-over::backdrop { background: rgba(0, 0, 0, .75); }
+      #game-over h1 { margin: 0 0 12px; }
+      #game-over p { margin: 0 0 24px; font-size: 20px; }
+      #game-over button { padding: .6rem 1rem; font: inherit; cursor: pointer; }
+    </style>
+    <h1 id="game-over-title"></h1>
+    <p id="game-over-summary"></p>
+    <button type="button" id="btn-restart" autofocus></button>
+    <button type="button" id="btn-return-levels">返回选关</button>
+  `;
+  overlay.addEventListener('cancel', event => event.preventDefault());
   document.body.appendChild(overlay);
 
-  context.events.on('game:end', (data) => {
-    overlay.style.display = 'flex';
+  const title = overlay.querySelector('#game-over-title');
+  const summary = overlay.querySelector('#game-over-summary');
+  const restart = overlay.querySelector('#btn-restart');
+  restart.onclick = () => location.reload();
+  overlay.querySelector('#btn-return-levels').onclick = () => location.replace(menuUrl(location.href, 'levels'));
 
+  context.events.on('game:end', (data) => {
     if (data.result === 'victory') {
-      panel.innerHTML =
-        `<h1 style="color:#4caf50;margin:0 0 12px">🎉 Victory!</h1>` +
-        `<p style="font-size:20px;margin:0 0 24px">Time: ${data.time.toFixed(1)} s</p>` +
-        `<button id="btn-restart" style="padding:10px 32px;font-size:16px;cursor:pointer">Play Again</button>`;
+      title.textContent = '挑战成功';
+      title.style.color = '#328336';
+      summary.textContent = `用时 ${data.time.toFixed(1)} 秒`;
+      restart.textContent = '再玩一次';
     } else {
       const { sheepInPen, totalSheep } = context.flow.getState();
-      panel.innerHTML =
-        `<h1 style="color:#f44336;margin:0 0 12px">⏰ Time's Up!</h1>` +
-        `<p style="font-size:20px;margin:0 0 24px">Sheep in pen: ${sheepInPen} / ${totalSheep}</p>` +
-        `<button id="btn-restart" style="padding:10px 32px;font-size:16px;cursor:pointer">Retry</button>`;
+      title.textContent = '时间到';
+      title.style.color = '#ca3028';
+      summary.textContent = `已入圈 ${sheepInPen} / ${totalSheep} 只羊`;
+      restart.textContent = '重试';
     }
 
-    document.getElementById('btn-restart').onclick = () => location.reload();
+    context.input.setEnabled(false);
+    overlay.showModal();
+  });
+
+  context.events.on('game:reset', () => {
+    if (overlay.open) overlay.close();
+    context.input.setEnabled(true);
   });
 
   return { overlay };

@@ -1,5 +1,7 @@
-export function parseParams() {
-  const url = new URLSearchParams(location.search);
+export const DAYLIGHT = { dawn: 0.25, morning: 0.35, noon: 0.5, afternoon: 0.65, dusk: 0.75, night: 0.95 };
+
+export function parseParams(search = location.search) {
+  const url = new URLSearchParams(search);
   return {
     seed:    parseInt(url.get('seed'))        || Date.now(),
     debug:   url.has('debug'),

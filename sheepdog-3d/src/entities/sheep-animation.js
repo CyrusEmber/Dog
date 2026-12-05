@@ -2,6 +2,7 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { updateFootstep } from './footstep.js';
 import { HOOF_HEIGHT, UPPER_LEG_LENGTH, LOWER_LEG_LENGTH } from './sheep-model.js';
+import { groundBarrierFilter, limitBarrierTurn } from '../world/barrier-contact.js';
 
 const BARK_JUMP_DURATION = 0.15;
 const GRAZE_PERIOD = 0.88;
@@ -9,10 +10,55 @@ const DOWN = new Vector3(0, -1, 0);
 const X_AXIS = new Vector3(1, 0, 0);
 const rest = new Vector3();
 const direction = new Vector3();
+const grazingMouth = new Vector3();
 const worldToBody = new Matrix4();
 const hipBend = new Quaternion();
 
-export function updateSheepAnimation(sheep, terrain, dt) {
+function grazeHeadPitch(cycle) {
+  return 0.97 - 0.13 * Math.cos(cycle * Math.PI * 2);
+}
+
+function poseGrazingHead(sheep, terrain, grazing, headPitch, blend) {
+  const { model, position } = sheep;
+  const { head, headRest, neck, neckRest, mouth } = model.userData;
+  let headDrop = 0;
+  if (grazing) {
+    mouth.getWorldPosition(grazingMouth);
+    const ground = terrain?.getHeightAt(grazingMouth.x, grazingMouth.z) ?? position.y;
+    const reach = head.scale.y * (mouth.position.y * Math.cos(headPitch) - mouth.position.z * Math.sin(headPitch));
+    const targetHeight = (ground - position.y + 0.13) / model.scale.y;
+    headDrop = clamp(targetHeight - headRest.y - reach, -0.40, -0.14);
+  }
+  head.position.y = lerp(head.position.y, headRest.y + headDrop, blend);
+  head.position.z = lerp(head.position.z, headRest.z + (grazing ? 0.085 : 0), blend);
+  neck.position.y = lerp(neck.position.y, neckRest.y + headDrop * 0.64, blend);
+  neck.position.z = lerp(neck.position.z, neckRest.z + (grazing ? 0.035 : 0), blend);
+  neck.rotation.x = lerp(neck.rotation.x, grazing ? 0.5 : 0, blend);
+}
+
+export function initializeSheepAnimation(sheep, rng, terrain) {
+  const cycle = rng();
+  sheep.grazeTime = cycle * GRAZE_PERIOD;
+  sheep.model.rotation.y = rng.range(0, Math.PI * 2);
+  const pitch = grazeHeadPitch(cycle);
+  sheep.model.userData.head.rotation.x = pitch;
+  poseGrazingHead(sheep, terrain, true, pitch, 1);
+}
+
+export function resetSheepAnimation(sheep) {
+  const { head, body, torso, legs } = sheep.model.userData;
+  sheep.grazeTime = 0;
+  sheep.barkJump = 0;
+  sheep.gaitPhase = 0;
+  sheep.motionHeading = null;
+  sheep.gateHeading = null;
+  head.rotation.y = 0;
+  torso.position.y = 0;
+  body.position.y = 0;
+  for (const { step } of legs) step.mode = 'reset';
+}
+
+export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
   const model = sheep.model;
   const { legs, head, body, torso } = model.userData;
   
@@ -22,11 +68,18 @@ export function updateSheepAnimation(sheep, terrain, dt) {
   
   // 转弯时头部朝移动方向先转，身体随后跟上。
   let headYaw = 0;
-  if (moving) {
-    const turn = Math.atan2(x, z) - model.rotation.y;
+  const target = sheep.state === 'roam' ? sheep.behavior.target : null;
+  const intendedHeading = sheep.gateHeading ?? (moving ? Math.atan2(x, z) : sheep.motionHeading);
+  if (intendedHeading != null || target) {
+    const heading = intendedHeading ?? Math.atan2(target.x - sheep.position.x, target.z - sheep.position.z);
+    const turn = heading - model.rotation.y;
     const yawDelta = Math.atan2(Math.sin(turn), Math.cos(turn));
-    const bodyTurn = damp(0, yawDelta, 8, dt);
-    model.rotation.y += bodyTurn;
+    const oldYaw = model.rotation.y;
+    const nextYaw = limitBarrierTurn(barriers, sheep.position, model.userData.contactBody,
+      oldYaw, oldYaw + damp(0, yawDelta, 8, dt),
+      groundBarrierFilter(terrain, model.userData.footprint.height));
+    model.rotation.y = limitTurn?.(oldYaw, nextYaw) ?? nextYaw;
+    const bodyTurn = model.rotation.y - oldYaw;
     headYaw = clamp(yawDelta - bodyTurn, -0.45, 0.45);
   }
   head.rotation.y = damp(head.rotation.y, headYaw, 14, dt);
@@ -35,8 +88,9 @@ export function updateSheepAnimation(sheep, terrain, dt) {
   const previousGrazeTime = sheep.grazeTime ?? 0;
   sheep.grazeTime = grazing ? previousGrazeTime + dt : 0;
   const cycle = sheep.grazeTime / GRAZE_PERIOD;
-  const headPitch = grazing ? 0.97 - 0.13 * Math.cos(cycle * Math.PI * 2) : 0;
+  const headPitch = sheep.state === 'alert' ? -0.12 : grazing ? grazeHeadPitch(cycle) : 0;
   head.rotation.x = damp(head.rotation.x, headPitch, 8, dt);
+  poseGrazingHead(sheep, terrain, grazing, headPitch, 1 - Math.exp(-8 * dt));
 
   const crouchTarget = sheep.state === 'flee' ? -0.08 : 0;
   torso.position.y = damp(torso.position.y, crouchTarget, 10, dt);

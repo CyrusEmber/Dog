@@ -4,64 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>牧羊犬 — 关卡编辑器</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { background: #1a1a2e; color: #e0e0e0; font: 13px monospace; display: flex; height: 100vh; overflow: hidden; }
-
-    #sidebar {
-      width: 220px; min-width: 220px; background: #16213e;
-      padding: 12px; display: flex; flex-direction: column; gap: 10px;
-      overflow-y: auto; border-right: 1px solid #0f3460;
-    }
-
-    h1 { font-size: 13px; color: #e94560; letter-spacing: 1px; padding-bottom: 6px; border-bottom: 1px solid #0f3460; }
-
-    .section-title { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 1px; margin-top: 4px; }
-
-    .btn-group { display: flex; flex-direction: column; gap: 4px; }
-
-    button {
-      background: #0f3460; border: 1px solid #1a4a7a; color: #ccc;
-      padding: 6px 10px; cursor: pointer; font: 12px monospace;
-      text-align: left; border-radius: 3px; transition: background 0.1s;
-    }
-    button:hover { background: #1a5090; color: #fff; }
-    button.active { background: #e94560; border-color: #e94560; color: #fff; }
-
-    input[type=text], input[type=number] {
-      background: #0a1628; border: 1px solid #0f3460; color: #ccc;
-      padding: 5px 8px; font: 12px monospace; width: 100%; border-radius: 3px;
-    }
-    input:focus { outline: none; border-color: #e94560; }
-
-    label { font-size: 11px; color: #888; display: block; margin-bottom: 2px; }
-
-    textarea {
-      background: #0a1628; border: 1px solid #0f3460; color: #9cf;
-      font: 10px monospace; width: 100%; height: 140px; resize: vertical;
-      padding: 6px; border-radius: 3px;
-    }
-
-    #canvas-wrap { flex: 1; display: flex; align-items: center; justify-content: center; background: #0d0d1a; }
-
-    canvas {
-      border: 1px solid #0f3460;
-      cursor: crosshair;
-      touch-action: none;
-      max-width: 100%;
-      max-height: 100%;
-    }
-
-    #hint {
-      font-size: 11px; color: #a9adb9; line-height: 1.5;
-      border-top: 1px solid #0f3460; padding-top: 6px; margin-top: 4px;
-    }
-
-    select {
-      background: #0a1628; border: 1px solid #0f3460; color: #ccc;
-      padding: 5px 8px; font: 12px monospace; width: 100%; border-radius: 3px;
-    }
-  </style>
+  <link rel="stylesheet" href="/editor.css">
 </head>
 <body>
 
@@ -69,22 +12,104 @@
   <h1>🐑 关卡编辑器</h1>
 
   <div class="section-title">放置模式</div>
-  <div class="btn-group">
+  <div class="field-grid">
     <button data-mode="sheep" class="active" aria-pressed="true">放置羊</button>
+    <button data-mode="sheep-edit" aria-pressed="false">编辑羊</button>
     <button data-mode="pen" aria-pressed="false">移动圈门</button>
     <button data-mode="dog" aria-pressed="false">设置犬起点</button>
     <button data-mode="rock" aria-pressed="false">放置石头</button>
     <button data-mode="tree" aria-pressed="false">放置树</button>
     <button data-mode="hay" aria-pressed="false">放置草捆</button>
+    <button data-mode="select" aria-pressed="false">编辑道具</button>
     <button data-mode="soil" aria-pressed="false">裸土画笔</button>
   </div>
 
+  <div id="sheep-placement">
+    <label for="sheep-personality">新羊性格</label>
+    <select id="sheep-personality"></select>
+    <p class="help-text">左键放置，右键删除。</p>
+    <p id="sheep-count" class="help-text" aria-live="polite"></p>
+  </div>
+
+  <div id="sheep-edit-controls" hidden>
+    <label for="sheep-selection">已放置的羊</label>
+    <select id="sheep-selection"></select>
+    <label for="edit-sheep-personality">选中羊的性格</label>
+    <select id="edit-sheep-personality" disabled></select>
+    <p class="help-text">点击地图上的羊或从列表选择。右键删除。</p>
+  </div>
+
   <div id="prop-controls" hidden>
-    <label for="prop-size">尺寸（石头半径 / 树和草捆倍率）</label>
-    <input type="number" id="prop-size" min="0.05" max="12" step="0.1" value="1">
+    <div id="prop-preset-row">
+      <label for="prop-preset">摆放样式</label>
+      <select id="prop-preset"></select>
+    </div>
+    <div id="prop-size-row">
+      <label for="prop-size">缩放倍率</label>
+      <input type="number" id="prop-size" min="0.05" max="12" step="0.05" value="1">
+    </div>
     <label for="prop-yaw">朝向（°）</label>
     <input type="number" id="prop-yaw" step="15" value="0">
+    <p class="help-text">左键放置，右键删除一件。「编辑道具」可移位或叠放。</p>
   </div>
+
+  <section id="selection-controls" hidden>
+    <h2 class="section-title">道具属性</h2>
+    <p id="selection-help" class="help-text">点击道具选中，拖动移位。重复点击重叠处可切换道具。</p>
+    <div id="selection-details" hidden>
+      <p id="selection-name" aria-live="polite"></p>
+      <div id="edit-scope-row">
+        <label for="edit-scope">操作范围</label>
+        <select id="edit-scope">
+          <option value="group">整个组合</option>
+          <option value="piece">单件</option>
+        </select>
+      </div>
+      <div id="edit-piece-row">
+        <label for="edit-piece">切换重叠件或组内件</label>
+        <select id="edit-piece"></select>
+      </div>
+      <div class="field-grid">
+        <div>
+          <label for="edit-x">X（m）</label>
+          <input type="number" id="edit-x" step="0.5">
+        </div>
+        <div>
+          <label for="edit-z">Z（m）</label>
+          <input type="number" id="edit-z" step="0.5">
+        </div>
+      </div>
+      <div id="edit-piece-fields">
+        <div class="field-grid">
+          <div>
+            <label for="edit-yaw">朝向（°）</label>
+            <input type="number" id="edit-yaw" step="15">
+          </div>
+          <div>
+            <label for="edit-size" id="edit-size-label">缩放倍率</label>
+            <input type="number" id="edit-size" min="0.05" max="12" step="0.05">
+          </div>
+        </div>
+        <label for="edit-elevation">离地偏移（m，负值埋入）</label>
+        <input type="number" id="edit-elevation" min="-36" max="36" step="0.05">
+        <div id="edit-support-row">
+          <label for="edit-support">支撑面</label>
+          <select id="edit-support"></select>
+          <output id="edit-support-preview" class="help-text"></output>
+          <button id="edit-snap">贴合支撑面</button>
+        </div>
+      </div>
+      <div id="edit-group-turn" class="field-grid">
+        <button id="edit-turn-left">↺ 15°</button>
+        <button id="edit-turn-right">↻ 15°</button>
+      </div>
+      <div class="field-grid">
+        <button id="edit-copy">复制</button>
+        <button id="edit-delete">删除</button>
+      </div>
+      <button id="edit-split">拆分组合</button>
+    </div>
+  </section>
 
   <div id="brush-controls" hidden>
     <label for="brush-radius">笔刷半径（米）</label>
@@ -94,7 +119,7 @@
   <div class="section-title">圈门属性</div>
   <div>
     <label for="pen-width">宽度（m）</label>
-    <input type="number" id="pen-width" value="3.0" step="0.5" min="1" max="10">
+    <input type="number" id="pen-width" value="4.6" step="0.1" min="1.8" max="12">
   </div>
   <div>
     <label for="pen-rotation">旋转（°）</label>
@@ -127,8 +152,8 @@
   <button id="import-level">导入 JSON</button>
 
   <div id="hint">
-    左键放置或绘制，右键删除或擦除。<br>
-    棕色为无草区。X 向右，Z 向下。
+    放置或绘制时，左键新增，右键删除或擦除。<br>
+    X 向右，Z 向下。棕色为地面无草区。
   </div>
 </div>
 
@@ -136,83 +161,6 @@
   <canvas id="editor-canvas" aria-label="关卡俯视编辑画布"></canvas>
 </div>
 
-<script type="module">
-  import { createEditor } from '/src/editor.js';
-  import { isPreset } from '/src/game/level-loader.js';
-
-  const byId = id => document.getElementById(id);
-  const editor = createEditor(byId('editor-canvas'), byId('json-out'));
-  window.editor = editor;
-  const status = byId('editor-status');
-  const modes = document.querySelectorAll('[data-mode]');
-  const presets = byId('preset-select');
-  const nameInput = byId('level-name');
-
-  function run(action, success) {
-    try {
-      action();
-      status.textContent = success;
-    } catch (err) {
-      status.textContent = err.message;
-    }
-  }
-
-  function updatePresets() {
-    const name = presets.value;
-    const names = editor.getLevelNames();
-    presets.replaceChildren(...names.map(value => new Option(value, value)));
-    if (names.includes(name)) presets.value = name;
-  }
-
-  function syncPen() {
-    const { pen } = editor.getLevelData();
-    byId('pen-width').value = pen.width;
-    byId('pen-rotation').value = pen.rotation;
-  }
-
-  for (const button of modes) {
-    button.addEventListener('click', () => {
-      const mode = button.dataset.mode;
-      const size = editor.setMode(mode);
-      for (const item of modes) {
-        const active = item === button;
-        item.classList.toggle('active', active);
-        item.setAttribute('aria-pressed', String(active));
-      }
-      byId('prop-controls').hidden = !['rock', 'tree', 'hay'].includes(mode);
-      byId('brush-controls').hidden = mode !== 'soil';
-      byId('prop-size').value = size;
-    });
-  }
-
-  byId('prop-size').oninput = event => editor.setPropSize(event.target.valueAsNumber);
-  byId('prop-yaw').oninput = event => editor.setPropYaw(event.target.valueAsNumber);
-  byId('brush-radius').oninput = event => editor.setBrushRadius(event.target.valueAsNumber);
-  byId('pen-width').oninput = event => editor.setPenProp('width', event.target.valueAsNumber);
-  byId('pen-rotation').oninput = event => editor.setPenProp('rotation', event.target.valueAsNumber);
-  byId('clear-sheep').onclick = () => run(editor.clear, '已清空羊群');
-  byId('clear-props').onclick = () => run(editor.clearProps, '已清空可编辑道具');
-  byId('clear-paint').onclick = () => run(editor.clearPaint, '已清空手绘裸土');
-  byId('preview-level').onclick = () => run(editor.preview, '已打开游戏预览');
-  byId('save-level').onclick = () => run(() => {
-    const name = nameInput.value.trim();
-    if (!name) throw new Error('请输入关卡名称');
-    editor.saveAs(name);
-    updatePresets();
-    presets.value = name;
-  }, '已保存到本浏览器');
-  byId('load-level').onclick = () => run(() => {
-    editor.loadFrom(presets.value);
-    nameInput.value = isPreset(presets.value) ? presets.value + '-copy' : presets.value;
-    syncPen();
-  }, '已载入关卡');
-  byId('import-level').onclick = () => run(() => {
-    editor.importFromJson(byId('json-in').value.trim());
-    syncPen();
-  }, '已导入 JSON');
-
-  updatePresets();
-  syncPen();
-</script>
+  <script type="module" src="/editor-ui.js"></script>
 </body>
 </html>

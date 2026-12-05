@@ -4,12 +4,73 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>牧羊犬模拟器 3D</title>
-  <style>
-    body { margin: 0; overflow: hidden; font-family: monospace; background: #000; }
-    canvas { display: block; }
-  </style>
+  <link rel="stylesheet" href="/index.css">
 </head>
 <body>
-  <script type="module" src="/src/game.js"></script>
+  <main id="start-menu" data-screen="title" data-intro="pending">
+    <img class="menu-backdrop" src="/src/assets/menu/title-pasture.webp" alt="" fetchpriority="high">
+    <div class="menu-shade" aria-hidden="true"></div>
+
+    <section id="menu-title" class="menu-title" aria-labelledby="menu-game-title">
+      <h1 id="menu-game-title">牧羊犬模拟器<sup>3D</sup></h1>
+      <button type="button" id="menu-start" class="menu-start menu-primary">
+        开始游戏
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+      </button>
+    </section>
+
+    <section id="menu-modes" class="menu-modes" aria-labelledby="menu-modes-title" hidden>
+      <h2 id="menu-modes-title">选择模式</h2>
+      <div class="menu-mode-list">
+        <button type="button" id="menu-custom" class="menu-mode menu-primary" aria-expanded="false" aria-controls="menu-levels">
+          <span class="menu-mode-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2.5 5 5.4-2 7 2.3 6.6-2.1v15.2l-6.5 2.3-7-2.3-5.5 2zM8 3.3v14.8m7-12.5v14.5"/></svg>
+          </span>
+          <span class="menu-mode-copy"><b>自定义模式</b><small>选择已有或自己保存的关卡</small></span>
+          <svg class="menu-mode-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+        </button>
+        <button type="button" class="menu-mode" disabled>
+          <span class="menu-mode-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="2.1"/><path d="M8.2 18H15a3 3 0 0 0 0-6h-5a3 3 0 0 1 0-6h2M15 10V3l6 2.5L15 8"/></svg>
+          </span>
+          <span class="menu-mode-copy"><b>闯关模式</b><small>跟随教学，逐关挑战</small></span>
+          <span class="menu-mode-later">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8.3 10V7.2a3.7 3.7 0 0 1 7.4 0V10"/></svg>
+            待开放
+          </span>
+        </button>
+        <button type="button" class="menu-mode" disabled>
+          <span class="menu-mode-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3.6" transform="rotate(-10 12 12)"/><g fill="currentColor" stroke="none"><circle cx="8" cy="9" r="1.35"/><circle cx="12" cy="12" r="1.35"/><circle cx="16" cy="15" r="1.35"/></g></svg>
+          </span>
+          <span class="menu-mode-copy"><b>随机牧场</b><small>每局探索不同的草场</small></span>
+          <span class="menu-mode-later">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8.3 10V7.2a3.7 3.7 0 0 1 7.4 0V10"/></svg>
+            待开放
+          </span>
+        </button>
+      </div>
+      <button type="button" id="menu-back" class="menu-back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6-6 6 6 6M4 12h16"/></svg>
+        返回
+      </button>
+    </section>
+
+    <aside id="menu-levels" class="menu-levels" aria-labelledby="menu-levels-title" inert>
+      <header class="menu-levels-header">
+        <h2 id="menu-levels-title">选择关卡</h2>
+        <span id="menu-level-count" class="menu-level-count" role="status"></span>
+        <button type="button" class="menu-levels-close" id="menu-levels-close" aria-label="收起关卡面板">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg>
+        </button>
+      </header>
+      <div id="menu-level-grid" class="menu-level-grid"></div>
+    </aside>
+
+    <button type="button" id="menu-settings" class="menu-gear" aria-label="设置" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.7 3.1-.5 2-1.4.8-2-.5-2 3.4 1.5 1.5v1.9l-1.5 1.5 2 3.5 2-.5 1.4.8.5 2.1h4.2l.6-2.1 1.4-.8 2 .5 2-3.5-1.5-1.5v-1.9l1.5-1.5-2-3.4-2 .5-1.4-.8-.6-2z"/><circle cx="11.8" cy="11.25" r="2.9"/></svg>
+    </button>
+  </main>
+  <script type="module" src="/src/main.js"></script>
 </body>
 </html>

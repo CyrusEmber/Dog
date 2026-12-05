@@ -6,8 +6,12 @@ const DECAY_TAU = 1.1;
 // 压痕图：R/G = 推开方向 * 强度（0.5 为零），B = 压低强度。每帧衰减，草慢慢弹回。
 export function createGrassTrail(terrain) {
   const { minX, maxX, minZ, maxZ } = terrain.bounds;
-  const w = Math.round((maxX - minX) / CELL);
-  const h = Math.round((maxZ - minZ) / CELL);
+  const width = maxX - minX;
+  const depth = maxZ - minZ;
+  const w = Math.round(width / CELL);
+  const h = Math.round(depth / CELL);
+  const cellX = width / w;
+  const cellZ = depth / h;
   const n = w * h;
   const vx = new Float32Array(n);
   const vz = new Float32Array(n);
@@ -21,14 +25,14 @@ export function createGrassTrail(terrain) {
   texture.needsUpdate = true;
 
   function stamp(x, z, radius, strength) {
-    const ix0 = Math.max(0, Math.floor((x - radius - minX) / CELL));
-    const ix1 = Math.min(w - 1, Math.floor((x + radius - minX) / CELL));
-    const iz0 = Math.max(0, Math.floor((z - radius - minZ) / CELL));
-    const iz1 = Math.min(h - 1, Math.floor((z + radius - minZ) / CELL));
+    const ix0 = Math.max(0, Math.floor((x - radius - minX) / cellX));
+    const ix1 = Math.min(w - 1, Math.floor((x + radius - minX) / cellX));
+    const iz0 = Math.max(0, Math.floor((z - radius - minZ) / cellZ));
+    const iz1 = Math.min(h - 1, Math.floor((z + radius - minZ) / cellZ));
     for (let iz = iz0; iz <= iz1; iz++) {
-      const dz = minZ + (iz + 0.5) * CELL - z;
+      const dz = minZ + (iz + 0.5) * cellZ - z;
       for (let ix = ix0; ix <= ix1; ix++) {
-        const dx = minX + (ix + 0.5) * CELL - x;
+        const dx = minX + (ix + 0.5) * cellX - x;
         const d = Math.hypot(dx, dz);
         if (d >= radius) continue;
         let s = 1 - d / radius;
@@ -49,7 +53,7 @@ export function createGrassTrail(terrain) {
 
   return {
     texture,
-    rect: new THREE.Vector4(minX, minZ, maxX - minX, maxZ - minZ),
+    rect: new THREE.Vector4(minX, minZ, width, depth),
 
     // sources: [{ x, z, radius, strength }]
     update(dt, sources) {

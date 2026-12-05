@@ -1,76 +1,25 @@
 # 牧羊犬模拟器 3D
 
-项目位于 `sheepdog-3d/`，使用 Vite 6 和 Three.js 0.180。
+游戏与关卡编辑器位于 `sheepdog-3d/`，使用 Vite 6 和 Three.js r180。
 
-## 项目技能
+## 工作流程
 
-- 编写代码、实现功能、修复缺陷、重构或选择依赖时，读取 [ponytail](.codemaker/skills/coding/ponytail/SKILL.md)。
-- 审查代码改动、模块设计或过度设计时，读取 [lean-review](.codemaker/skills/tool/lean-review/SKILL.md)。
+- 编写或修改代码前，读取 [ponytail](.codemaker/skills/coding/ponytail/SKILL.md) 和相关设计。询问用户是否要先看实现方案和验收方式。用户想先看时，等确认后再改代码。
+- 提交前询问用户是否需要 [lean-review](.codemaker/skills/tool/lean-review/SKILL.md)。用户选择审查时，由子代理审查，修复发现的问题后复审。两项选择均沿用用户已明确的决定。
+- 完成相关验证后按需提交到 `master`。与远端分叉时先合并、解决冲突，再推送。落后的开发分支重置到 `master`。
 
-## 实现前先看方案
+## 运行与验证
 
-每次实现之前，先查阅与需求相关的已有方案，再把本次拟采用的方案和验收方式发给用户先看。用户确认可以开始后，再修改实现代码。
+- Windows 下双击根目录的 [play.bat](play.bat) 打开游戏，或双击 [editor.bat](editor.bat) 打开关卡编辑器。两者都会启动本地服务并打开浏览器，缺少依赖时自动安装。
+- 在 `sheepdog-3d/` 运行 `npm ci` 安装依赖、`npm run dev` 启动开发服务。游戏入口为 `/`，关卡编辑器为 `/editor.html`。
+- 用 `npm test` 运行自动化测试，用 `npm run build` 验证构建。
+- `?debug=1` 显示性能指标，`?test=1` 在浏览器控制台运行确定性检查，`?seed=123` 固定随机种子。用 `?weather=rain`、`?weather=snow` 或 `?weather=fog` 调试天气。
+- 在控制台用 `window.__G` 查看共享上下文，用 `window.__stats()` 查看渲染与游戏状态。
 
-## 提交前检查
+## 代码与设计入口
 
-1. 每项需求完成后，提交前必须按 `lean-review` 对本次拟提交的全部改动做一次 AI review。
-2. 修复审查发现的问题，对修复后的改动重新审查，并完成相关验证。
-3. AI review 已完成、发现的问题均已修复且验证通过后，才可执行 `git commit`。
+以下代码路径相对于 `sheepdog-3d/`。
 
-## 运行与调试
-
-在 `sheepdog-3d/` 下运行 `npm ci` 安装依赖，`npm run dev` 启动本地服务，`npm run build` 验证构建。游戏入口是 `/`，关卡编辑器入口是 `/editor.html`。
-
-- `?debug=1` 显示 FPS、绘制调用和三角面数，`?test=1` 在浏览器控制台运行确定性检查。
-- `?seed=123` 固定随机种子。用 `?weather=rain`、`?weather=snow` 或 `?weather=fog` 检查天气效果。
-- 在控制台通过 `window.__G` 查看共享上下文，通过 `window.__stats()` 查看渲染与游戏状态。共享上下文包含 `THREE`、`scene`、`camera`、`renderer`、`params`、`rng` 和 `events`。
-- 确定性随机数和事件总线沿用 Saltline 的 `src/core/random.js`（sfc32）和 `src/core/events.js`。
-
-## 核心玩法与控制
-
-默认玩法中，玩家扮演牧羊犬，通过站位施压和吠叫，在 180 秒内把 12 只羊全部赶过圈门。场地大小为 96 m × 62 m。
-
-| 操作 | 行为 |
-| --- | --- |
-| `WASD` | 步行，5 m/s |
-| `Shift` | 跑动，9 m/s |
-| `Space` | 跳跃，可越过低石坎 |
-| `E` | 吠叫，范围 11 m，冷却 2 s |
-
-### 羊群 AI
-
-以下为 Phase 3 设计基准。修改羊群行为时参照 [羊群 AI 设计](docs/03_Phase3_羊AI.md) 和当前实现。
-
-- 羊有五种状态：`roam`、`graze`、`yield`、`flee` 和 `penned`。
-- 犬压触发距离为 8 m，吠叫触发距离为 11 m。
-- 12 只羊分为 6 簇（3、3、2、2、1、1），每组最多 3 只。局部跟走传播延迟为 0.22–0.44 s，对顶社交冷却为 17–25 s。
-- 每帧先处理犬和吠叫，再处理犬压或惊逃、跟走、小群和对顶，最后移动和检测过门。
-
-## 代码导航
-
-以下路径均相对于 `sheepdog-3d/`。
-
-| 要改的内容 | 入口 |
-| --- | --- |
-| 游戏初始化、关卡编辑器 | `src/game.js`、`src/editor.js` |
-| 犬移动、动画、输入和相机 | `src/entities/dog.js`、`src/input/input.js`、`src/camera/camera.js` |
-| 羊群管理、行为和模型 | `src/entities/sheep.js`、`src/entities/sheep-ai.js`、`src/entities/sheep-model.js` |
-| 圈门、胜负和关卡加载 | `src/world/pen.js`、`src/game/flow.js`、`src/game/level-loader.js` |
-| 地形、草地和场景道具 | `src/world/` |
-| 天气和昼夜 | `src/weather/weather.js`、`src/world/time-of-day.js` |
-| 渲染和后处理 | `src/render/renderer.js`、`src/render/saltline-post.js` |
-| 界面、调试和确定性检查 | `src/ui/`、`src/debug/visualizers.js`、`src/test/deterministic.js` |
-
-## 材质规范
-
-- 新材质需响应天气和时间，沿用共享的湿润、积雪、结霜和时段光照参数。
-- 用 `src/render/base-material.js` 的 `createWeatherMaterial()` 创建材质。选用对应材质预设，按需调整 `wetSpecular`、`wetDarkening` 和 `snowAccumulation`。
-- 通过 `src/weather/weather.js` 的 `weather.registerMaterial()` 注册。现有材质工厂通过 `onBeforeCompile` 注入天气 Shader 逻辑。
-- 参数表和实现示例见 [渲染与材质方案](docs/精致化升级方案.md)。
-
-## 实施状态与设计文档
-
-游戏已有犬控制、羊群 AI、圈门胜负、定格风格渲染和天气系统。关卡编辑器已有独立入口，编辑器工作参见 [Phase 6 关卡编辑器](docs/06_Phase6_关卡编辑器.md)。
-
-- [核心玩法设计](docs/牧羊犬模拟器_设计总结.md)
-- [3D 实施计划](docs/牧羊犬3D化实施计划_v2.md)
+- 游戏从 `src/main.js` 载入 `src/game.js`。编辑器从 `editor-ui.js` 调用 `src/editor.js`。参见 [核心玩法](docs/牧羊犬模拟器_设计总结.md)、[3D 实施计划](docs/牧羊犬3D化实施计划_v2.md) 和 [关卡编辑器设计](docs/06_Phase6_关卡编辑器.md)。
+- 修改羊群行为时，参照 [羊群 AI 设计](docs/03_Phase3_羊AI.md) 和 `src/entities/sheep-ai.js` 的当前实现。犬模型与导出流程见 [模型规范](modeling/MODEL_SPEC.md)。
+- 新材质用 `src/render/base-material.js` 中的 `createWeatherMaterial()` 创建，通过 `weather.registerMaterial()` 注册，沿用共享的天气和时段参数。详见 [渲染与材质方案](docs/精致化升级方案.md)。

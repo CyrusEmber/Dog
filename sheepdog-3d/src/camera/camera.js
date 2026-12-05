@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
+import { FIELD_WIDTH } from '../world/field.js';
 
 const INTRO_TIME = 2.5;
 const INTRO_BLEND_RATE = 3;
@@ -38,14 +39,27 @@ export function createDogCamera(context) {
   const probe = new THREE.Vector3();
   const look = new THREE.Vector3();
 
+  const largeField = context.terrain?.width > FIELD_WIDTH;
+  let openingSheep = sheep.list;
+  if (largeField && openingSheep.length) {
+    // Frame a flock the player can reach from the starting position.
+    let nearest = openingSheep[0];
+    for (const s of openingSheep) {
+      if (s.position.distanceToSquared(dog.position) < nearest.position.distanceToSquared(dog.position)) nearest = s;
+    }
+    openingSheep = openingSheep.filter(s => s.position.distanceToSquared(nearest.position) <= 8 ** 2);
+  }
   // 朝向：让镜头一开始看向羊群（前向 = (-sin yaw, -cos yaw)）
   let yaw = 0;
-  if (sheep && sheep.list.length) {
+  if (openingSheep.length) {
     const c = new THREE.Vector3();
-    for (const s of sheep.list) c.add(s.position);
-    c.multiplyScalar(1 / sheep.list.length).sub(dog.position);
+    for (const s of openingSheep) c.add(s.position);
+    c.multiplyScalar(1 / openingSheep.length).sub(dog.position);
     if (c.x * c.x + c.z * c.z > 1) yaw = Math.atan2(-c.x, -c.z);
   }
+  const overviewDirection = largeField
+    ? new THREE.Vector3(14 * Math.sin(yaw), 13, 14 * Math.cos(yaw)).normalize()
+    : OVERVIEW_DIR;
   let pitch = ARM.pitch;
   let dist = ARM.dist;
   let introLeft = INTRO_TIME;
@@ -53,6 +67,7 @@ export function createDogCamera(context) {
   let dip = 0;
   let dipV = 0;
   let fovOffset = 0;
+  const startYaw = yaw;
 
   if (events) {
     events.on('dog:land', (e) => {
@@ -62,8 +77,8 @@ export function createDogCamera(context) {
 
   function computeOverview() {
     box.makeEmpty().expandByPoint(dog.position);
-    for (const s of sheep.list) box.expandByPoint(s.position);
-    if (pen) box.expandByPoint(pen.position);
+    for (const s of openingSheep) box.expandByPoint(s.position);
+    if (pen && !largeField) box.expandByPoint(pen.position);
     box.getBoundingSphere(sphere);
 
     const vHalf = THREE.MathUtils.degToRad(camera.fov) / 2;
@@ -71,7 +86,7 @@ export function createDogCamera(context) {
     const d = (sphere.radius + 3) / Math.sin(Math.min(vHalf, hHalf));
 
     overviewLook.copy(sphere.center);
-    overviewPos.copy(sphere.center).addScaledVector(OVERVIEW_DIR, d);
+    overviewPos.copy(sphere.center).addScaledVector(overviewDirection, d);
   }
 
   function groundAt(x, z) {
@@ -99,6 +114,25 @@ export function createDogCamera(context) {
     get yaw() { return yaw; },
     get pitch() { return pitch; },
     get introDone() { return introLeft <= 0; },
+
+    restartIntro() {
+      introLeft = INTRO_TIME;
+      blend = 1;
+      dip = 0;
+      dipV = 0;
+      yaw = startYaw;
+      pitch = ARM.pitch;
+      dist = ARM.dist;
+      pivot.copy(dog.position);
+      if (fovOffset !== 0) {
+        camera.fov -= fovOffset;
+        fovOffset = 0;
+        camera.updateProjectionMatrix();
+      }
+      computeOverview();
+      camera.position.copy(overviewPos);
+      camera.lookAt(overviewLook);
+    },
 
     update(dt) {
       const input = context.input;

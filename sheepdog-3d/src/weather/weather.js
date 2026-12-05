@@ -41,11 +41,14 @@ export function createWeatherSystem(context) {
 					break;
 				case 'rain':
 					scene.fog = new THREE.Fog(0x607080, 20, 120);
-				particles = createRainParticles(context, particleRng);
+					particles = createRainParticles(context, particleRng);
 					break;
 				case 'snow':
 					scene.fog = new THREE.Fog(0xc0d0e0, 20, 140);
-				particles = createSnowParticles(context, particleRng);
+					particles = createSnowParticles(context, particleRng);
+					break;
+				case 'fog':
+					scene.fog = new THREE.Fog(0xa6b0a9, 14, 65);
 					break;
 		}
 	}
@@ -62,6 +65,8 @@ export function createWeatherSystem(context) {
 			}
 		}
 	}
+
+	setWeather(context.params.weather || 'clear');
 
 	return {
 		setWeather,

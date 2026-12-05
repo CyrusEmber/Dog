@@ -2,11 +2,16 @@ import * as THREE from 'three';
 import { createGrassTrail } from './grass-trail.js';
 import { plantMeadowLeaves } from './meadow-ecology.js';
 import { createGrassMaterial } from '../render/grass-material.js';
+import { registerMaterial } from '../weather/weather.js';
 import { saturate } from '../core/math.js';
+import { FIELD_DEPTH, FIELD_WIDTH } from './field.js';
+import { getDogs } from '../entities/dogs.js';
 
 const CHUNK_SIZE = 5;
 const DETAIL_RANGE = [9, 16];
 const MEADOW_RANGE = [33, 46];
+const LARGE_DETAIL_RANGE = [7, 12];
+const LARGE_MEADOW_RANGE = [24, 34];
 const WIND_HEADING = new THREE.Vector2(0.93, 0.37).normalize();
 
 function buildBlade(detailed, lowQuality) {
@@ -50,23 +55,29 @@ function buildBlade(detailed, lowQuality) {
 }
 
 export function createGrass(context) {
-  const { scene, terrain, params, weather, camera } = context;
+  const { scene, terrain, params, camera } = context;
   if (params.grass === '0') return { mesh: null, count: 0, update() {}, setWindStrength() {} };
 
   const rng = context.rng.fork();
   const trail = createGrassTrail(terrain);
   const { grazing, cover } = terrain;
+  const areaRatio = terrain.width * terrain.depth / (FIELD_WIDTH * FIELD_DEPTH);
+  const largeField = areaRatio > 1;
+  const meadowRange = largeField ? LARGE_MEADOW_RANGE : MEADOW_RANGE;
+  const detailRange = largeField ? LARGE_DETAIL_RANGE : DETAIL_RANGE;
   const { material, time, wind, heights, rootShade, snowWhiteness, ranges } = createGrassMaterial(
-    trail, grazing, cover, WIND_HEADING, MEADOW_RANGE, DETAIL_RANGE, context.render?.outlineMask
+    trail, grazing, cover, WIND_HEADING, meadowRange, detailRange, context.render?.outlineMask
   );
-  weather.registerMaterial(material);
+  registerMaterial(material);
 
   const mesh = new THREE.Group();
   mesh.name = 'meadow';
   scene.add(mesh);
   const lowQuality = context.quality.name === 'low';
-  const layers = [buildBlade(false, lowQuality), buildBlade(true, lowQuality)];
-  const field = plantMeadowLeaves(terrain, context.props?.vegetation, rng, WIND_HEADING, lowQuality, CHUNK_SIZE);
+  const layers = [buildBlade(false, lowQuality), buildBlade(true, lowQuality || largeField)];
+  // Spread the grass budget between more chunks while keeping every area planted.
+  const spacing = Math.max(1, areaRatio ** 0.30);
+  const field = plantMeadowLeaves(terrain, context.props?.vegetation, rng, WIND_HEADING, lowQuality, CHUNK_SIZE, spacing);
   const chunks = [];
   let count = 0;
 
@@ -96,6 +107,13 @@ export function createGrass(context) {
     }
   }
 
+  function updateChunkVisibility() {
+    for (const { patch, rootBounds, detailed } of chunks) {
+      const distance = detailed ? ranges.w : ranges.y;
+      patch.visible = rootBounds.distanceToPoint(camera.position) < distance;
+    }
+  }
+
   const sources = [];
   return {
     mesh,
@@ -119,20 +137,23 @@ export function createGrass(context) {
       heights.value.set(min, THREE.MathUtils.clamp(maxHeight, min, 1.15));
       rootShade.value = THREE.MathUtils.clamp(shade, 0, 0.8);
       snowWhiteness.value = THREE.MathUtils.clamp(white, 0, 1);
-      ranges.y = THREE.MathUtils.clamp(viewDistance, 20, 70);
-      ranges.x = Math.max(ranges.w, ranges.y * MEADOW_RANGE[0] / MEADOW_RANGE[1]);
+      const distance = THREE.MathUtils.clamp(viewDistance, 20, 70);
+      if (distance !== ranges.y) {
+        ranges.x = Math.max(ranges.w, distance * meadowRange[0] / meadowRange[1]);
+        ranges.y = distance;
+        updateChunkVisibility();
+      }
     },
 
     update(dt) {
       time.value += dt;
-      for (const { patch, rootBounds, detailed } of chunks) {
-        const distance = detailed ? ranges.w : ranges.y;
-        patch.visible = rootBounds.distanceToPoint(camera.position) < distance;
-      }
-      const { dog, sheep } = context;
+      updateChunkVisibility();
+      const { sheep } = context;
       sources.length = 0;
-      const run = saturate(dog.speed / 9);
-      sources.push({ x: dog.position.x, z: dog.position.z, radius: 1.3 + run * 0.5, strength: 0.7 + run * 0.3 });
+      for (const dog of getDogs(context)) {
+        const run = saturate(dog.speed / 9);
+        sources.push({ x: dog.position.x, z: dog.position.z, radius: 1.3 + run * 0.5, strength: 0.7 + run * 0.3 });
+      }
       for (const s of sheep.list) {
         if (s.state === 'penned') continue;
         sources.push({ x: s.position.x, z: s.position.z, radius: 0.68, strength: 0.75 });

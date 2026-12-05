@@ -16,20 +16,16 @@ import {
   WebGLRenderTarget,
   WebGLRenderer,
 } from 'three';
+import { DAYLIGHT } from '../core/config.js';
 import { SUN_LIGHT } from '../core/saltline-config.js';
 import { createNoiseTexture, Hy, Vy } from './sky.js';
 import { fitDirectionalShadows, installSoftShadows } from './shadows.js';
 import { createPostprocessing } from './saltline-post.js';
 import { createOutlinePass } from './outline-pass.js';
-
-// 场地范围（米），用于太阳阴影视锥
-const FIELD_MIN = new Vector3(-48, -1, -40);
-const FIELD_MAX = new Vector3(48, 8, 40);
-const CASTER_MIN = new Vector3(-48, -1, -70);
-const CASTER_MAX = new Vector3(48, 24, 40);
+import { FIELD_BOUNDS } from '../world/field.js';
 
 export function createRenderer(context) {
-  const { scene, camera, params } = context;
+  const { scene, camera, params, fieldBounds = FIELD_BOUNDS } = context;
 
   const gl = new WebGLRenderer({
     antialias: false,
@@ -69,7 +65,10 @@ export function createRenderer(context) {
   const sun = new DirectionalLight(SUN_LIGHT.color, SUN_LIGHT.intensity);
   sun.name = 'sun';
   sun.castShadow = true;
-  const frustum = fitDirectionalShadows(sun, FIELD_MIN, FIELD_MAX, CASTER_MIN, CASTER_MAX);
+  const { minX, minZ, maxX, maxZ } = fieldBounds;
+  const frustum = fitDirectionalShadows(sun,
+    new Vector3(minX, -1, minZ - 9), new Vector3(maxX, 8, maxZ + 9),
+    new Vector3(minX, -1, minZ - 39), new Vector3(maxX, 24, maxZ + 9));
   const shadowSize = () => Math.min(context.quality.shadow || 2048, gl.capabilities.maxTextureSize);
   sun.shadow.mapSize.set(shadowSize(), shadowSize());
   sun.shadow.bias = -12e-5;
@@ -104,19 +103,23 @@ export function createRenderer(context) {
   });
 
   const fx = { damage: 0, lowHealth: 0, ads: 0, flash: 0, fade: 0, saturation: 1, focusDist: 0, shake: 0, wet: 0 };
-  let advanced = params.post !== '0';
+  let advanced = false;
   let post = null;
   let outlinePass = null;
   const outlineMask = { value: 0 };
   
-  if (advanced) {
-    try {
-      post = createPostprocessing(gl, context, { noiseTex: noise });
-    } catch (err) {
-      advanced = false;
-      console.error('[render] post chain failed, using forward fallback:', err);
+  function configurePost(enabled) {
+    if (enabled && !post) {
+      try {
+        post = createPostprocessing(gl, context, { noiseTex: noise });
+      } catch (err) {
+        console.error('[render] post chain failed, using forward fallback:', err);
+      }
     }
+    advanced = enabled && !!post;
   }
+
+  configurePost(params.post !== '0');
   
   // 轮廓线 pass（独立于 Saltline 管线）
   try {
@@ -130,6 +133,9 @@ export function createRenderer(context) {
   let time = 0;
   let lastStats = { calls: 0, tris: 0 };
   let lastTimeOfDay = -1;
+  let lastTimePreset;
+  const defaultSunColor = sky.material.uniforms.uSunCol.value.clone();
+  const defaultHemiIntensity = hemi.intensity;
   const sunDir = new Vector3();
 
   // 时间预设：方向 = 太阳位置方向（指向太阳）
@@ -141,6 +147,44 @@ export function createRenderer(context) {
     dusk:      { dir: new Vector3(-0.85, 0.10, 0.30).normalize(), sunR:1.00, sunG:0.42, sunB:0.18, zenR:0.10, zenG:0.14, zenB:0.38, horR:0.90, horG:0.48, horB:0.28, horAR:0.70, horAG:0.35, horAB:0.22, intensity:1.5,  bright:0.80 },
     night:     { dir: new Vector3(-0.20, 0.40, -0.30).normalize(), sunR:0.40, sunG:0.50, sunB:0.80, zenR:0.02, zenG:0.04, zenB:0.12, horR:0.06, horG:0.08, horB:0.18, horAR:0.04, horAG:0.06, horAB:0.15, intensity:0.3,  bright:0.40 },
   };
+
+  function updateTimeOfDay() {
+    const timeOfDay = context.timeOfDay;
+    if (!timeOfDay || (timeOfDay.time === lastTimeOfDay && timeOfDay.preset === lastTimePreset)) return;
+    lastTimeOfDay = timeOfDay.time;
+    lastTimePreset = timeOfDay.preset;
+
+    const u = sky.material.uniforms;
+    const preset = TIME_PRESETS[lastTimePreset];
+    if (preset) {
+      sun.color.setRGB(preset.sunR, preset.sunG, preset.sunB);
+      sun.intensity = preset.intensity;
+      frustum.setDirection(preset.dir);
+      hemi.color.setRGB(preset.zenR, preset.zenG, preset.zenB);
+      hemi.groundColor.setRGB(0.18 * preset.bright, 0.28 * preset.bright, 0.12 * preset.bright);
+      hemi.intensity = 0.6 * preset.bright;
+      u.uSunDir.value.copy(preset.dir);
+      u.uSunCol.value.setRGB(preset.sunR, preset.sunG, preset.sunB);
+      u.uZen.value.setRGB(preset.zenR, preset.zenG, preset.zenB);
+      u.uHor.value.setRGB(preset.horR, preset.horG, preset.horB);
+      u.uHorAway.value.setRGB(preset.horAR, preset.horAG, preset.horAB);
+      return;
+    }
+
+    sunDir.subVectors(sun.position, sun.target.position).normalize();
+    frustum.setDirection(sunDir);
+    const skyColors = timeOfDay.getSkyColors();
+    const hemiColors = timeOfDay.getHemiColors();
+
+    u.uSunDir.value.copy(sunDir);
+    u.uSunCol.value.copy(defaultSunColor);
+    u.uZen.value.setHex(skyColors.zenith);
+    u.uHor.value.setHex(skyColors.horizon);
+    u.uHorAway.value.setHex(skyColors.horizonAway);
+    hemi.color.copy(hemiColors.sky);
+    hemi.groundColor.copy(hemiColors.ground);
+    hemi.intensity = defaultHemiIntensity;
+  }
 
   function renderForward() {
     outlineMask.value = 0;
@@ -208,27 +252,15 @@ export function createRenderer(context) {
     },
 
     setPostEnabled(on) {
-      if (!post) return;
-      advanced = !!on;
+      configurePost(!!on);
       api.resize();
     },
 
     setTimeOfDay(preset) {
-      const p = TIME_PRESETS[preset];
-      if (!p) return;
-      sun.color.setRGB(p.sunR, p.sunG, p.sunB);
-      sun.intensity = p.intensity;
-      frustum.setDirection(p.dir);
-      // 半球光：天空色 = 天顶，地面色 = 偏绿草地，强度随时段亮度缩放
-      hemi.color.setRGB(p.zenR, p.zenG, p.zenB);
-      hemi.groundColor.setRGB(0.18 * p.bright, 0.28 * p.bright, 0.12 * p.bright);
-      hemi.intensity = 0.6 * p.bright;
-      const u = sky.material.uniforms;
-      u.uSunDir.value.copy(p.dir);
-      u.uSunCol.value.setRGB(p.sunR, p.sunG, p.sunB);
-      u.uZen.value.setRGB(p.zenR, p.zenG, p.zenB);
-      u.uHor.value.setRGB(p.horR, p.horG, p.horB);
-      u.uHorAway.value.setRGB(p.horAR, p.horAG, p.horAB);
+      if (typeof preset !== 'string' || (preset && !Object.hasOwn(DAYLIGHT, preset))) return;
+      context.timeOfDay.setTime(DAYLIGHT[preset || 'noon'], preset || null);
+      params.time = preset || 'noon';
+      updateTimeOfDay();
     },
 
     setQuality(q) {
@@ -253,26 +285,7 @@ export function createRenderer(context) {
       time += dt;
       sky.material.uniforms.uTime.value = time;
       
-      if (context.timeOfDay) {
-        const currentTime = context.timeOfDay.time;
-        if (currentTime !== lastTimeOfDay) {
-          lastTimeOfDay = currentTime;
-          sunDir.subVectors(sun.position, sun.target.position).normalize();
-          frustum.setDirection(sunDir);
-          const skyColors = context.timeOfDay.getSkyColors();
-          const hemiColors = context.timeOfDay.getHemiColors();
-          
-          const u = sky.material.uniforms;
-          u.uSunDir.value.copy(sunDir);
-          u.uZen.value.setHex(skyColors.zenith);
-          u.uHor.value.setHex(skyColors.horizon);
-          u.uHorAway.value.setHex(skyColors.horizonAway);
-          
-          hemi.color.copy(hemiColors.sky);
-          hemi.groundColor.copy(hemiColors.ground);
-          
-        }
-      }
+      updateTimeOfDay();
       
       camera.updateMatrixWorld(true);
       if (advanced) {

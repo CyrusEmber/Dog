@@ -1,51 +1,76 @@
 import * as THREE from 'three';
 import { createWeatherMaterial } from '../render/base-material.js';
 import { registerMaterial } from '../weather/weather.js';
-import { smoothstep, lerp } from '../core/math.js';
 import { createGrazingMap, sampleMeadowColor } from './meadow.js';
 import { createMeadowCover } from './meadow-cover.js';
-import { FIELD_WIDTH as WIDTH, FIELD_DEPTH as DEPTH, FIELD_BOUNDS } from './field.js';
+import { FIELD_BOUNDS, FIELD_WIDTH } from './field.js';
+import { createTerrainHeights } from './terrain-heights.js';
 
-const SEGS_X = 192;
-const SEGS_Z = 124;
-const AMPLITUDE = 0.55;
+function createSurroundingLandscape(position, segmentsX, segmentsZ, width, depth, material) {
+  const cols = segmentsX + 1;
+  const edge = [];
+  for (let col = 0; col < segmentsX; col++) edge.push(col);
+  for (let row = 0; row < segmentsZ; row++) edge.push(row * cols + segmentsX);
+  for (let col = segmentsX; col > 0; col--) edge.push(segmentsZ * cols + col);
+  for (let row = segmentsZ; row > 0; row--) edge.push(row * cols);
 
-// [x, z, 全平半径, 过渡外径]：圈门与犬出生点压平，栅栏柱贴地
-const FLAT_ZONES = [
-  [40, -20, 5, 11],
-  [0, 0, 3, 9]
-];
+  const vertices = [];
+  const colors = [];
+  const indices = [];
+  const color = new THREE.Color();
+  const bands = [0, 12, 36, 95, 210, 420, 800];
+  const centerX = position.getX(0) + width / 2;
+  const centerZ = position.getZ(0) + depth / 2;
+  for (const [band, distance] of bands.entries()) {
+    for (const [i, vertex] of edge.entries()) {
+      const x = position.getX(vertex) + (position.getX(vertex) - centerX) * 2 * distance / width;
+      const z = position.getZ(vertex) + (position.getZ(vertex) - centerZ) * 2 * distance / depth;
+      const y = band === 0 ? position.getY(vertex) : -1.6;
+      vertices.push(x, y, z);
+      const tint = sampleMeadowColor(x, z, color);
+      colors.push(tint.r, tint.g, tint.b);
+      if (band === 0) continue;
+      const next = (i + 1) % edge.length;
+      const inner = (band - 1) * edge.length;
+      const outer = band * edge.length;
+      indices.push(inner + i, inner + next, outer + i, inner + next, outer + next, outer + i);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'Surrounding landscape';
+  mesh.receiveShadow = true;
+  return {
+    mesh,
+    syncEdge() {
+      const outside = geometry.getAttribute('position');
+      for (const [i, vertex] of edge.entries()) outside.setY(i, position.getY(vertex));
+      outside.needsUpdate = true;
+      geometry.computeVertexNormals();
+    }
+  };
+}
 
 export function createTerrain(context) {
-  const { scene } = context;
-  const bounds = FIELD_BOUNDS;
+  const { scene, fieldBounds: bounds = FIELD_BOUNDS } = context;
+  const width = bounds.maxX - bounds.minX;
+  const depth = bounds.maxZ - bounds.minZ;
   const grazing = createGrazingMap(bounds);
   const cover = createMeadowCover(bounds);
   // fork 隔离：地形消耗的 rng 序列不影响羊群等后续模块
-  const rng = context.rng.fork();
-  const phase = Array.from({ length: 5 }, () => rng() * Math.PI * 2);
+  const { heights, segmentsX, segmentsZ, getHeightAt } = createTerrainHeights(context.rng.fork(), bounds);
 
-  function sampleHeight(x, z) {
-    let h =
-      Math.sin(x * 0.11 + phase[0]) * 0.9 +
-      Math.cos(z * 0.14 + phase[1]) * 0.8 +
-      Math.sin((x + z) * 0.07 + phase[2]) * 0.7 +
-      Math.sin(x * 0.31 + z * 0.23 + phase[3]) * 0.25 +
-      Math.cos(x * 0.47 - z * 0.39 + phase[4]) * 0.12;
-    h *= AMPLITUDE;
-    for (const [fx, fz, r0, r1] of FLAT_ZONES) {
-      h = lerp(0, h, smoothstep(r0, r1, Math.hypot(x - fx, z - fz)));
-    }
-    return h;
-  }
-
-  const geo = new THREE.PlaneGeometry(WIDTH, DEPTH, SEGS_X, SEGS_Z);
+  const geo = new THREE.PlaneGeometry(width, depth, segmentsX, segmentsZ);
   geo.rotateX(-Math.PI / 2);
+  geo.translate((bounds.minX + bounds.maxX) / 2, 0, (bounds.minZ + bounds.maxZ) / 2);
 
   const pos = geo.attributes.position;
-  const heights = new Float32Array(pos.count);
   for (let i = 0; i < pos.count; i++) {
-    heights[i] = sampleHeight(pos.getX(i), pos.getZ(i));
     pos.setY(i, heights[i]);
   }
   pos.needsUpdate = true;
@@ -99,8 +124,9 @@ export function createTerrain(context) {
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         vec2 surfaceUv = (vMeadowPosition - uMeadowRect.xy) / uMeadowRect.zw;
-        float remainingGrass = texture2D(uGrazing, surfaceUv).r;
-        float covered = texture2D(uStaticCover, surfaceUv).r;
+        float inField = step(0.0, min(surfaceUv.x, surfaceUv.y)) * step(max(surfaceUv.x, surfaceUv.y), 1.0);
+        float remainingGrass = mix(1.0, texture2D(uGrazing, surfaceUv).r, inField);
+        float covered = texture2D(uStaticCover, surfaceUv).r * inField;
         vec3 stubble = diffuseColor.rgb * vec3(0.57, 0.79, 0.68);
         vec3 turf = mix(stubble, diffuseColor.rgb, smoothstep(0.12, 0.9, remainingGrass));
         // 厘米级的草根和泥土间隙。像素覆盖不了细节时只保留草地综合色。
@@ -132,34 +158,15 @@ export function createTerrain(context) {
   const mesh = new THREE.Mesh(geo, material);
   mesh.receiveShadow = true;
   scene.add(mesh);
-
-  const cols = SEGS_X + 1;
-  const rows = SEGS_Z + 1;
-
-  // bilinear sample of terrain height at world (x, z)
-  function getHeightAt(wx, wz) {
-    const fx = THREE.MathUtils.clamp((wx - bounds.minX) / WIDTH * (cols - 1), 0, cols - 1);
-    const fz = THREE.MathUtils.clamp((wz - bounds.minZ) / DEPTH * (rows - 1), 0, rows - 1);
-    const ix = Math.min(cols - 2, Math.floor(fx));
-    const iz = Math.min(rows - 2, Math.floor(fz));
-    const tx = fx - ix;
-    const tz = fz - iz;
-
-    const h00 = heights[iz       * cols + ix];
-    const h10 = heights[iz       * cols + (ix + 1)];
-    const h01 = heights[(iz + 1) * cols + ix];
-    const h11 = heights[(iz + 1) * cols + (ix + 1)];
-
-    return h00 * (1 - tx) * (1 - tz) +
-           h10 *      tx  * (1 - tz) +
-           h01 * (1 - tx) *      tz  +
-           h11 *      tx  *      tz;
-  }
+  const landscape = width > FIELD_WIDTH
+    ? createSurroundingLandscape(pos, segmentsX, segmentsZ, width, depth, material)
+    : null;
+  if (landscape) scene.add(landscape.mesh);
 
   return {
     mesh,
-    width: WIDTH,
-    depth: DEPTH,
+    width,
+    depth,
     bounds,
     grazing,
     cover,
@@ -171,6 +178,7 @@ export function createTerrain(context) {
       }
       pos.needsUpdate = true;
       geo.computeVertexNormals();
+      landscape?.syncEdge();
     }
   };
 }
