@@ -1,27 +1,20 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { Box3, Color, Raycaster, Scene, Vector3 } from 'three';
-import { createEventBus } from '../src/core/events.js';
+import { Box3, Color, Raycaster, Vector3 } from 'three';
 import { createRandom } from '../src/core/random.js';
-import { createTestDog, getDogLimbs } from '../test-fixtures/dog.js';
+import { getDogLimbs } from '../test-fixtures/dog.js';
 import { clearObstacleSpawns, overlapsSheepBody } from '../src/entities/animal-contact.js';
-import { initSheepBarkListener } from '../src/entities/sheep-ai.js';
 import { createSheepModel, HOOF_HEIGHT } from '../src/entities/sheep-model.js';
-import { createSheepManager } from '../src/entities/sheep.js';
-import { createGameFlow } from '../src/game/flow.js';
 import { getLevel, parseLevel } from '../src/game/level-loader.js';
 import { runTests } from '../src/test/deterministic.js';
 import { barrierAllows, bodyReach, contact } from '../src/world/barrier-contact.js';
 import { FIELD_BOUNDS } from '../src/world/field.js';
-import { createGrazingMap } from '../src/world/meadow.js';
-import { createMeadowCover } from '../src/world/meadow-cover.js';
 import { createPen } from '../src/world/pen.js';
 import { createProps } from '../src/world/props.js';
 import { createPropPreset } from '../src/world/prop-layout.js';
-import { createTerrain } from '../src/world/terrain.js';
 import { createPenLayout, createStoneWallLayout, keepSpawnInsideStoneWall } from '../src/world/enclosure-layout.js';
+import { createGame, DT, installDocument, removeDocument, tick } from './game-harness.js';
 
-const DT = 1 / 60;
 const speed = sheep => Math.hypot(sheep.velocity.x, sheep.velocity.z);
 
 // World-space targets from the neutral standing design, before adding the visible wool shells.
@@ -29,63 +22,8 @@ const SHEEP_SIZE = [1.498263, 1.410500, 2.335000];
 const HEAD_SIZE = [1.053809, 0.679304, 0.708462];
 const HOOF_SIZE = [0.130200, 0.068200, 0.142600];
 
-before(() => {
-  // The wool material uses a Canvas 2D texture. No GPU is needed for the real game modules below.
-  globalThis.document = {
-    createElement(tagName) {
-      assert.equal(tagName, 'canvas');
-      return {
-        getContext(type) {
-          assert.equal(type, '2d');
-          return {
-            createImageData(width, height) { return { data: new Uint8ClampedArray(width * height * 4) }; },
-            putImageData() {}
-          };
-        }
-      };
-    }
-  };
-});
-
-after(() => {
-  delete globalThis.document;
-});
-
-function createGame(spawnList, { pen, dogStart, seed = 12345, getHeightAt = () => 0, useTerrain = false } = {}) {
-  const context = {
-    scene: new Scene(),
-    renderer: { capabilities: { getMaxAnisotropy: () => 1 } },
-    params: {},
-    rng: createRandom(seed),
-    events: createEventBus(),
-    dog: { position: new Vector3(-30, 0, -30) },
-    terrain: {
-      bounds: FIELD_BOUNDS,
-      getHeightAt,
-      cover: createMeadowCover(FIELD_BOUNDS),
-      grazing: createGrazingMap(FIELD_BOUNDS)
-    }
-  };
-  if (useTerrain) context.terrain = createTerrain(context);
-  if (dogStart) {
-    context.input = { move: { x: 0, y: 0 }, sprint: false, down: () => false, pressed: () => false };
-    context.dog = createTestDog(context);
-    const [x, z] = dogStart;
-    context.dog.position.set(x, context.terrain.getHeightAt(x, z) + context.dog.position.y, z);
-  }
-  context.sheep = createSheepManager(context, spawnList);
-  initSheepBarkListener(context);
-  if (pen) context.pen = createPen(context, pen);
-  context.flow = createGameFlow(context);
-  return context;
-}
-
-function tick(game, dt = DT, afterDog) {
-  game.dog.update?.(dt);
-  afterDog?.();
-  game.sheep.update(dt);
-  game.flow.update(dt);
-}
+before(installDocument);
+after(removeDocument);
 
 test('sprinting dogs move sheep by contact at 60 fps and at the frame limit', async () => {
   for (const dt of [DT, 0.05]) {
@@ -576,10 +514,9 @@ test('a body shove through the gate counts once in the forward direction only', 
     let frames = 0;
     while (gateZ === undefined && frames++ < 40) {
       const before = practiceSheep.position.z;
-      tick(practice, dt, () => {
-        const after = practiceSheep.position.z;
-        if ((after - before) * direction > 0.001) gateZ = (before + after) / 2;
-      });
+      practice.dog.update(dt);
+      const after = practiceSheep.position.z;
+      if ((after - before) * direction > 0.001) gateZ = (before + after) / 2;
     }
     assert.notEqual(gateZ, undefined, 'the dog never physically shoved the sheep');
 
@@ -587,7 +524,7 @@ test('a body shove through the gate counts once in the forward direction only', 
     const [sheep] = game.sheep.list;
     const pennings = [];
     game.events.on('sheep:penned', event => pennings.push(event.id));
-    for (let frame = 1; frame < frames; frame++) tick(game, dt);
+    for (let frame = 1; frame < frames; frame++) game.dog.update(dt);
     const expectedPennings = direction === 1 ? [sheep.id] : [];
     assert((gateZ - sheep.position.z) * direction > 0, 'the sheep started on the wrong side of the gate');
     tick(game, dt, () => {
@@ -851,6 +788,7 @@ for (const phase of ['graze', 'roam', 'settle']) {
       until(game, () => sheep.state === phase && (phase !== 'roam' || speed(sheep) > 0.1),
         12 * 60, `the sheep never reached ${phase}`);
       const previousTarget = sheep.behavior.target;
+      const previousSpeed = speed(sheep);
       const start = sheep.position.clone();
 
       if (action === 'bark') {
@@ -862,9 +800,10 @@ for (const phase of ['graze', 'roam', 'settle']) {
       }
       tick(game);
       assert.equal(sheep.state, action === 'bark' ? 'flee' : 'yield');
-      const expectedSpeed = action === 'bark' ? 7 : 5;
-      assertClose(speed(sheep), expectedSpeed, 'speed while moving away from the dog');
-      assertClose(sheep.position.x - start.x, expectedSpeed * DT, 'distance moved away from the dog');
+      const targetSpeed = action === 'bark' ? 7 : 5;
+      assert(speed(sheep) > previousSpeed && speed(sheep) < targetSpeed);
+      until(game, () => Math.abs(speed(sheep) - targetSpeed) < 0.0001, 30, 'the sheep did not accelerate to its driving speed');
+      assert(sheep.position.x > start.x, 'the sheep did not move away from the dog');
 
       game.dog.position.set(start.x - 30, game.dog.position.y, start.z);
       until(game, () => sheep.state === 'recover', 120, 'the sheep never began to recover');
@@ -1120,10 +1059,12 @@ test('a 25-sheep custom level assigns separate parking spots and leaves the entr
     alreadyPenned.add(id);
   });
   // Keep pressure on the tail of the flock while staying outside the entrance.
+  game.input.sprint = true;
+  game.input.down = action => action === 'bark';
   for (let frame = 0; frame < 900 && game.flow.state === 'playing'; frame++) {
     const outside = game.sheep.list.filter(sheep => sheep.state !== 'penned');
     const tailZ = Math.min(...outside.map(sheep => sheep.position.z));
-    game.input.move.y = game.dog.position.z < Math.min(-6, tailZ - 6) ? -1 : 0;
+    game.input.move.y = game.dog.position.z < Math.min(-6, tailZ - 4) ? -1 : 0;
     tick(game, 0.05);
   }
   assert.equal(game.flow.state, 'victory');
@@ -1394,13 +1335,13 @@ test('the rendered two-layer hay preset has independent footprints and a raised 
 
 test('the default meadow with rendered obstacles, real terrain and normal input can win with twelve sheep', async () => {
   const level = getLevel('default');
-  for (const dt of [DT, 0.05]) {
+  for (const [dt, bark] of [[DT, true], [0.05, false]]) {
     const game = createGame(level.sheep, { dogStart: level.dogStart, pen: level.pen, useTerrain: true });
     game.props = createProps(game, level);
     clearObstacleSpawns(game);
     assert.ok(game.props.colliders.length >= 9);
     const { toLocal, toWorld } = game.pen.layout;
-    game.input.down = action => action === 'bark';
+    game.input.down = action => bark && action === 'bark';
     let finish = 0;
     for (let frame = 0; frame < 180 / dt && game.flow.state === 'playing'; frame++) {
       const outside = game.sheep.list

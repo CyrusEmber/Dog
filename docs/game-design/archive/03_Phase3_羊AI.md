@@ -1,5 +1,7 @@
 # Phase 3：羊 AI
 
+> 早期实施记录。现行规则见 [羊群 AI 与赶羊交互](../sheep-flock-ai.md)，仿真实现见 [羊群行为模拟方案](../羊群行为模拟方案.md)。
+
 **时间**：3 天  
 **目标**：12 只羊实例 + 状态机 + 犬压判定
 
@@ -313,4 +315,4 @@ initSheepBarkListener(context);
 
 ## 下一步
 
-完成 Phase 3 后，进入 **Phase 4**：[04_Phase4_定格Shader.md](./04_Phase4_定格Shader.md)
+完成 Phase 3 后进入 [Phase 4 定格 Shader](../../04_Phase4_定格Shader.md)。

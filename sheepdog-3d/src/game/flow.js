@@ -1,7 +1,7 @@
 export function createGameFlow(context) {
   const { events } = context;
 
-  let gameState  = 'playing';
+  let gameState  = context.network ? 'waiting' : 'playing';
   let timeLeft   = 180;
   let sheepInPen = 0;
   const totalSheep = context.sheep.list.length;
@@ -20,6 +20,7 @@ export function createGameFlow(context) {
     get totalSheep() { return totalSheep; },
     get timeLeft()   { return timeLeft; },
     get state()      { return gameState; },
+    setState(state) { gameState = state; },
 
     update(dt) {
       if (gameState !== 'playing') return;

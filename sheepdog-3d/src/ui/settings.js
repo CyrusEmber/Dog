@@ -92,6 +92,14 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
           <input type="range" id="set-grass-shade" min="0" max="80" value="${Math.round(appearance.rootShade * 100)}">
           <output id="grass-shade-val" for="set-grass-shade"></output>
         </label>
+        <label><span>雪天草白</span>
+          <input type="range" id="set-grass-snow" min="0" max="100" value="${Math.round(appearance.snowWhiteness * 100)}">
+          <output id="grass-snow-val" for="set-grass-snow"></output>
+        </label>
+        <label><span>草叶可视距离</span>
+          <input type="range" id="set-grass-distance" min="20" max="70" value="${appearance.viewDistance}">
+          <output id="grass-distance-val" for="set-grass-distance"></output>
+        </label>
       </fieldset>
     ` : ''}
     <form method="dialog"><button id="btn-settings-close" autofocus>关闭</button></form>
@@ -122,21 +130,29 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
     const minHeight = panel.querySelector('#set-grass-min');
     const maxHeight = panel.querySelector('#set-grass-max');
     const rootShade = panel.querySelector('#set-grass-shade');
+    const snowWhiteness = panel.querySelector('#set-grass-snow');
+    const viewDistance = panel.querySelector('#set-grass-distance');
     const minLabel = panel.querySelector('#grass-min-val');
     const maxLabel = panel.querySelector('#grass-max-val');
     const shadeLabel = panel.querySelector('#grass-shade-val');
+    const snowLabel = panel.querySelector('#grass-snow-val');
+    const distanceLabel = panel.querySelector('#grass-distance-val');
 
     function updateGrassLabels() {
       minLabel.value = `${minHeight.value} cm`;
       maxLabel.value = `${maxHeight.value} cm`;
       shadeLabel.value = `${rootShade.value}%`;
+      snowLabel.value = `${snowWhiteness.value}%`;
+      distanceLabel.value = `${viewDistance.value} m`;
     }
 
     function updateGrassAppearance() {
       grass.setAppearance({
         minHeight: minHeight.valueAsNumber / 100,
         maxHeight: maxHeight.valueAsNumber / 100,
-        rootShade: rootShade.valueAsNumber / 100
+        rootShade: rootShade.valueAsNumber / 100,
+        snowWhiteness: snowWhiteness.valueAsNumber / 100,
+        viewDistance: viewDistance.valueAsNumber
       });
       updateGrassLabels();
     }
@@ -150,6 +166,8 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
       updateGrassAppearance();
     };
     rootShade.oninput = updateGrassAppearance;
+    snowWhiteness.oninput = updateGrassAppearance;
+    viewDistance.oninput = updateGrassAppearance;
     updateGrassLabels();
   }
 

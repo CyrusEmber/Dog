@@ -1,7 +1,8 @@
 import { getDogs } from '../entities/dogs.js';
 
 export function captureWorldSpawn(context) {
-  context.dogSpawns = getDogs(context).map(dog => ({ pos: dog.position.clone(), yaw: dog.yaw }));
+  context.dogSpawns = new Map(getDogs(context).map((dog, index) =>
+    [dog.id ?? index, { pos: dog.position.clone(), yaw: dog.yaw }]));
   context.sheep?.captureSpawn?.();
 }
 
@@ -12,7 +13,7 @@ export function resetWorld(context) {
   context.flow?.reset?.();
   context.sheep?.reset?.();
   getDogs(context).forEach((dog, i) => {
-    const spawn = context.dogSpawns?.[i];
+    const spawn = context.dogSpawns.get(dog.id ?? i);
     if (spawn) dog.reset?.(spawn.pos, spawn.yaw);
   });
   context.terrain?.grazing?.reset?.();

@@ -130,6 +130,57 @@
 }
 #hud-cooldown-time { color: var(--hud-text); font-size: 20px; }
 
+#game-hud .hud-coop-help,
+#game-hud .hud-coop-waiting {
+  position: absolute;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  transform: translateX(-50%);
+  padding: 9px 12px;
+  text-align: center;
+  line-height: 1.35;
+}
+#game-hud .hud-coop-help { bottom: var(--hud-bottom); font-size: 13px; }
+#game-hud .hud-phase {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--hud-top) + 60px);
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  padding: 8px 12px;
+  text-align: center;
+  line-height: 1.35;
+  font-size: 13px;
+}
+#game-hud .hud-net-debug {
+  position: absolute;
+  top: calc(var(--hud-top) + 60px);
+  right: var(--hud-right);
+  margin: 0;
+  padding: 8px;
+  font-size: 12px;
+}
+#game-hud .hud-coop-waiting { top: 45%; }
+#game-hud .hud-player {
+  position: absolute;
+  z-index: -1;
+  transform: translate(-50%, -50%);
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  padding: 3px 5px;
+  background: var(--hud-surface);
+  font-size: 13px;
+}
+#game-hud .hud-player-1 { color: #9edaff; }
+#game-hud .hud-player-2 { color: #ffcd83; }
+#game-hud .hud-player.offscreen::after {
+  content: '▲';
+  display: inline-block;
+  margin-left: 4px;
+  transform: rotate(var(--bearing));
+}
+
 @media (max-width: 620px), (max-height: 450px) {
   #game-hud {
     --hud-left: calc(10px + env(safe-area-inset-left, 0px));
@@ -152,6 +203,7 @@
   #game-hud .hud-action { height: 34px; padding: 0 6px; gap: 5px; font-size: 14px; }
   #hud-cooldown { padding: 0 6px; gap: 3px; font-size: 12px; }
   #hud-cooldown-time { font-size: 16px; }
+  #game-hud .hud-coop-help { bottom: calc(var(--hud-bottom) + 68px); }
 }
 
 @media (max-width: 390px) {

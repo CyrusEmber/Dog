@@ -1,25 +1,23 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createWeatherMaterial } from '../render/base-material.js';
-import { createToonMaterial } from '../render/toon-material.js';
 import { registerMaterial } from '../weather/weather.js';
 import { createStoneWallLayout } from './enclosure-layout.js';
 import { FIELD_BOUNDS } from './field.js';
 import { renderStoneWall } from './enclosure-visuals.js';
 import { styleStoneMaterial } from './obstacle-models.js';
-import { defaultProps, getPropCollider, getPropGroundFootprint, makePropParts, placeGeometry } from './prop-layout.js';
+import { resolveLevelProps, getPropCollider, getPropGroundFootprint, makePropParts, placeGeometry } from './prop-layout.js';
 
 const ball = new THREE.SphereGeometry(1, 20, 14);
 
-export function createProps(context, level = {}) {
+export function createProps(context, level = {}, rng = context.rng.fork()) {
   const { scene, terrain, pen } = context;
-  const rng = context.rng.fork();
   const h = (x, z) => terrain.getHeightAt(x, z);
   const parts = { hay: [], rock: [], trunk: [], leaf: [], hill: [] };
   const penPos = pen.position.toArray();
   const meshes = renderStoneWall(context, createStoneWallLayout(terrain.bounds));
 
-  const layout = level.props ?? defaultProps(terrain.bounds, penPos, rng);
+  const layout = resolveLevelProps(level, terrain.bounds, penPos, rng);
   const trees = [];
   const colliders = [];
   for (const prop of layout) {
@@ -57,20 +55,20 @@ export function createProps(context, level = {}) {
     parts.hill.push(placeGeometry(ball, [dx * distance, -r * 0.55, dz * distance], [r, r * 0.6, r]));
   }
 
-  const mats = {
-    hay: createWeatherMaterial('fabric', { roughness: 0.91 }),
-    rock: styleStoneMaterial(createWeatherMaterial('stone', { roughness: 0.94, snowAccumulation: 0.62 })),
-    trunk: createToonMaterial(0x7a5a3a),
-    leaf: createToonMaterial(0x5fa83a),
-    hill: createToonMaterial(0x7ab84a),
+  const surfaces = {
+    hay: ['fabric', { roughness: 0.91, wetSpecular: 0.09, snowAccumulation: 0.72 }],
+    rock: ['stone', { roughness: 0.94, wetSpecular: 0.65, snowAccumulation: 0.7 }],
+    trunk: ['wood', { baseColor: 0x7a5a3a, roughness: 0.95, wetSpecular: 0.11, snowAccumulation: 0.24 }],
+    leaf: ['grass', { baseColor: 0x5fa83a, wetSpecular: 0.24, snowAccumulation: 0.64 }],
+    hill: ['grass', { baseColor: 0x7ab84a, roughness: 0.96, wetSpecular: 0.13, snowAccumulation: 0.77 }],
   };
-  for (const material of [mats.hay, mats.rock]) {
-    material.vertexColors = true;
-    registerMaterial(material);
-  }
   for (const [key, list] of Object.entries(parts)) {
     if (!list.length) continue;
-    const mesh = new THREE.Mesh(mergeGeometries(list), mats[key]);
+    const material = createWeatherMaterial(...surfaces[key]);
+    material.vertexColors = key === 'hay' || key === 'rock';
+    if (key === 'rock') styleStoneMaterial(material);
+    registerMaterial(material);
+    const mesh = new THREE.Mesh(mergeGeometries(list), material);
     for (const piece of list) piece.dispose();
     mesh.name = key;
     mesh.castShadow = key !== 'hill';

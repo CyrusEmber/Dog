@@ -54,7 +54,7 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   };
   const context = {
     events,
-    dog: createTestDog(dogContext),
+    dog: Object.assign(createTestDog(dogContext), { id: 0 }),
     sheep: { list: Array.from({ length: 5 }) },
     settings: { panel: { open: false } }
   };
@@ -65,6 +65,8 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   const time = elements.get('hud-time');
   const cooldown = elements.get('hud-cooldown');
   const cooldownTime = elements.get('hud-cooldown-time');
+  let barkingDogId;
+  events.on('dog:bark', ({ dogId }) => { barkingDogId = dogId; });
 
   context.flow.update(62.1);
   hud.update(0);
@@ -78,6 +80,8 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   events.emit('sheep:penned', {});
   barking = true;
   context.dog.update(0.05);
+  assert.equal(barkingDogId, context.dog.id);
+  assert.equal(context.dog.mouth?.name, 'Socket_Mouth');
   barking = false;
   for (let frame = 0; frame < 17; frame++) context.dog.update(0.048);
   context.flow.update(107.7);
@@ -158,7 +162,7 @@ test('mouth cue follows the player bark direction and clears on expiry, settings
   globalThis.window = { innerWidth: 1280, innerHeight: 720 };
   t.after(() => { delete globalThis.window; });
   const events = createEventBus();
-  const dog = { mouth: new Group() };
+  const dog = { id: 2, mouth: new Group() };
   const camera = new PerspectiveCamera(75, 1280 / 720, 0.1, 1000);
   const context = {
     camera, dog, events, sheep: { list: [] }, settings: { panel: { open: false } }
@@ -167,11 +171,13 @@ test('mouth cue follows the player bark direction and clears on expiry, settings
   const hud = createHUD(context);
   const bark = elements.get('hud-bark-cue');
   const angle = () => Number(bark.style.transform.match(/rotate\(([-.\d]+)rad\)/)[1]);
-  const emitBark = () => events.emit('dog:bark', { dog });
+  const emitBark = () => events.emit('dog:bark', { dogId: dog.id });
 
   camera.position.set(6, 4, 0);
   camera.lookAt(0, 0, 0);
-  events.emit('dog:bark', { dog: {} });
+  events.emit('dog:bark', { dogId: 0, remote: true });
+  events.emit('dog:bark', { dogId: 3 });
+  events.emit('dog:bark');
   hud.update(0);
   assert.equal(bark.hidden, true);
 

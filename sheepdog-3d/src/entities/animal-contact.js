@@ -215,6 +215,7 @@ export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, he
     let dz = z / steps;
     let plannedPush;
     let turnBlockers;
+    let wrongEntries;
     const vertical = (prop, px, pz) => {
       const feet = feetAt(px, pz, at);
       if (feet + DOG_HEIGHT <= prop.bottom + EPSILON || feet >= prop.top - EPSILON ||
@@ -258,10 +259,17 @@ export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, he
         const request = Math.min(blocked, pushedLeft);
         const fraction = freeFraction(amount => canPushSheep(context, sheep,
           nx * request * amount, nz * request * amount));
-        if (request * fraction > EPSILON) {
-          pushed = request * fraction;
-          plannedPush = { sheep, nx, nz, room, distance: pushed };
+        pushed = request * fraction;
+        // The dog can occupy only the space the sheep is allowed to clear.
+        const wrongEntry = context.pen?.wrongEntry?.(sheep, sheep.position,
+          { x: sheep.position.x + nx * pushed, z: sheep.position.z + nz * pushed });
+        if (wrongEntry) {
+          pushed *= wrongEntry.fraction;
+          (wrongEntries ??= []).push({ sheep, nx, nz, reach: room + pushed, wrongEntry });
         }
+        if (pushed > EPSILON) {
+          plannedPush = { sheep, nx, nz, room, distance: pushed };
+        } else pushed = 0;
       }
       dx -= (blocked - pushed) * nx;
       dz -= (blocked - pushed) * nz;
@@ -288,7 +296,7 @@ export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, he
       });
     });
     return { dx: dx * fraction, dz: dz * fraction, heading: lerp(heading, desiredHeading, fraction),
-      turnBlockers, plannedPush, push: pushForMotion(fraction) };
+      turnBlockers, plannedPush, push: pushForMotion(fraction), wrongEntries };
   };
   const tryRetreat = () => {
     const retreat = { x: startX, z: startZ };
@@ -338,6 +346,10 @@ export function moveDogNearSheep(context, position, velocity, yaw, targetYaw, he
       const { sheep, nx, nz } = plannedPush;
       context.sheep.moveContact(sheep, sheep.position.x + nx * push, sheep.position.z + nz * push);
       pushedLeft -= push;
+    }
+    for (const { sheep, nx, nz, reach, wrongEntry } of combined.wrongEntries ?? []) {
+      if (combined.dx * nx + combined.dz * nz >= reach - EPSILON &&
+          wrongEntry.reachedGate(sheep.position.x, sheep.position.z)) context.sheep.rejectWrongEntry(sheep);
     }
   }
   velocity.x = (position.x - startX) / dt;
@@ -405,6 +417,8 @@ export function clipSheepStep(context, barriers, sheep, dx, dz) {
     dx *= fraction;
     dz *= fraction;
   }
+  const wrongEntry = context.pen?.wrongEntry?.(sheep, start, { x: start.x + dx, z: start.z + dz });
+  if (wrongEntry) return { dx: dx * wrongEntry.fraction, dz: dz * wrongEntry.fraction, wrongEntry };
   return { dx, dz };
 }
 
@@ -497,4 +511,34 @@ export function clearObstacleSpawns(context) {
       sheep.prevPosition.copy(sheep.position);
     }
   }
+}
+
+export function separateDogs(context, touching) {
+  const dogs = getDogs(context);
+  const close = new Set();
+  for (let i = 0; i < dogs.length; i++) {
+    const first = dogs[i];
+    for (const second of dogs.slice(i + 1)) {
+      const dx = second.position.x - first.position.x;
+      const dz = second.position.z - first.position.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance >= 0.7 || Math.abs(first.feetY - second.feetY) >= DOG_HEIGHT || first.ridingSheep || second.ridingSheep) continue;
+      const key = [first.id, second.id].sort().join(':');
+      close.add(key);
+      if (!touching.has(key)) context.events.emit('dog:contact', { ids: [first.id, second.id] });
+      const step = (0.7 - distance) * 0.5;
+      const nx = distance ? dx / distance : 1;
+      const nz = distance ? dz / distance : 0;
+      for (const [sign, dog] of [[-1, first], [1, second]]) {
+        if (dog.remote) continue;
+        const p = dog.position;
+        const vertical = prop => propBarrierShape(prop, dog.feetY, dog.feetY + DOG_HEIGHT);
+        const next = resolveBarrierMotion(worldBarriers(context), p.x, p.z, sign * nx * step, sign * nz * step,
+          DOG_FOOTPRINT, dog.yaw, dog.yaw, vertical);
+        p.x = next.x;
+        p.z = next.z;
+      }
+    }
+  }
+  return close;
 }

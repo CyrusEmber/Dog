@@ -353,3 +353,7 @@ export function defaultProps(bounds, pen, rng) {
   scatter(10, 6, pos => ({ type: 'rock', pos, size: rng.range(0.25, 0.5), yaw: rng.range(0, 3) }));
   return [...layout, ...treeLayout()];
 }
+
+export function resolveLevelProps(level, bounds, penPosition, rng) {
+  return level.props ?? defaultProps(bounds, penPosition, rng);
+}

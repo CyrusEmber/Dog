@@ -51,6 +51,7 @@ export function resetSheepAnimation(sheep) {
   sheep.barkJump = 0;
   sheep.gaitPhase = null;
   sheep.motionHeading = null;
+  sheep.pivotHeading = null;
   sheep.gateHeading = null;
   head.rotation.y = 0;
   torso.position.y = 0;
@@ -59,7 +60,7 @@ export function resetSheepAnimation(sheep) {
   for (const { step } of legs) step.mode = 'reset';
 }
 
-export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
+export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn, remote = false) {
   const model = sheep.model;
   const { legs, head, body, torso } = model.userData;
   
@@ -73,14 +74,16 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
   // 自己走时头先转。接触补步仍朝向原来的行进目标。
   let headYaw = 0;
   const target = !pushed && sheep.state === 'roam' ? sheep.behavior.target : null;
-  const intendedHeading = sheep.gateHeading ?? (moving && !pushed ? Math.atan2(x, z) : sheep.motionHeading);
-  if (intendedHeading != null || target) {
+  const intendedHeading = sheep.pivotHeading ?? sheep.gateHeading ??
+    (moving && !pushed ? Math.atan2(x, z) : sheep.motionHeading);
+  if (!remote && (intendedHeading != null || target)) {
     const heading = intendedHeading ?? Math.atan2(target.x - sheep.position.x, target.z - sheep.position.z);
     const turn = heading - model.rotation.y;
     const yawDelta = Math.atan2(Math.sin(turn), Math.cos(turn));
     const oldYaw = model.rotation.y;
+    const turnStep = sheep.pivotHeading == null ? damp(0, yawDelta, 8, dt) : yawDelta;
     const nextYaw = limitBarrierTurn(barriers, sheep.position, model.userData.contactBody,
-      oldYaw, oldYaw + damp(0, yawDelta, 8, dt),
+      oldYaw, oldYaw + turnStep,
       groundBarrierFilter(terrain, model.userData.footprint.height));
     model.rotation.y = limitTurn?.(oldYaw, nextYaw) ?? nextYaw;
     const bodyTurn = model.rotation.y - oldYaw;
@@ -90,7 +93,7 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn) {
   const lateralPush = pushX * Math.cos(model.rotation.y) - pushZ * Math.sin(model.rotation.y);
   body.rotation.z = damp(body.rotation.z, -clamp(lateralPush * 0.16, -0.16, 0.16), pushed ? 18 : 10, dt);
   
-  const grazing = sheep.state === 'graze' && !moving;
+  const grazing = sheep.state === 'graze' && !moving && !(sheep.behavior.mealAlert > 0);
   const previousGrazeTime = sheep.grazeTime ?? 0;
   sheep.grazeTime = grazing ? previousGrazeTime + dt : 0;
   const cycle = sheep.grazeTime / GRAZE_PERIOD;

@@ -8,6 +8,7 @@ const EPSILON = 0.00001;
 // Plans are measured from the same starting positions for the entire substep.
 export function resolveFlockContact(context, flock, barriers, dt, waiting) {
   const pairs = [];
+  const wrongEntries = new Map();
   const stepsPerSecond = 1 / dt;
   let longestStep = 0;
   for (const sheep of flock) {
@@ -17,6 +18,7 @@ export function resolveFlockContact(context, flock, barriers, dt, waiting) {
     const plan = sheep.plannedStep;
     const clipped = clipSheepStep(context, barriers, sheep, plan.x + carry.x * dt, plan.z + carry.z * dt);
     const own = carry.lengthSq() ? clipSheepStep(context, barriers, sheep, plan.x, plan.z) : clipped;
+    if (clipped.wrongEntry) wrongEntries.set(sheep, clipped.wrongEntry);
     sheep.contactVelocity.set((clipped.dx - own.dx) * stepsPerSecond, 0, (clipped.dz - own.dz) * stepsPerSecond);
     plan.set(clipped.dx, 0, clipped.dz);
     longestStep = Math.max(longestStep, plan.length());
@@ -47,6 +49,7 @@ export function resolveFlockContact(context, flock, barriers, dt, waiting) {
     const plan = sheep.plannedStep;
     const result = clipSheepStep(context, barriers, sheep, plan.x + x, plan.z + z);
     plan.set(result.dx, 0, result.dz);
+    return result.wrongEntry;
   }
 
   function brake(sheep, x, z) {
@@ -107,17 +110,20 @@ export function resolveFlockContact(context, flock, barriers, dt, waiting) {
       const oldZ = plan.z;
       if (other.state !== 'penned' && !waiting?.has(other) && context.sheep.active) {
         const give = Math.min(blocked * 0.5, STEP_SPEED * dt);
-        change(other, x * give, z * give);
+        const wrongEntry = change(other, x * give, z * give);
+        if (wrongEntry) wrongEntries.set(other, wrongEntry);
         // A sheep pinned straight against a rail can still step along it.
-        if (pass === 0 && Math.hypot(plan.x - oldX, plan.z - oldZ) < give * 0.2) {
+        if (!wrongEntry && pass === 0 && Math.hypot(plan.x - oldX, plan.z - oldZ) < give * 0.2) {
+          const sideStep = Math.min(blocked, STEP_SPEED * dt);
           const side = other.contactSide || (other.id % 2 ? 1 : -1);
           for (const turn of [side, -side]) {
-            const alt = clipSheepStep(context, barriers, other, oldX + z * turn * give, oldZ - x * turn * give);
+            const alt = clipSheepStep(context, barriers, other, oldX + z * turn * sideStep, oldZ - x * turn * sideStep);
             const dx = alt.dx - oldX;
             const dz = alt.dz - oldZ;
             const free = sideRoom(other, driver, dx, dz);
-            if ((dx * z - dz * x) * turn * free < give * 0.5) continue;
+            if ((dx * z - dz * x) * turn * free < sideStep * 0.5) continue;
             plan.set(oldX + dx * free, 0, oldZ + dz * free);
+            if (alt.wrongEntry && free === 1) wrongEntries.set(other, alt.wrongEntry);
             other.contactSide = turn;
             break;
           }
@@ -128,7 +134,7 @@ export function resolveFlockContact(context, flock, barriers, dt, waiting) {
         other.contactVelocity.z += movedZ * stepsPerSecond;
         const distance = Math.hypot(movedX, movedZ);
         if (distance > EPSILON) {
-          const response = Math.min(STEP_SPEED, (approach - ahead) * 0.5 / dt);
+          const response = Math.min(STEP_SPEED, Math.max(distance, (approach - ahead) * 0.5) / dt);
           if (response > other.contactStep.length()) {
             other.contactStep.set(movedX * response / distance, 0, movedZ * response / distance);
           }
@@ -140,4 +146,5 @@ export function resolveFlockContact(context, flock, barriers, dt, waiting) {
     }
     if (!changed) break;
   }
+  return wrongEntries;
 }

@@ -65,7 +65,7 @@ export function createGrass(context) {
   const largeField = areaRatio > 1;
   const meadowRange = largeField ? LARGE_MEADOW_RANGE : MEADOW_RANGE;
   const detailRange = largeField ? LARGE_DETAIL_RANGE : DETAIL_RANGE;
-  const { material, time, wind, heights, rootShade } = createGrassMaterial(
+  const { material, time, wind, heights, rootShade, snowWhiteness, ranges } = createGrassMaterial(
     trail, grazing, cover, WIND_HEADING, meadowRange, detailRange, context.render?.outlineMask
   );
   registerMaterial(material);
@@ -74,10 +74,7 @@ export function createGrass(context) {
   mesh.name = 'meadow';
   scene.add(mesh);
   const lowQuality = context.quality.name === 'low';
-  const layers = [
-    { blade: buildBlade(false, lowQuality), range: meadowRange },
-    { blade: buildBlade(true, lowQuality || largeField), range: detailRange }
-  ];
+  const layers = [buildBlade(false, lowQuality), buildBlade(true, lowQuality || largeField)];
   // Spread the grass budget between more chunks while keeping every area planted.
   const spacing = Math.max(1, areaRatio ** 0.30);
   const field = plantMeadowLeaves(terrain, context.props?.vegetation, rng, WIND_HEADING, lowQuality, CHUNK_SIZE, spacing);
@@ -85,7 +82,7 @@ export function createGrass(context) {
   let count = 0;
 
   for (const samples of field.values()) {
-    for (const [i, { blade, range }] of layers.entries()) {
+    for (const [i, blade] of layers.entries()) {
       const { roots, shapes, leaves, tints, habitat } = samples[i];
       if (!roots.length) continue;
       const geo = new THREE.InstancedBufferGeometry();
@@ -106,7 +103,14 @@ export function createGrass(context) {
       const patch = new THREE.Mesh(geo, material);
       patch.receiveShadow = true;
       mesh.add(patch);
-      chunks.push({ patch, rootBounds, distance: range[1] });
+      chunks.push({ patch, rootBounds, detailed: i === 1 });
+    }
+  }
+
+  function updateChunkVisibility() {
+    for (const { patch, rootBounds, detailed } of chunks) {
+      const distance = detailed ? ranges.w : ranges.y;
+      patch.visible = rootBounds.distanceToPoint(camera.position) < distance;
     }
   }
 
@@ -119,20 +123,31 @@ export function createGrass(context) {
     setWindStrength(v) { wind.value = THREE.MathUtils.clamp(v, 0, 2); },
 
     get appearance() {
-      return { minHeight: heights.value.x, maxHeight: heights.value.y, rootShade: rootShade.value };
+      return {
+        minHeight: heights.value.x, maxHeight: heights.value.y,
+        rootShade: rootShade.value, snowWhiteness: snowWhiteness.value, viewDistance: ranges.y
+      };
     },
 
-    setAppearance({ minHeight, maxHeight, rootShade: shade }) {
+    setAppearance({
+      minHeight, maxHeight, rootShade: shade,
+      snowWhiteness: white = snowWhiteness.value, viewDistance = ranges.y
+    }) {
       const min = THREE.MathUtils.clamp(minHeight, 0.08, 1.15);
       heights.value.set(min, THREE.MathUtils.clamp(maxHeight, min, 1.15));
       rootShade.value = THREE.MathUtils.clamp(shade, 0, 0.8);
+      snowWhiteness.value = THREE.MathUtils.clamp(white, 0, 1);
+      const distance = THREE.MathUtils.clamp(viewDistance, 20, 70);
+      if (distance !== ranges.y) {
+        ranges.x = Math.max(ranges.w, distance * meadowRange[0] / meadowRange[1]);
+        ranges.y = distance;
+        updateChunkVisibility();
+      }
     },
 
     update(dt) {
       time.value += dt;
-      for (const { patch, rootBounds, distance } of chunks) {
-        patch.visible = rootBounds.distanceToPoint(camera.position) < distance;
-      }
+      updateChunkVisibility();
       const { sheep } = context;
       sources.length = 0;
       for (const dog of getDogs(context)) {

@@ -1,27 +1,46 @@
 import { Vector3 } from 'three';
 import { clamp, lerp } from '../core/math.js';
-import { createPenLayout, createStoneWallLayout } from './enclosure-layout.js';
+import { createLevelPenLayouts, createPenLayout, createStoneWallLayout } from './enclosure-layout.js';
 import { renderPen } from './enclosure-visuals.js';
+import { sheepYieldDistance } from '../entities/sheep-personalities.js';
+
+const GATE_CLEARANCE = 0.00001;
 
 export function createPen(context, config = {}) {
   const bounds = context.terrain?.bounds;
   const layout = createPenLayout(config, bounds, context.sheep?.list.length);
+  return buildPen(context, layout, config.team);
+}
+
+function buildPen(context, layout, team) {
+  const bounds = context.terrain?.bounds;
   const stone = createStoneWallLayout(bounds);
   const gatePosts = layout.posts.filter(post => post.gate).map(({ x, z }) =>
     ({ x1: x, x2: x, z1: z, z2: z, thickness: 0.31 }));
   const barriers = [...layout.segments, ...gatePosts, ...stone.segments];
   const gap = layout.width / 2;
-  if (context.scene && context.terrain) renderPen(context, layout);
+  if (context.scene && context.terrain) renderPen(context, layout, team);
   const [insideX, insideZ] = layout.toWorld(0, 1);
 
   function cutAtGate(from, to) {
     const [x1, z1] = layout.toLocal(from.x, from.z);
     const [x2, z2] = layout.toLocal(to.x, to.z);
     if ((z1 < 0) === (z2 < 0)) return null;
-    return { x: lerp(x1, x2, -z1 / (z2 - z1)), entering: z1 < 0 };
+    const fraction = -z1 / (z2 - z1);
+    return { x: lerp(x1, x2, fraction), entering: z1 < 0, fraction, depth: z2 - z1 };
+  }
+
+  function inGateApproach(x, z) {
+    return z >= -16 && z < 0 && Math.abs(x) <= layout.halfWidth + 0.5;
+  }
+
+  function reachedGate(x, z) {
+    const [side, depth] = layout.toLocal(x, z);
+    return Math.abs(side) <= gap + GATE_CLEARANCE && Math.abs(depth) <= 2 * GATE_CLEARANCE;
   }
 
   return {
+    team,
     layout,
     barriers,
     position: new Vector3(...layout.position),
@@ -37,10 +56,27 @@ export function createPen(context, config = {}) {
       return crossing?.entering === true && Math.abs(crossing.x) < gap;
     },
 
+    wrongEntry(sheep, from, to) {
+      if (!team || team === sheep.team) return null;
+      const crossing = cutAtGate(from, to);
+      if (!crossing?.entering || Math.abs(crossing.x) >= gap) return null;
+      const fraction = Math.max(0, crossing.fraction - GATE_CLEARANCE / crossing.depth);
+      return { fraction, reachedGate };
+    },
+
     routeInside(current, index) {
       const [x] = layout.toLocal(current.x, current.z);
       const lane = clamp(x, -gap * 0.65, gap * 0.65);
       return [layout.toWorld(lane, 3.15), layout.parking(index)];
+    },
+
+    inGateTraffic(position) {
+      const [x, z] = layout.toLocal(position.x, position.z);
+      return z > -8 && z < 3.5 && Math.abs(x) < gap + 2.7;
+    },
+
+    inGateApproach(position) {
+      return inGateApproach(...layout.toLocal(position.x, position.z));
     },
 
     gatePressure(flock, dogs) {
@@ -49,12 +85,14 @@ export function createPen(context, config = {}) {
         ({ dog, dogZ: layout.toLocal(dog.position.x, dog.position.z)[1] }));
       const order = [];
       for (const sheep of flock) {
-        if (sheep.state === 'penned' || pushers.some(({ dog }) => dog.ridingSheep === sheep)) continue;
+        if (sheep.state === 'penned') continue;
         const [x, z] = layout.toLocal(sheep.position.x, sheep.position.z);
         if (z <= -8 || z >= 0 || Math.abs(x) >= gap + 2.7) continue;
         order.push({ sheep, x, z });
-        if (pushers.some(({ dog, dogZ }) => dogZ < z - 0.5 &&
-            (sheep.position.distanceTo(dog.position) <= 8 || sheep.state === 'flee'))) {
+        const holding = sheep.state === 'yield' && !sheep.behavior?.barkPush;
+        const distance = sheepYieldDistance(sheep.personality, holding);
+        if (pushers.some(({ dog, dogZ }) => dog.ridingSheep !== sheep && dogZ < z - 0.5 &&
+            (sheep.position.distanceTo(dog.position) <= distance || sheep.state === 'flee'))) {
           pressed.add(sheep);
         }
       }
@@ -83,7 +121,7 @@ export function createPen(context, config = {}) {
 
     guideDriven(position, velocity) {
       const [x, z] = layout.toLocal(position.x, position.z);
-      if (z < -16 || z >= 0 || Math.abs(x) > layout.halfWidth + 0.5) return;
+      if (!inGateApproach(x, z)) return;
       const [, forward] = layout.toLocal(position.x + velocity.x, position.z + velocity.z);
       if (forward - z <= 0.30) return;
       const lateral = Math.abs(x);
@@ -112,6 +150,39 @@ export function createPen(context, config = {}) {
       const vz = lerp(velocity.z, dz * speed / reach, weight);
       const length = Math.hypot(vx, vz);
       velocity.set(vx * speed / length, velocity.y, vz * speed / length);
+    }
+  };
+}
+
+export function createPens(context, level) {
+  const layouts = createLevelPenLayouts(level, context.terrain?.bounds);
+  const pens = layouts.map(layout => buildPen(context, layout, layout.team));
+  const first = pens[0];
+  if (pens.length === 1) return first;
+  return {
+    ...first,
+    layouts,
+    barriers: [...first.barriers, ...pens.slice(1).flatMap(pen => pen.barriers.filter(barrier => barrier.kind !== 'stone'))],
+    forSheep: sheep => pens.find(pen => pen.team === sheep.team) ?? first,
+    crossed: (to, from) => pens.find(pen => pen.hasCrossed(to, from)),
+    wrongEntry(sheep, from, to) {
+      let closest = null;
+      for (const pen of pens) {
+        const entry = pen.wrongEntry(sheep, from, to);
+        if (entry && (!closest || entry.fraction < closest.fraction)) closest = entry;
+      }
+      return closest;
+    },
+    blocksRoaming: (from, to) => pens.some(pen => pen.blocksRoaming(from, to)),
+    gatePressure(flock, dogs) {
+      const pressed = new Set();
+      const waiting = new Set();
+      for (const pen of pens) {
+        const state = pen.gatePressure(flock.filter(sheep => sheep.team === pen.team), dogs);
+        for (const sheep of state.pressed) pressed.add(sheep);
+        for (const sheep of state.waiting) waiting.add(sheep);
+      }
+      return { pressed, waiting };
     }
   };
 }

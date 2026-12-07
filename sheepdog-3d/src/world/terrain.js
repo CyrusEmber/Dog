@@ -56,14 +56,13 @@ function createSurroundingLandscape(position, segmentsX, segmentsZ, width, depth
   };
 }
 
-export function createTerrain(context) {
+export function createTerrain(context, rng = context.rng.fork()) {
   const { scene, fieldBounds: bounds = FIELD_BOUNDS } = context;
   const width = bounds.maxX - bounds.minX;
   const depth = bounds.maxZ - bounds.minZ;
   const grazing = createGrazingMap(bounds);
   const cover = createMeadowCover(bounds);
-  // fork 隔离：地形消耗的 rng 序列不影响羊群等后续模块
-  const { heights, segmentsX, segmentsZ, getHeightAt } = createTerrainHeights(context.rng.fork(), bounds);
+  const { heights, segmentsX, segmentsZ, getHeightAt } = createTerrainHeights(rng, bounds);
 
   const geo = new THREE.PlaneGeometry(width, depth, segmentsX, segmentsZ);
   geo.rotateX(-Math.PI / 2);
@@ -83,7 +82,7 @@ export function createTerrain(context) {
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-  const material = createWeatherMaterial('grass', { roughness: 0.96, wetSpecular: 0.12 });
+  const material = createWeatherMaterial('grass', { roughness: 0.96, customWetness: true });
   material.vertexColors = true;
   const applyWeather = material.onBeforeCompile;
   material.onBeforeCompile = (shader) => {
@@ -137,7 +136,20 @@ export function createTerrain(context) {
         vec3 groundDetail = mix(turf * mix(0.86, 1.08, flecks), uSoilColor, exposedSoil);
         float grainDetail = 1.0 - smoothstep(0.35, 1.2, footprint);
         vec3 soil = uSoilColor * (1.0 + (flecks - 0.5) * 0.32 * grainDetail);
-        diffuseColor.rgb = mix(mix(turf, groundDetail, grainDetail), soil, smoothstep(0.02, 0.62, covered));
+        float bareSoil = smoothstep(0.02, 0.62, covered);
+        float soilAmount = mix(exposedSoil * grainDetail, 1.0, bareSoil);
+        float pooling = 0.0;
+        if (uWetness > 0.001) {
+          pooling = smoothstep(0.39, 0.71, groundNoise(vMeadowPosition * 1.65))
+            * smoothstep(0.94, 0.996, normalize(vWorldNormal).y) * soilAmount;
+        }
+        float wetFilm = uWetness * (0.07 + 0.18 * soilAmount + pooling * 1.14);
+        diffuseColor.rgb = mix(mix(turf, groundDetail, grainDetail), soil, bareSoil);
+        diffuseColor.rgb *= 1.0 - uWetness * mix(0.24, 0.52, soilAmount);
+      `)
+      .replace('#include <roughnessmap_fragment>', `
+        #include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, mix(0.78, 0.32, pooling), uWetness);
       `)
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a = 1.0 - uMeadowOutlineMask;');
   };

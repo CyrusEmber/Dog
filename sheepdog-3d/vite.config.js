@@ -31,6 +31,7 @@ export default defineConfig(({ mode }) => {
   const editor = mode === 'editor';
   const page = editor ? './editor.html' : './index.html';
   return {
+    define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
     plugins: [inlineModels(), viteSingleFile()],
     build: {
       emptyOutDir: !editor,
