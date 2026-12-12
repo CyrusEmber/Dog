@@ -47,6 +47,7 @@ function createSnowflakeTexture() {
 
 export function createSnowParticles(context, rng) {
 	const { scene, terrain, quality } = context;
+	const groundAt = terrain?.getVisualHeightAt ?? terrain?.getHeightAt;
 	const count = quality.name === 'low' ? 500 : 800;
 	
 	const positions = new Float32Array(count * 3);
@@ -116,7 +117,7 @@ export function createSnowParticles(context, rng) {
 				angles[i] += angVels[i] * dt;
 				
 				const y = positions[i * 3 + 1];
-				const groundY = terrain ? terrain.getHeightAt(positions[i * 3], positions[i * 3 + 2]) : 0;
+				const groundY = groundAt?.(positions[i * 3], positions[i * 3 + 2]) ?? 0;
 				
 				if (y <= groundY || y > 35) {
 					resetSnowflake(i, pos);

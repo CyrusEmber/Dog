@@ -32,6 +32,8 @@ import { createRenderer } from './render/renderer.js';
 import { createWeatherSystem } from './weather/weather.js';
 import { createGrass } from './world/grass.js';
 import { createProps } from './world/props.js';
+import { getBackdropPreset } from './world/backdrop-presets.js';
+import { createBackdrop } from './world/backdrop.js';
 import { createPerfMonitor } from './app/performance.js';
 import { loadLevel, loadPreviewLevel, pastureTrials } from './game/level-loader.js';
 import { runTestsAndLog } from './test/deterministic.js';
@@ -83,6 +85,7 @@ const time   = { t: 0, dt: 0, frame: 0, real: 0 };
 
 const fieldBounds = getFieldBounds(levelData);
 const context = { THREE, scene, camera, params, rng, events, time, fieldBounds, network, quality: chooseQuality(params.q) };
+context.backdropPreset = getBackdropPreset(levelData.backdrop);
 context.objective = levelData.objective;
 context.nextLevel = network ? undefined : nextCampaignLevel(params.level);
 if (localCoop || network || levelData.party) context.party = createPartyRound(context, levelData);
@@ -159,6 +162,7 @@ return (async () => {
 
   await initializeSystem('pen',         () => createPens(context, levelData), !!network);
   await initializeSystem('props',       () => createProps(context, levelData, random.props), !!network);
+  if (context.backdropPreset) await initializeSystem('backdrop', () => createBackdrop(context));
   if (levelData.party) await initializeSystem('partyTerrain', () => createPartyTerrain(context, levelData), !!network);
   if (network) {
     const [x, z] = levelData.dogStart;

@@ -25,7 +25,7 @@ const stones = [
 ].map(points => bevelBlock(points, 0.07, 0.15));
 const stoneColors = [0x97968a, 0xaaa99c, 0xb6b3a7, 0x939895, 0xa6aa9d, 0x9c938a];
 
-function colorGeometry(geometry, tint) {
+export function colorGeometry(geometry, tint) {
   const color = new THREE.Color(tint);
   const colors = new Float32Array(geometry.attributes.position.count * 3);
   for (let i = 0; i < colors.length; i += 3) color.toArray(colors, i);

@@ -1,3 +1,4 @@
+import { getBackdropPreset } from '../world/backdrop-presets.js';
 import { defaultObstacleProps, PROP_TYPES } from '../world/prop-layout.js';
 import { DEFAULT_PEN } from '../world/enclosure-layout.js';
 import { recommendedGateWidth } from '../world/sheep-size.js';
@@ -41,6 +42,7 @@ function largeSheepPasture() {
   const level = openPasture(1.75, 2);
   return {
     ...level,
+    backdrop: 'hay-farm',
     sheep: [5.2, 8.8, 12.4, 16].flatMap(z => [14.2, 18, 21.8].map(x => ({
       pos: [x, z], personality: 'normal'
     }))),
@@ -136,6 +138,9 @@ function shapeList(value, valid, label) {
 export function parseLevel(json) {
   const data = JSON.parse(json);
   if (!data || Array.isArray(data) || typeof data !== 'object') throw new Error('关卡应为 JSON 对象');
+  if (data.backdrop !== undefined && !getBackdropPreset(data.backdrop)) {
+    throw new Error('远景预设无效');
+  }
   for (const [key, [min, max]] of Object.entries(SIZE_BOUNDS)) {
     const value = data[key];
     if (value !== undefined && (!Number.isFinite(value) || value < min || value > max)) {

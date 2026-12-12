@@ -1,6 +1,7 @@
 import { createEditor } from '/src/editor.js';
 import { SHEEP_PERSONALITY_LABELS } from '/src/entities/sheep-personalities.js';
 import { getLevelTitle, isPreset, parseLevel } from '/src/game/level-loader.js';
+import { BACKDROP_PRESETS } from '/src/world/backdrop-presets.js';
 import { PROP_PRESETS } from '/src/world/prop-layout.js';
 import { DEFAULT_VARIATION } from '/src/world/sheep-size.js';
 
@@ -16,6 +17,7 @@ const sheepPersonality = byId('sheep-personality');
 const sheepTeam = byId('sheep-team');
 const sheepSelection = byId('sheep-selection');
 const editSheepPersonality = byId('edit-sheep-personality');
+const backdrop = byId('backdrop');
 const sizeInputs = { fieldScale: byId('field-scale'), sheepScale: byId('sheep-scale'), sizeVariation: byId('size-variation') };
 const scalePresets = document.querySelectorAll('[data-field-scale]');
 const teamLabels = { red: '红队', blue: '蓝队' };
@@ -39,8 +41,9 @@ function updatePresets() {
   return names;
 }
 
-function syncSizes() {
+function syncSettings() {
   if (!editor) return;
+  backdrop.value = editor.getBackdrop() ?? '';
   const view = editor.getSizeView();
   for (const [key, input] of Object.entries(sizeInputs)) input.value = Number((view[key] * 100).toFixed(10));
   for (const button of scalePresets) button.setAttribute('aria-pressed', String(Number(button.dataset.fieldScale) === view.fieldScale));
@@ -153,10 +156,11 @@ function syncSelection() {
 }
 
 sheepPersonality.replaceChildren(...personalityOptions());
+backdrop.append(...Object.entries(BACKDROP_PRESETS).map(([id, { label }]) => new Option(label, id)));
 editor = createEditor(byId('editor-canvas'), byId('json-out'), () => {
   syncSelection();
   syncSheep();
-  syncSizes();
+  syncSettings();
 });
 window.editor = editor;
 syncSheep();
@@ -201,10 +205,11 @@ byId('edit-copy').onclick = () => editor.editProps(props => props.duplicate());
 byId('edit-delete').onclick = () => editor.editProps(props => props.remove());
 byId('edit-split').onclick = () => editor.editProps(props => props.split());
 byId('brush-radius').oninput = event => editor.setBrushRadius(event.target.valueAsNumber);
+backdrop.onchange = () => editor.setBackdrop(backdrop.value || undefined);
 for (const [key, input] of Object.entries(sizeInputs)) {
   input.onchange = () => {
     editor.setSizeProp(key, input.valueAsNumber / 100);
-    syncSizes();
+    syncSettings();
   };
 }
 for (const button of scalePresets) button.onclick = () => editor.setSizeProp('fieldScale', Number(button.dataset.fieldScale));
@@ -214,12 +219,12 @@ for (const team of [undefined, 'red', 'blue']) {
   const input = byId(team ? 'pen-width-' + team : 'pen-width');
   input.onchange = () => {
     editor.setPenProp('width', input.valueAsNumber, team);
-    syncSizes();
+    syncSettings();
   };
 }
 byId('pen-rotation').onchange = event => {
   editor.setPenProp('rotation', event.target.valueAsNumber);
-  syncSizes();
+  syncSettings();
 };
 byId('clear-sheep').onclick = () => run(editor.clear, '已清空羊群');
 byId('clear-props').onclick = () => run(editor.clearProps, '已清空可编辑道具');
@@ -258,5 +263,5 @@ if (levelNames.includes(requestedLevel)) {
   presets.value = requestedLevel;
   run(loadSelectedLevel, '已载入关卡');
 } else {
-  syncSizes();
+  syncSettings();
 }

@@ -5,8 +5,26 @@ import { createGrazingMap, sampleMeadowColor } from './meadow.js';
 import { createMeadowCover } from './meadow-cover.js';
 import { FIELD_BOUNDS, FIELD_WIDTH } from './field.js';
 import { createTerrainHeights } from './terrain-heights.js';
+import { SHELF_START, SHELF_END } from './backdrop-presets.js';
 
-function createSurroundingLandscape(position, segmentsX, segmentsZ, width, depth, material) {
+function landscapeBands(preset) {
+  if (!preset) return [0, 12, 36, 95, 210, 420, 800].map(distance => ({ distance, height: -1.6 }));
+  const bands = [0, SHELF_START, SHELF_END].map(distance => ({ distance, height: preset.shelfHeight }));
+  for (const ridge of preset.ridges) {
+    const color = new THREE.Color(ridge.color);
+    const radius = ridge.distance * 0.16;
+    for (const side of [-1, 0, 1]) {
+      bands.push({
+        distance: ridge.distance + side * radius, color,
+        height: ridge.height - Math.abs(side) * radius * 0.19, relief: ridge.relief, phase: ridge.distance
+      });
+    }
+    bands.push({ distance: ridge.distance + 2 * radius, color, height: 0 });
+  }
+  return bands;
+}
+
+function createSurroundingLandscape(position, segmentsX, segmentsZ, width, depth, material, preset) {
   const cols = segmentsX + 1;
   const edge = [];
   for (let col = 0; col < segmentsX; col++) edge.push(col);
@@ -18,17 +36,22 @@ function createSurroundingLandscape(position, segmentsX, segmentsZ, width, depth
   const colors = [];
   const indices = [];
   const color = new THREE.Color();
-  const bands = [0, 12, 36, 95, 210, 420, 800];
+  const bands = landscapeBands(preset);
   const centerX = position.getX(0) + width / 2;
   const centerZ = position.getZ(0) + depth / 2;
-  for (const [band, distance] of bands.entries()) {
+  for (const [band, { distance, height, color: tint, relief, phase }] of bands.entries()) {
     for (const [i, vertex] of edge.entries()) {
       const x = position.getX(vertex) + (position.getX(vertex) - centerX) * 2 * distance / width;
       const z = position.getZ(vertex) + (position.getZ(vertex) - centerZ) * 2 * distance / depth;
-      const y = band === 0 ? position.getY(vertex) : -1.6;
+      let y = band === 0 ? position.getY(vertex) : height;
+      if (relief) {
+        // Use the same angle for the crest and both shoulders, including the corner seams.
+        const a = Math.atan2(position.getZ(vertex) - centerZ, position.getX(vertex) - centerX);
+        y += relief * (0.56 * Math.sin(6 * a + phase) + 0.32 * Math.sin(11 * a - phase) + 0.12 * Math.cos(19 * a));
+      }
       vertices.push(x, y, z);
-      const tint = sampleMeadowColor(x, z, color);
-      colors.push(tint.r, tint.g, tint.b);
+      const surface = tint ?? sampleMeadowColor(x, z, color);
+      colors.push(surface.r, surface.g, surface.b);
       if (band === 0) continue;
       const next = (i + 1) % edge.length;
       const inner = (band - 1) * edge.length;
@@ -157,10 +180,22 @@ export function createTerrain(context, rng = context.rng.fork()) {
   const mesh = new THREE.Mesh(geo, material);
   mesh.receiveShadow = true;
   scene.add(mesh);
-  const landscape = width > FIELD_WIDTH
-    ? createSurroundingLandscape(pos, segmentsX, segmentsZ, width, depth, material)
+  const preset = context.backdropPreset;
+  const landscape = preset || width > FIELD_WIDTH
+    ? createSurroundingLandscape(pos, segmentsX, segmentsZ, width, depth, material, preset)
     : null;
   if (landscape) scene.add(landscape.mesh);
+
+  // Camera and weather can cross the wall. Follow the slope and terrace without
+  // changing the ground sampled by players, physics or the editor.
+  function getVisualHeightAt(x, z) {
+    const distance = Math.max(x - bounds.maxX, bounds.minX - x, z - bounds.maxZ, bounds.minZ - z);
+    if (distance <= 0 || !preset) return getHeightAt(x, z);
+    if (distance >= SHELF_START) return preset.shelfHeight;
+    const edgeX = x * width / (width + 2 * distance);
+    const edgeZ = z * depth / (depth + 2 * distance);
+    return THREE.MathUtils.lerp(getHeightAt(edgeX, edgeZ), preset.shelfHeight, distance / SHELF_START);
+  }
 
   return {
     mesh,
@@ -170,6 +205,7 @@ export function createTerrain(context, rng = context.rng.fork()) {
     grazing,
     cover,
     getHeightAt,
+    getVisualHeightAt,
     rebuild(heightData) {
       for (let i = 0; i < pos.count; i++) {
         heights[i] = heightData[i];

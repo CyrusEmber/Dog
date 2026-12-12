@@ -70,6 +70,11 @@ export function createDogCamera(context) {
   const overviewDirection = largeField
     ? new THREE.Vector3(14 * Math.sin(yaw), 13, 14 * Math.cos(yaw)).normalize()
     : OVERVIEW_DIR;
+  // Keep the landmark in the opening shot without changing aim or the follow camera.
+  if (largeField && context.backdropPreset?.overviewPitch != null) {
+    const angle = THREE.MathUtils.degToRad(context.backdropPreset.overviewPitch);
+    overviewDirection.set(Math.sin(yaw), Math.tan(angle), Math.cos(yaw)).normalize();
+  }
   const startPitch = partner ? 0.72 : ARM.pitch;
   let pitch = startPitch;
   let dist = ARM.dist;
@@ -105,7 +110,8 @@ export function createDogCamera(context) {
   }
 
   function groundAt(x, z) {
-    return context.terrain ? context.terrain.getHeightAt(x, z) : 0;
+    const { terrain } = context;
+    return terrain?.getVisualHeightAt?.(x, z) ?? terrain?.getHeightAt(x, z) ?? 0;
   }
 
   // 沿 pivot→期望位置步进，遇到地形就收近

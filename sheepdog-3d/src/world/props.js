@@ -43,8 +43,9 @@ export function createProps(context, level = {}, rng = context.rng.fork()) {
   }
   terrain.cover.paint(level.bareGround ?? []);
 
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * Math.PI * 2 + rng.range(-0.15, 0.15);
+  const hillCount = context.backdropPreset ? 0 : 9;
+  for (let i = 0; i < hillCount; i++) {
+    const a = (i / hillCount) * Math.PI * 2 + rng.range(-0.15, 0.15);
     const d = rng.range(72, 90);
     const r = rng.range(20, 32);
     const dx = Math.cos(a);

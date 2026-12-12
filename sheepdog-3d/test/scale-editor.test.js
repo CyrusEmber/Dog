@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createEditor } from '../src/editor.js';
-import { getLevel, loadPreviewLevel, parseLevel } from '../src/game/level-loader.js';
+import { getLevel, importLevelFile, loadPreviewLevel, parseLevel } from '../src/game/level-loader.js';
 import { createLevelPenLayouts, keepSpawnInsideStoneWall } from '../src/world/enclosure-layout.js';
 import { getFieldBounds } from '../src/world/field.js';
 import { createLevelRandom } from '../src/world/level-random.js';
@@ -111,6 +111,45 @@ test('custom scales, shrinking warnings and world coordinates survive exports, s
   assert.deepEqual(editor.getLevelData(), parseLevel(JSON.stringify({ ...level, fieldScale: 1.27 })));
   assert.equal(editor.getSizeView().sheepScale, 1);
   assert.equal(editor.getSizeView().sizeVariation, 0.08);
+});
+
+test('the C pasture enables the backdrop and the editor preserves it through exports, saves and previews', t => {
+  const { editor, output } = setup(t);
+  assert.equal(editor.getBackdrop(), undefined);
+  for (const name of ['default', 'pasture-b', 'pasture-test-2']) {
+    assert.equal(Object.hasOwn(getLevel(name), 'backdrop'), false);
+  }
+  editor.loadFrom('pasture-c');
+  assert.equal(editor.getBackdrop(), 'hay-farm');
+  assert.equal(JSON.parse(output.value).backdrop, 'hay-farm');
+
+  editor.importFromJson('{"seed":89}');
+  const legacy = editor.getLevelData();
+  editor.setBackdrop('hay-farm');
+  const decorated = { ...legacy, backdrop: 'hay-farm' };
+  assert.deepEqual(JSON.parse(output.value), decorated);
+  editor.saveAs('custom-backdrop-editor-regression');
+  editor.preview();
+  assert.deepEqual(loadPreviewLevel(), decorated);
+  editor.setBackdrop(undefined);
+  assert.deepEqual(JSON.parse(output.value), legacy);
+  editor.preview();
+  assert.deepEqual(loadPreviewLevel(), legacy);
+  editor.loadFrom('custom-backdrop-editor-regression');
+  assert.deepEqual(editor.getLevelData(), decorated);
+  editor.importFromJson(output.value);
+  assert.equal(editor.getBackdrop(), 'hay-farm');
+});
+
+test('both level import paths reject unregistered backdrop values', t => {
+  const { editor } = setup(t);
+  const original = editor.getLevelData();
+  for (const backdrop of ['', 'unknown', 'constructor', '__proto__', null, ['hay-farm']]) {
+    const json = JSON.stringify({ backdrop });
+    assert.throws(() => editor.importFromJson(json), /远景预设无效/);
+    assert.throws(() => importLevelFile('bad-backdrop.json', json), /远景预设无效/);
+  }
+  assert.deepEqual(editor.getLevelData(), original);
 });
 
 test('shrinking warns about a rock crossing the wall even when its centre stays inside', t => {

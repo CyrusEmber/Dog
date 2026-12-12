@@ -2,6 +2,8 @@ import * as THREE from 'three';
 
 export function createRainParticles(context, rng) {
 	const { scene, terrain, quality } = context;
+	const groundAt = terrain?.getVisualHeightAt ?? terrain?.getHeightAt;
+	const splashCeiling = Math.max(0, context.backdropPreset?.shelfHeight ?? 0);
 	const count = quality.name === 'low' ? 1200 : 2000;
 	
 	// 雨线几何（线段）
@@ -94,17 +96,17 @@ export function createRainParticles(context, rng) {
 			// 更新雨线
 			for (let i = 0; i < count; i++) {
 				const y0 = linePositions[i * 6 + 1];
-				const y1 = linePositions[i * 6 + 4];
 				const vel = lineVelocities[i];
+				const y1 = linePositions[i * 6 + 4] + vel * dt;
 				
 				linePositions[i * 6 + 1] = y0 + vel * dt;
-				linePositions[i * 6 + 4] = y1 + vel * dt;
+				linePositions[i * 6 + 4] = y1;
 				
 				// 落地检测
-				if (y1 < 0) {
+				if (y1 <= splashCeiling) {
 					const x = linePositions[i * 6];
 					const z = linePositions[i * 6 + 2];
-					const groundY = terrain ? terrain.getHeightAt(x, z) : 0;
+					const groundY = groundAt?.(x, z) ?? 0;
 					
 					if (y1 <= groundY) {
 						createSplash(x, groundY, z);

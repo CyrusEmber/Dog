@@ -7,6 +7,7 @@ import { createSheepManager } from '../src/entities/sheep.js';
 import { createGameFlow } from '../src/game/flow.js';
 import { createSimulationStep } from '../src/game/simulation.js';
 import { FIELD_BOUNDS } from '../src/world/field.js';
+import { getBackdropPreset } from '../src/world/backdrop-presets.js';
 import { createGrazingMap } from '../src/world/meadow.js';
 import { createMeadowCover } from '../src/world/meadow-cover.js';
 import { createPen, createPens } from '../src/world/pen.js';
@@ -36,6 +37,7 @@ export function createGame(spawnList, {
     scene: new Scene(),
     renderer: { capabilities: { getMaxAnisotropy: () => 1 } },
     params: {},
+    backdropPreset: getBackdropPreset(level?.backdrop),
     fieldBounds,
     rng: createRandom(seed),
     events: createEventBus(),

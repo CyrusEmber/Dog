@@ -2,6 +2,7 @@ import { getLevelNames, getLevel, parseLevel, saveLevel, savePreviewLevel, SIZE_
 import { clamp } from './core/math.js';
 import { createPropEditor, snapped } from './editor-props.js';
 import { normalizeSheepPersonality, SHEEP_PERSONALITY_LABELS } from './entities/sheep-personalities.js';
+import { getBackdropPreset } from './world/backdrop-presets.js';
 import { getFieldBounds, WALL_INSET, WALL_THICKNESS } from './world/field.js';
 import { clampGateWidth, createLevelPenLayouts, createStoneWallLayout, keepSpawnInsideStoneWall } from './world/enclosure-layout.js';
 import { createLevelRandom, resolveLevelSeed } from './world/level-random.js';
@@ -408,6 +409,14 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     setPropYaw(degrees) { if (Number.isFinite(degrees)) { yaw = (degrees % 360) * Math.PI / 180; draw(); } },
     getPropView() { return mode === 'select' ? props.view() : null; },
     editProps(edit) { edit(props); redraw(); },
+    getBackdrop() { return level.backdrop; },
+    setBackdrop(value) {
+      if (value === level.backdrop) return;
+      if (value === undefined) delete level.backdrop;
+      else if (getBackdropPreset(value)) level.backdrop = value;
+      else throw new Error('远景预设无效');
+      redraw();
+    },
     getSizeView: sizeView,
     setSizeProp(key, value) {
       if (!Object.hasOwn(SIZE_BOUNDS, key) || !Number.isFinite(value)) return;
