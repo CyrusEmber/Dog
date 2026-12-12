@@ -88,7 +88,7 @@ test('custom scales, shrinking warnings and world coordinates survive exports, s
   assert.equal(editor.getSizeView().clippedSheep, 0);
   assert.equal(editor.getSizeView().clippedProps, 0);
   editor.setSizeProp('fieldScale', 1.27);
-  editor.setSizeProp('sheepScale', 1.21);
+  editor.setSizeProp('sheepScale', 1.75);
   editor.setSizeProp('sizeVariation', 0.12);
   const view = editor.getSizeView();
   assert.equal(view.clippedSheep, 2);
@@ -99,7 +99,7 @@ test('custom scales, shrinking warnings and world coordinates survive exports, s
   assert.equal(view.crowded, true);
   assert.notEqual(canvas.height, oldCanvasHeight);
 
-  const expected = parseLevel(JSON.stringify({ ...level, fieldScale: 1.27, sheepScale: 1.21, sizeVariation: 0.12 }));
+  const expected = parseLevel(JSON.stringify({ ...level, fieldScale: 1.27, sheepScale: 1.75, sizeVariation: 0.12 }));
   assert.deepEqual(editor.getLevelData(), expected);
   assert.deepEqual(parseLevel(output.value), expected);
   editor.saveAs('custom-scale-editor-regression');

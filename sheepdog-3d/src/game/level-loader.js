@@ -1,5 +1,6 @@
 import { defaultObstacleProps, PROP_TYPES } from '../world/prop-layout.js';
 import { DEFAULT_PEN } from '../world/enclosure-layout.js';
+import { recommendedGateWidth } from '../world/sheep-size.js';
 import { CAMPAIGN } from './campaign.js';
 
 const PASTURE_TEST_2 = 'pasture-test-2';
@@ -22,7 +23,6 @@ const DEFAULT_LEVEL = {
   props: defaultObstacleProps()
 };
 
-// Compare scale with the same starting formation, route and random streams.
 function openPasture(sheepScale, fieldScale) {
   return {
     sheepScale, fieldScale,
@@ -37,6 +37,23 @@ function openPasture(sheepScale, fieldScale) {
   };
 }
 
+function largeSheepPasture() {
+  const level = openPasture(1.75, 2);
+  return {
+    ...level,
+    sheep: [5.2, 8.8, 12.4, 16].flatMap(z => [14.2, 18, 21.8].map(x => ({
+      pos: [x, z], personality: 'normal'
+    }))),
+    dogStart: [17.5, 28],
+    pen: { ...level.pen, pos: [24, 0, -9], width: Math.max(6, recommendedGateWidth(level)) },
+    props: level.props.map(prop => {
+      if (prop.type === 'tree') return prop;
+      const [x, z] = prop.pos;
+      return { ...prop, pos: [x + (prop.type === 'hay' ? 8 : -5), z] };
+    })
+  };
+}
+
 const MIXED_PERSONALITIES = [
   'normal', 'timid', 'foodie',
   'foodie', 'normal', 'normal',
@@ -47,7 +64,7 @@ const MIXED_PERSONALITIES = [
 const LEVELS = {
   default: DEFAULT_LEVEL,
   'pasture-b': openPasture(1.15, 1.5),
-  'pasture-c': openPasture(1.25, 2),
+  'pasture-c': largeSheepPasture(),
 
   test: {
     sheep: [
@@ -99,7 +116,7 @@ const STORAGE_PREFIX = 'sheepdog.level.';
 const PREVIEW_KEY = 'sheepdog.editor-preview';
 const memory = new Map();
 
-export const SIZE_BOUNDS = { fieldScale: [1, 3], sheepScale: [0.8, 1.3], sizeVariation: [0, 0.15] };
+export const SIZE_BOUNDS = { fieldScale: [1, 3], sheepScale: [0.8, 1.75], sizeVariation: [0, 0.15] };
 const SIZE_LABELS = { fieldScale: '草场缩放倍率', sheepScale: '羊体型倍率', sizeVariation: '羊个体差异' };
 
 export const pastureTrials = ['default', 'pasture-b', 'pasture-c'].map(name => {

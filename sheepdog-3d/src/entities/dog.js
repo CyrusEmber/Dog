@@ -6,6 +6,7 @@ import { registerMaterial } from '../weather/weather.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { createFootstep, updateFootstep } from './footstep.js';
 import { DEFAULT_VARIATION } from '../world/sheep-size.js';
+import { BARK_COOLDOWN, BARK_INTERVAL, BARK_MAX_STAGE } from './bark.js';
 import {
   deflectDogFromSheep, dogObstacleCeiling, dogObstacleSupport, findAimedSheepBack, findSheepBack, isAboveSheepBack, keepRiderClearOfBarrier,
   moveDogNearSheep, overlapsSheepBody,
@@ -24,8 +25,7 @@ const MOVE = {
   coyote: 0.12,
   jumpBuffer: 0.13,
   turnRate: 12,
-  stride: { walk: 1.12, sprint: 1.28 },
-  barkCooldown: 2
+  stride: { walk: 1.12, sprint: 1.28 }
 };
 
 const JUMP_SPEED = Math.sqrt(2 * MOVE.gravity * MOVE.jumpApex);
@@ -66,6 +66,7 @@ function readIntent(context) {
     sprint: input.sprint,
     jump: input.pressed('jump'),
     bark: input.down('bark'),
+    barkPressed: input.pressed('bark'),
     camYaw: dogCamera ? dogCamera.yaw : 0,
     camPitch: dogCamera ? dogCamera.pitch : 0
   };
@@ -210,6 +211,8 @@ export function createDogFromModel(context, model) {
   let coyoteLeft = 0;
   let bufferLeft = 0;
   let barkLeft = 0;
+  let beatLeft = 0;
+  let barkStage = -1;
   let barkPulse = 0;
   let phase = 0;
   let airBlend = 0;
@@ -298,6 +301,8 @@ export function createDogFromModel(context, model) {
     coyoteLeft = 0;
     bufferLeft = 0;
     barkLeft = 0;
+    beatLeft = 0;
+    barkStage = -1;
     barkPulse = 0;
     phase = 0;
     airBlend = 0;
@@ -696,12 +701,20 @@ export function createDogFromModel(context, model) {
         }
       }
 
-      // 吠叫
-      barkLeft -= dt;
-      if (intent.bark && barkLeft <= 0) {
-        barkLeft = MOVE.barkCooldown;
-        barkPulse = 1;
-        events.emit('dog:bark', { pos: p.clone(), ridingSheepId: ridingSheep?.id, dogId: dog.id });
+      // A new press ends the old call even if release and press fell between frames.
+      barkLeft = Math.max(0, barkLeft - dt);
+      if (!intent.bark || intent.barkPressed) barkStage = -1;
+      if (barkStage >= 0) beatLeft -= dt;
+      const delay = barkStage < 0 ? barkLeft : beatLeft;
+      if ((intent.bark || intent.barkPressed) && delay <= 1e-8) {
+        // Carry beat overshoot forward, but always time cooldown from actual playback.
+        beatLeft = BARK_INTERVAL + Math.min(0, delay);
+        barkLeft = BARK_COOLDOWN;
+        barkStage = Math.min(BARK_MAX_STAGE, barkStage + 1);
+        dog.barkPose(barkStage);
+        events.emit('dog:bark', {
+          pos: p.clone(), ridingSheepId: ridingSheep?.id, dogId: dog.id, stage: barkStage
+        });
       }
 
       animate(dt, intent, wasOnGround, moving, sprinting, targetYaw, support);
@@ -724,7 +737,7 @@ export function createDogFromModel(context, model) {
         : { height: ground, prop: null };
       animate(dt, frame, wasOnGround, velocity.lengthSq() > 0.01, dog.sprinting, yaw, support);
     },
-    barkPose() { barkPulse = 1; },
+    barkPose(stage = 1) { barkPulse = 0.7 + 0.6 * stage / BARK_MAX_STAGE; },
     setCoatColor(color) {
       group.traverse(node => {
         if (node.isMesh && node.material?.name === 'player-coat') node.material.color.set(color);
@@ -745,7 +758,8 @@ export function createDogFromModel(context, model) {
     get rotation() { return group.rotation; },
     get yaw() { return yaw; },
     get speed() { return planarSpeed; },
-    get barkCooldownRemaining() { return Math.max(0, barkLeft); },
+    get barkStage() { return barkStage; },
+    get barkCooldownRemaining() { return barkLeft; },
     get onGround() { return onGround && !ridingSheep; }
   };
   return dog;

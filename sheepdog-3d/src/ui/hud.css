@@ -119,16 +119,29 @@
   padding: 0 12px 0 7px;
   font-size: 19px;
 }
-#hud-cooldown {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: var(--hud-key-size);
-  padding: 0 9px;
-  color: var(--hud-secondary);
-  font-size: 14px;
+#game-hud .hud-bark-info {
+  display: grid;
+  gap: 4px;
+  min-width: 52px;
+  font-size: 17px;
 }
-#hud-cooldown-time { color: var(--hud-text); font-size: 20px; }
+#hud-bark-hint, #hud-cooldown {
+  color: var(--hud-secondary);
+  font-size: 12px;
+}
+#hud-bark-meter {
+  width: 25px;
+  height: 23px;
+  background: linear-gradient(to right, #ffcf62 var(--power, 0%), #647069 var(--power, 0%));
+  clip-path: polygon(0 100%, 0 70%, 16% 70%, 16% 100%, 28% 100%, 28% 48%, 44% 48%,
+    44% 100%, 56% 100%, 56% 25%, 72% 25%, 72% 100%, 84% 100%, 84% 0, 100% 0, 100% 100%);
+}
+#game-hud #hud-bark.calling kbd {
+  color: #332318;
+  background: #ffcf62;
+  border-color: #ffe5a7;
+}
+#hud-bark.calling #hud-bark-hint { color: #ffda83; }
 
 #game-hud .hud-coop-help,
 #game-hud .hud-coop-waiting {
@@ -201,8 +214,9 @@
   #game-hud kbd { font-size: 15px; }
   #game-hud .hud-move-label { padding: 0 6px; font-size: 14px; }
   #game-hud .hud-action { height: 34px; padding: 0 6px; gap: 5px; font-size: 14px; }
-  #hud-cooldown { padding: 0 6px; gap: 3px; font-size: 12px; }
-  #hud-cooldown-time { font-size: 16px; }
+  #game-hud .hud-bark-info { min-width: 44px; font-size: 14px; gap: 2px; }
+  #hud-bark-hint, #hud-cooldown { font-size: 11px; }
+  #hud-bark-meter { width: 19px; height: 17px; }
   #game-hud .hud-coop-help { bottom: calc(var(--hud-bottom) + 68px); }
 }
 

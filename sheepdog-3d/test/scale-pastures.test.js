@@ -8,8 +8,11 @@ import { worldHash } from '../src/net/interpolation.js';
 import { createLevelPenLayouts } from '../src/world/enclosure-layout.js';
 import { getFieldBounds, WALL_INSET, WALL_THICKNESS } from '../src/world/field.js';
 import { createLevelRandom, resolveLevelSeed } from '../src/world/level-random.js';
+import { getPropPreviewFootprint } from '../src/world/prop-layout.js';
 import { createProps } from '../src/world/props.js';
-import { GATE_POST_WIDTH, sampleSheepScale, sheepContactBody, sheepSpawnRadius } from '../src/world/sheep-size.js';
+import {
+  GATE_POST_WIDTH, recommendedGateWidth, sampleSheepScale, sheepContactBody, sheepSpawnRadius
+} from '../src/world/sheep-size.js';
 import { createGame, installDocument, removeDocument, tick } from './game-harness.js';
 
 before(installDocument);
@@ -33,12 +36,24 @@ test('pasture trials are selectable, reproducible, and preserve original seed st
   const baseline = start(getLevel('default'));
   const expanded = getLevel('pasture-b');
   const largest = getLevel('pasture-c');
-  assert.deepEqual(expanded.sheep, largest.sheep);
-  assert.deepEqual(expanded.dogStart, largest.dogStart);
-  assert.deepEqual(expanded.pen, largest.pen);
+  const dogDistance = level => level.sheep.map(({ pos: [x, z] }) =>
+    Math.hypot(x - level.dogStart[0], z - level.dogStart[1]));
+  assert.ok(Math.abs(Math.min(...dogDistance(expanded)) - Math.min(...dogDistance(largest))) < 1);
+  assert.ok(Math.max(...dogDistance(largest)) < 24);
+  assert.equal(largest.pen.pos[2], expanded.pen.pos[2]);
+  assert.ok(Math.abs(largest.pen.pos[0] - expanded.pen.pos[0]) <= 3);
+  assert.equal(largest.pen.rotation, expanded.pen.rotation);
+  assert.ok(largest.pen.width >= recommendedGateWidth(largest));
+  assert.ok(largest.sheep.every(({ personality }) => personality === 'normal'));
+  const spawnRadius = sheepSpawnRadius(largest);
+  for (const prop of largest.props) {
+    const [x, z] = prop.pos;
+    const propRadius = Math.max(...getPropPreviewFootprint(prop).map(([px, pz]) => Math.hypot(px - x, pz - z)));
+    assert.ok(largest.sheep.every(({ pos: [sx, sz] }) => Math.hypot(sx - x, sz - z) > propRadius + spawnRadius));
+  }
   for (const [index, name] of trials.entries()) {
     const level = getLevel(name);
-    const scale = [1, 1.15, 1.25][index];
+    const scale = [1, 1.15, 1.75][index];
     const span = [1, 1.5, 2][index];
     const game = index ? start(level) : baseline;
     const { minX, maxX, minZ, maxZ } = game.terrain.bounds;
@@ -74,7 +89,7 @@ test('pasture trials are selectable, reproducible, and preserve original seed st
 });
 
 test('invalid sizes are rejected and uniform sheep keep the same online world only for matching sizes', () => {
-  for (const sheepScale of [0.79, 1.31, '1', null]) {
+  for (const sheepScale of [0.79, 1.76, '1', null]) {
     assert.throws(() => parseLevel(JSON.stringify({ sheepScale })), /羊体型/);
   }
   for (const sizeVariation of [-0.01, 0.16, '0', null]) {
@@ -94,19 +109,21 @@ test('invalid sizes are rejected and uniform sheep keep the same online world on
   assert.notEqual(worldHash(guest), hash);
 });
 
-test('50 maximum-size sheep have distinct parking and clearance between the rotated gate posts', () => {
-  const level = { sheepScale: 1.3, sizeVariation: 0.15, sheep: Array(50),
-    pen: { pos: [45, 0, 26], rotation: 37, width: 1.8 } };
-  const bounds = getFieldBounds(level);
-  const [layout] = createLevelPenLayouts(level, bounds);
-  const body = sheepContactBody(1.3 * 1.15, 1.06);
-  assert.ok(layout.width - GATE_POST_WIDTH > body.side * 2);
-  const slots = Array.from({ length: 50 }, (_, i) => layout.parking(i));
-  for (const [i, [x, z]] of slots.entries()) {
-    assert.ok(Math.abs(x) < bounds.maxX - WALL_INSET && Math.abs(z) < bounds.maxZ - WALL_INSET);
-    for (const [sx, sz] of slots.slice(0, i)) assert.ok(Math.hypot(x - sx, z - sz) > 2 * body.front);
-  }
-});
+for (const sheepScale of [1.3, 1.75]) {
+  test(`50 sheep at scale ${sheepScale} with maximum variation have distinct parking and gate clearance`, () => {
+    const level = { sheepScale, sizeVariation: 0.15, sheep: Array(50),
+      pen: { pos: [45, 0, 26], rotation: 37, width: 1.8 } };
+    const bounds = getFieldBounds(level);
+    const [layout] = createLevelPenLayouts(level, bounds);
+    const body = sheepContactBody(sheepScale * 1.15, 1.06);
+    assert.ok(layout.width - GATE_POST_WIDTH > body.side * 2);
+    const slots = Array.from({ length: 50 }, (_, i) => layout.parking(i));
+    for (const [i, [x, z]] of slots.entries()) {
+      assert.ok(Math.abs(x) < bounds.maxX - WALL_INSET && Math.abs(z) < bounds.maxZ - WALL_INSET);
+      for (const [sx, sz] of slots.slice(0, i)) assert.ok(Math.hypot(x - sx, z - sz) > 2 * body.front);
+    }
+  });
+}
 
 function driveLine(game, dt) {
   for (const sheep of game.sheep.list) sheep.model.rotation.y = 0;
@@ -137,6 +154,13 @@ test('an enlarged sheep can clear the outer end of a wing before turning into th
   driveLine(createGame(level.sheep, {
     fieldBounds: getFieldBounds(level), dogStart: level.dogStart, level, seed: 12345
   }), 1 / 60);
+});
+
+test('the largest custom flock can pass through the automatically widened minimum gate', () => {
+  const game = start({ fieldScale: 2, sheepScale: 1.75, sizeVariation: 0.15, props: [],
+    sheep: Array.from({ length: 12 }, (_, i) => ({ pos: [0, -0.25 - i * 3.8] })),
+    dogStart: [0, -48.85], pen: { pos: [0, 0, 0], rotation: 0, width: 1.8 } });
+  driveLine(game, 0.05);
 });
 
 for (const name of trials) {

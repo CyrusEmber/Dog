@@ -8,6 +8,8 @@ import { createTerrain } from './world/terrain.js';
 import { getFieldBounds } from './world/field.js';
 import { sheepSpawnRadius } from './world/sheep-size.js';
 import { createDog } from './entities/dog.js';
+import { createBarkAudio } from './entities/bark-audio.js';
+import barkUrl from './assets/bark.mp3?inline';
 import { clearObstacleSpawns } from './entities/animal-contact.js';
 import { createSheepManager } from './entities/sheep.js';
 import { initSheepBarkListener } from './entities/sheep-ai.js';
@@ -191,6 +193,8 @@ return (async () => {
 
   try { createGameOverUI(context); } catch (err) { console.error('[boot] gameOverUI:', err); }
   await initializeSystem('hud',         () => createHUD(context));
+  await initializeSystem('barkAudio',   () => createBarkAudio(context, barkUrl));
+  if (context.barkAudio) window.addEventListener('blur', context.barkAudio.stop);
   await initializeSystem('visualizers', () => createDebugVisualizers(context));
   network?.attach(context);
 
@@ -215,6 +219,7 @@ return (async () => {
       params[name] = value;
     },
     onVisibilityChange(open) {
+      if (open) context.barkAudio?.stop();
       context.input.setEnabled(!open && (network ? network.playing : context.flow.state === 'playing'));
     }
   }));

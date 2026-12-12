@@ -1,9 +1,10 @@
 import { NEIGHBOR_COUNT } from '../entities/sheep-flock.js';
+import { barkProfile } from '../entities/bark.js';
 
 export function createDebugVisualizers(context) {
   if (!context.params.debug) return { update() {} };
 
-  const { THREE, scene, dog } = context;
+  const { THREE, scene } = context;
   const flockGeometry = new THREE.BufferGeometry();
   const flockLines = new THREE.LineSegments(flockGeometry, new THREE.LineBasicMaterial({
     vertexColors: true, transparent: true, opacity: 0.55
@@ -48,7 +49,7 @@ export function createDebugVisualizers(context) {
     }
   }
 
-  const barkGeo = new THREE.RingGeometry(10.9, 11, 32);
+  const barkGeo = new THREE.RingGeometry(0.99, 1, 64);
   barkGeo.rotateX(-Math.PI / 2);
   const barkMesh = new THREE.Mesh(
     barkGeo,
@@ -58,7 +59,9 @@ export function createDebugVisualizers(context) {
   scene.add(barkMesh);
 
   let barkTimer = 0;
-  context.events.on('dog:bark', () => {
+  context.events.on('dog:bark', ({ pos, stage }) => {
+    barkMesh.position.copy(pos);
+    barkMesh.scale.setScalar(barkProfile(stage).range);
     barkMesh.visible = true;
     barkTimer = 0.4;
   });
@@ -66,7 +69,6 @@ export function createDebugVisualizers(context) {
   return {
     update(dt = 0) {
       updateFlock();
-      barkMesh.position.set(dog.position.x, dog.position.y + 0.1, dog.position.z);
       if (barkTimer > 0) {
         barkTimer -= dt;
         if (barkTimer <= 0) barkMesh.visible = false;

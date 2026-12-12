@@ -1,13 +1,28 @@
-import { createInterpolation, worldHash } from './interpolation.js';
+import { createInterpolation, MAX_INTERPOLATION_MS, worldHash } from './interpolation.js';
 import { PROTOCOL, MAX_MESSAGE_BYTES, DOG_PACKET, encodeDog, encodeWorld, decodePacket } from './protocol.js';
 import { HIP_HEIGHT } from '../entities/dog.js';
-import { dogObstacleSupport } from '../entities/animal-contact.js';
+import { dogObstacleSupport, isAboveSheepBack, sheepBackHeight } from '../entities/animal-contact.js';
 import { triggerBarkJump } from '../entities/sheep-animation.js';
+import { BARK_COOLDOWN, BARK_INTERVAL, BARK_MAX_STAGE } from '../entities/bark.js';
 
 const tokenKey = 'sheepdog.online.token';
 const RECONNECT_MS = 30_000;
+const BARK_JITTER_MS = 150;
+const BARK_RIDE_HEIGHT_TOLERANCE = 0.15;
 const STREAM_PHASES = ['countdown', 'playing', 'victory', 'defeat'];
 const zero = { moveX: 0, moveY: 0, sprint: false, jump: false, bark: false };
+
+function barkFromBack(sheep, pos) {
+  if (!sheep || Math.abs(pos.y - HIP_HEIGHT - sheepBackHeight(sheep)) > BARK_RIDE_HEIGHT_TOLERANCE) return false;
+  if (isAboveSheepBack(sheep, pos.x, pos.z)) return true;
+  // The guest sees a delayed flock. Test the nearest point along the sheep's recent movement.
+  const { x, z } = sheep.velocity;
+  const speedSq = x * x + z * z;
+  if (!speedSq) return false;
+  const lag = ((sheep.position.x - pos.x) * x + (sheep.position.z - pos.z) * z) / speedSq;
+  const dt = Math.min(MAX_INTERPOLATION_MS / 1000, lag);
+  return dt > 0 && isAboveSheepBack(sheep, pos.x + x * dt, pos.z + z * dt);
+}
 
 function frameDog(dog, camera = {}) {
   const { x, y, z } = dog.position;
@@ -60,7 +75,7 @@ export function connectSession({ url, name, onLoad, onStatus }) {
   let hash;
   let peers = new Map();
   let sheepBaseline = new Map();
-  const barkTimes = new Map();
+  const barkHistory = new Map();
   const dogViews = createInterpolation();
   const sheepViews = createInterpolation();
   const clock = () => Date.now() + clockOffset;
@@ -113,6 +128,7 @@ export function connectSession({ url, name, onLoad, onStatus }) {
       context.dogs.splice(context.dogs.indexOf(dog), 1);
     }
     peers.delete(id);
+    barkHistory.delete(id);
   }
 
   function resetSnapshotState() {
@@ -128,19 +144,35 @@ export function connectSession({ url, name, onLoad, onStatus }) {
     }
   }
   function handleBark(msg) {
-    if (!context || !Array.isArray(msg.pos) || msg.pos.length !== 3 || !msg.pos.every(Number.isFinite)) return;
+    if (!context || phase !== 'playing') return;
+    const { pos: coords, playerId } = msg;
+    let { stage, ridingSheepId } = msg;
+    if (!Array.isArray(coords) || coords.length !== 3 || !coords.every(Number.isFinite) ||
+        !Number.isInteger(stage) || stage < 0 || stage > BARK_MAX_STAGE) return;
+    const dog = context.dogs.find(candidate => candidate.id === playerId);
+    if (!dog?.remote) return;
     const { THREE, events } = context;
-    const pos = new THREE.Vector3(...msg.pos);
-    const dog = context.dogs.find(candidate => candidate.id === msg.playerId);
+    const pos = new THREE.Vector3(...coords);
     if (id === 0) {
-      if (!dog || Date.now() - (barkTimes.get(dog.id) ?? 0) < 1850 || pos.distanceTo(dog.position) > 5) return;
-      barkTimes.set(dog.id, Date.now());
-      dog.barkPose();
-      events.emit('dog:bark', { pos, dogId: dog.id, remote: true, ridingSheepId: dog.ridingSheep?.id });
-      send('bark', { playerId: dog.id, pos: msg.pos });
-    } else {
-      if (dog?.id !== id) dog?.barkPose();
+      if (pos.distanceTo(dog.position) > 5) return;
+      const now = Date.now();
+      const previous = barkHistory.get(playerId);
+      const continuing = previous && stage > 0;
+      if (previous) {
+        const earliest = continuing ? previous.nextAt : previous.at + BARK_COOLDOWN * 1000;
+        if (now + BARK_JITTER_MS < earliest) return;
+      }
+      // Limit progression using accepted barks so a held key can recover after a delayed or rejected packet.
+      stage = Math.min(stage, continuing ? previous.stage + 1 : 0);
+      const nextAt = Math.max(now, continuing ? previous.nextAt : now) + BARK_INTERVAL * 1000;
+      barkHistory.set(playerId, { stage, at: now, nextAt });
+      // A bark is sent before this frame's dog pose. Check the claimed ride at the bark position.
+      const sheep = Number.isInteger(ridingSheepId) ? context.sheep.list[ridingSheepId] : undefined;
+      ridingSheepId = barkFromBack(sheep, pos) ? sheep.id : undefined;
+      send('bark', { playerId, pos: coords, stage, ridingSheepId });
     }
+    dog.barkPose(stage);
+    events.emit('dog:bark', { pos, dogId: playerId, remote: true, stage, ridingSheepId });
   }
 
   function receiveBinary(buffer) {
@@ -196,6 +228,9 @@ export function connectSession({ url, name, onLoad, onStatus }) {
         break;
       case 'roster':
         roster = message.players;
+        if (id === 0) {
+          for (const player of roster) if (player.online === false) barkHistory.delete(player.id);
+        }
         startWhenReady();
         break;
       case 'load': {
@@ -237,7 +272,7 @@ export function connectSession({ url, name, onLoad, onStatus }) {
         pendingResult = undefined;
         resetSnapshotState();
         sheepBaseline.clear();
-        barkTimes.clear();
+        barkHistory.clear();
         peers.clear();
         keyframe = nextPacket = 0;
         sequence = 0;
@@ -412,7 +447,9 @@ export function connectSession({ url, name, onLoad, onStatus }) {
       }
       game.events.on('dog:bark', event => {
         if (!api.playing || event.remote) return;
-        send('bark', { playerId: id, pos: event.pos.toArray() });
+        send('bark', {
+          playerId: id, pos: event.pos.toArray(), stage: event.stage, ridingSheepId: event.ridingSheepId
+        });
       });
       if (id === 0) {
         game.events.on('sheep:startled', ({ id }) => send('sheep:startled', { id }));

@@ -12,7 +12,8 @@ import { installDocument } from './game-harness.js';
 
 installDocument();
 
-const SCALES = [0.68, 1.495];
+const LARGE_SCALES = [1.75, 2.0125];
+const SCALES = [0.68, 1.495, ...LARGE_SCALES];
 const FRAME_TIMES = [1 / 60, 0.05];
 const IDLE = { moveX: 0, moveY: 0, jump: false, sprint: false, bark: false, camYaw: 0 };
 
@@ -25,7 +26,7 @@ function assertClose(actual, expected, label) {
   assert.ok(Math.abs(actual - expected) < 1e-6, `${label}: expected ${expected}, got ${actual}`);
 }
 
-test('the dog can jump onto both sheep sizes on level and sloping ground, ride, and step off', () => {
+test('the dog can jump onto sheep of different sizes on level and sloping ground, ride, and step off', () => {
   for (const scale of SCALES) {
     for (const dt of FRAME_TIMES) {
       for (const grade of [-0.12, 0, 0.12]) {
@@ -34,7 +35,8 @@ test('the dog can jump onto both sheep sizes on level and sloping ground, ride, 
         const sheep = createSheep(scale);
         scene.add(sheep.model);
         const dog = createTestDog({ scene, events: createEventBus(), terrain, sheep: { list: [sheep] } });
-        dog.position.set(0, terrain.getHeightAt(0, -2.1) + HIP_HEIGHT, -2.1);
+        const startZ = -Math.max(2.1, sheep.model.userData.contactBody.back + 0.72);
+        dog.position.set(0, terrain.getHeightAt(0, startZ) + HIP_HEIGHT, startZ);
         for (let frame = 0; frame < 1.2 / dt && !dog.ridingSheep; frame++) {
           dog.update(dt, { ...IDLE, moveY: -1, jump: frame === 0 });
         }
@@ -95,6 +97,34 @@ test('walking and sprinting jumps can land on the smallest sheep downhill', () =
   }
 });
 
+test('a sprinting dog can jump onto a large sheep and jump down to the meadow', () => {
+  const terrain = { getHeightAt: () => 0 };
+  for (const scale of LARGE_SCALES) {
+    for (const dt of FRAME_TIMES) {
+      const scene = new Scene();
+      const sheep = createSheep(scale);
+      const dog = createTestDog({ scene, events: createEventBus(), terrain, sheep: { list: [sheep] } });
+      const approach = { ...IDLE, moveY: -1, sprint: true };
+      dog.position.set(0, HIP_HEIGHT, -5);
+      for (let frame = 0; frame < 1 / dt && dog.position.z < -2.7; frame++) dog.update(dt, approach);
+      assertClose(dog.speed, 9, 'approach speed');
+      for (let frame = 0; frame < 1.2 / dt && !dog.ridingSheep; frame++) {
+        dog.update(dt, { ...approach, jump: frame === 0 });
+      }
+      assert.equal(dog.ridingSheep, sheep);
+      for (let frame = 0; frame < 0.25 / dt; frame++) dog.update(dt, IDLE);
+      assert.equal(dog.ridingSheep, sheep);
+      dog.update(dt, { ...IDLE, moveX: 1, jump: true });
+      assert.equal(dog.ridingSheep, null);
+      assert.ok(dog.feetY > sheepBackHeight(sheep));
+      for (let frame = 0; frame < 2 / dt && !dog.onGround; frame++) dog.update(dt, { ...IDLE, moveX: 1 });
+      assert.ok(dog.onGround);
+      assert.equal(overlapsSheepBody(sheep, dog.position, dog.group.rotation.y), false);
+      assertClose(dog.feetY, 0, 'ground height after dismount');
+    }
+  }
+});
+
 test('the sheep back and rider rise along with the model during a startled hop', () => {
   const terrain = { getHeightAt: () => 0 };
   for (const scale of SCALES) {
@@ -103,7 +133,7 @@ test('the sheep back and rider rise along with the model during a startled hop',
     scene.add(sheep.model);
     const dog = createTestDog({ scene, events: createEventBus(), terrain, sheep: { list: [sheep] } });
     dog.update(1 / 60, { ...IDLE, jump: true });
-    dog.position.set(0, 3 + HIP_HEIGHT, 0);
+    dog.position.set(0, sheepBackHeight(sheep) + HIP_HEIGHT + 1, 0);
     dog.velocity.set(0, -1, 0);
     for (let frame = 0; frame < 60 && !dog.ridingSheep; frame++) dog.update(1 / 60, IDLE);
     assert.equal(dog.ridingSheep, sheep);
@@ -124,7 +154,7 @@ test('the sheep back and rider rise along with the model during a startled hop',
   }
 });
 
-test('the smallest and largest sheep reach the grass and plant their hooves on a slope', () => {
+test('sheep of different sizes reach the grass and plant their hooves on a slope', () => {
   const terrain = { getHeightAt: (_, z) => 0.12 * z };
   const world = new Vector3();
   for (const scale of SCALES) {
@@ -157,6 +187,32 @@ test('the smallest and largest sheep reach the grass and plant their hooves on a
           stance++;
         }
         assert.equal(stance, 2);
+      }
+    }
+  }
+});
+
+test('sheep reach the grass when facing up and down a steep grade', () => {
+  const world = new Vector3();
+  for (const scale of SCALES) {
+    for (const dt of FRAME_TIMES) {
+      for (const grade of [-0.24, 0.24]) {
+        const terrain = { getHeightAt: (_, z) => grade * z };
+        const sheep = createSheep(scale);
+        const rng = createRandom(15);
+        rng.range = () => 0;
+        sheep.state = 'graze';
+        initializeSheepAnimation(sheep, rng, terrain);
+        let bites = 0;
+        for (let frame = 0; frame < 2 / dt; frame++) {
+          if (!updateSheepAnimation(sheep, terrain, dt)) continue;
+          sheep.model.userData.mouth.getWorldPosition(world);
+          const clearance = world.y - terrain.getHeightAt(world.x, world.z);
+          assert.ok(clearance > 0.05 && clearance < 0.22,
+            `mouth clearance at scale ${scale}, frame time ${dt}, grade ${grade}: ${clearance}`);
+          bites++;
+        }
+        assert.ok(bites >= 2);
       }
     }
   }

@@ -11,6 +11,7 @@ canvas { display: block; }
 }
 
 .bark-cue svg {
+  overflow: visible;
   display: block;
   width: 100%;
   height: auto;
@@ -19,6 +20,11 @@ canvas { display: block; }
   stroke-width: 1.9;
   stroke-linejoin: round;
 }
+
+.bark-cue:not(.echoing) .echo,
+.bark-cue:not(.loud) .outer { display: none; }
+.bark-cue .echo { fill: #fff3a3; }
+.bark-cue.loud svg { fill: #ffae38; }
 
 #start-menu {
   position: fixed;

@@ -5,8 +5,9 @@ import { Group, Vector3 } from 'three';
 import WebSocket from 'ws';
 import { createRelay } from '../server/index.js';
 import { createEventBus } from '../src/core/events.js';
-import { overlapsSheepBody } from '../src/entities/animal-contact.js';
+import { overlapsSheepBody, sheepBackHeight } from '../src/entities/animal-contact.js';
 import { HIP_HEIGHT } from '../src/entities/dog.js';
+import { initSheepBarkListener } from '../src/entities/sheep-ai.js';
 import { CAMPAIGN, campaignNames } from '../src/game/campaign.js';
 import { getLevel } from '../src/game/level-loader.js';
 import { createPartyRound, partyPhase } from '../src/game/party.js';
@@ -110,6 +111,12 @@ test('relay locks the roster, preserves snapshot order under jitter, and recover
 
   host.send('state', { epoch: 0, state: 'playing' });
   await countdownGuest.take('state');
+  countdownGuest.send('bark', { epoch: 0, playerId: 3, pos: [1, 2, 3], stage: 2 });
+  const bark = await host.take('bark');
+  assert.equal(bark.playerId, 1);
+  assert.equal(bark.stage, 2);
+  host.send('bark', { ...bark, stage: 1 });
+  assert.equal((await third.take('bark')).stage, 1);
   const world = (seq, full, sheep) => host.ws.send(encodeWorld({
     epoch: 0, seq, at: 1000 + seq * 50, full, timeLeft: 80, penned: seq > 0 ? 1 : 0, dogs: [], sheep
   }, FIELD_BOUNDS));
@@ -191,9 +198,14 @@ function setupSession(t, id) {
     const group = new Group();
     scene.add(group);
     return { id: dogId, group, remote: dogId !== id, position: group.position, velocity: new Vector3(),
-      present(dt, frame) { group.position.set(frame.x, frame.y, frame.z); } };
+      barkPose() {}, reset(pos) { group.position.copy(pos); },
+      present(dt, frame) {
+        group.position.set(frame.x, frame.y, frame.z);
+        this.ridingSheep = game.sheep.list[frame.ride];
+      } };
   });
   const game = {
+    THREE: { Vector3 }, resetWorld() {},
     dogs, dog: dogs[id], sheep: { list: [] }, events: createEventBus(), flow: createMirrorFlow(0),
     dogSpawns: new Map([[1, { pos: new Vector3(5, .7, 5), yaw: 0 }]]),
     terrain: { bounds: FIELD_BOUNDS, getHeightAt: () => 0 },
@@ -236,6 +248,178 @@ test('in-place reconnect removes departed dogs before the following roster messa
   assert.deepEqual(game.dogs.map(dog => dog.id), [0, 1]);
   assert.equal(departed.group.parent, null);
   assert.equal(scene.children.length, 2);
+});
+
+test('host validates and relays guest bark stages while allowing jitter and recovery', t => {
+  const { game, receive, sent } = setupSession(t, 0);
+  let now = 10_000;
+  t.mock.method(Date, 'now', () => now);
+  const dog = game.dogs[1];
+  const pose = t.mock.method(dog, 'barkPose');
+  const heard = [];
+  game.events.on('dog:bark', event => heard.push(event));
+  const bark = (stage, overrides) => receive('bark', { playerId: 1, pos: [1, 2, 3], stage, ...overrides });
+  const forwarded = () => sent.map(JSON.parse).filter(message => message.type === 'bark');
+  bark(0, { epoch: 1 });
+  bark(0, { pos: [6, 0, 0] });
+  bark(0, { pos: [0, null, 0] });
+  bark(0, { playerId: 0 });
+  bark(-1);
+  bark(4);
+  bark(1.5);
+  assert.equal(heard.length, 0);
+  bark(0, { ridingSheepId: 99 });
+  assert.deepEqual(heard[0], { dogId: 1, remote: true, pos: new Vector3(1, 2, 3), stage: 0, ridingSheepId: undefined });
+  assert.deepEqual(forwarded()[0], { protocol: PROTOCOL, type: 'bark', epoch: 0, playerId: 1,
+    pos: [1, 2, 3], stage: 0 });
+
+  now = 10_200;
+  bark(1);
+  now = 10_400;
+  bark(1);
+  now = 10_800;
+  bark(2);
+  now = 10_900;
+  bark(3);
+  now = 11_400;
+  bark(3);
+  now = 11_900;
+  bark(3);
+  now = 12_500;
+  bark(0);
+  assert.deepEqual(heard.map(event => event.stage), [0, 1, 2, 3, 3]);
+
+  now = 14_000;
+  bark(3);
+  now = 14_500;
+  bark(3);
+  now = 16_350;
+  bark(0);
+  assert.deepEqual(heard.map(event => event.stage), [0, 1, 2, 3, 3, 3, 3, 0]);
+  assert.deepEqual(pose.mock.calls.map(call => call.arguments[0]), heard.map(event => event.stage));
+  assert.deepEqual(forwarded().map(message => message.stage), heard.map(event => event.stage));
+});
+
+test('host preserves the stages of a slow guest holding the bark button', t => {
+  const { game, receive } = setupSession(t, 0);
+  let now = 10_000;
+  t.mock.method(Date, 'now', () => now);
+  const heard = [];
+  game.events.on('dog:bark', ({ stage }) => heard.push(stage));
+  // A guest rendering at 5 fps with dt clamped to .05 reaches each .5-second beat every 2 seconds.
+  for (const stage of [0, 1, 2, 3, 3]) {
+    receive('bark', { playerId: 1, pos: [0, 0, 0], stage });
+    now += 2000;
+  }
+  assert.deepEqual(heard, [0, 1, 2, 3, 3]);
+});
+
+test('host uses ride geometry at the time of a bark before the updated guest pose arrives', t => {
+  const world = createGame([{ pos: [0, 0] }, { pos: [4, 0] }]);
+  world.flow.setState('playing');
+  const { game, network, receive, receiveDog, sent } = setupSession(t, 0);
+  game.sheep = world.sheep;
+  game.party = createPartyRound(game, {});
+  initSheepBarkListener(game);
+  const [sheep, distantSheep] = game.sheep.list;
+  const guest = game.dogs[1];
+  const backY = sheepBackHeight(sheep) + HIP_HEIGHT;
+  let now = 10_000;
+  t.mock.method(Date, 'now', () => now);
+  const bark = (y, ridingSheepId) => receive('bark', { playerId: 1, pos: [0, y, 0], stage: 0, ridingSheepId });
+  const lastBark = () => sent.map(JSON.parse).findLast(message => message.type === 'bark');
+
+  receiveDog({ y: HIP_HEIGHT });
+  network.applyRemote(0);
+  assert.equal(guest.ridingSheep, undefined);
+  bark(backY, sheep.id);
+  assert.equal(sheep.behavior.bark.fromBack, true);
+  assert.equal(lastBark().ridingSheepId, sheep.id);
+
+  receiveDog({ y: backY, ride: sheep.id });
+  network.applyRemote(0);
+  assert.equal(guest.ridingSheep, sheep);
+  now += 2000;
+  bark(backY + 0.05);
+  assert.equal(sheep.behavior.bark.fromBack, false);
+  assert.equal(lastBark().ridingSheepId, undefined);
+
+  receiveDog({ y: backY + 0.05 });
+  network.applyRemote(0);
+  assert.equal(guest.ridingSheep, undefined);
+  now += 2000;
+  bark(sheepBackHeight(distantSheep) + HIP_HEIGHT, distantSheep.id);
+  assert.equal(distantSheep.behavior.bark.fromBack, false);
+  assert.equal(lastBark().ridingSheepId, undefined);
+
+  now += 2000;
+  bark(HIP_HEIGHT, sheep.id);
+  assert.equal(lastBark().ridingSheepId, undefined);
+});
+
+test('a guest riding a moving sheep can bark from the interpolated back but not far behind it', t => {
+  const world = createGame([{ pos: [0, 0.4] }]);
+  const { game, receive, receiveDog, network, sent } = setupSession(t, 0);
+  game.sheep = world.sheep;
+  const [sheep] = world.sheep.list;
+  sheep.model.rotation.y = 0;
+  sheep.velocity.z = 4;
+  const y = sheepBackHeight(sheep) + HIP_HEIGHT;
+  receiveDog({ y, z: -0.5, ride: sheep.id });
+  network.applyRemote(0);
+  let now = 10000;
+  t.mock.method(Date, 'now', () => now);
+  const barkAt = z => {
+    receive('bark', { playerId: 1, pos: [0, y, z], stage: 0, ridingSheepId: sheep.id });
+    return sent.map(JSON.parse).findLast(message => message.type === 'bark').ridingSheepId;
+  };
+  // At 100 ms of interpolation delay the sheep's centre is at z=0 on the guest.
+  assert.equal(barkAt(-0.5), sheep.id);
+  now += 2000;
+  assert.equal(barkAt(-3), undefined);
+});
+
+test('host resets guest bark progression after reconnect and restart', t => {
+  const { game, receive } = setupSession(t, 0);
+  let now = 10_000;
+  t.mock.method(Date, 'now', () => now);
+  const heard = [];
+  game.events.on('dog:bark', ({ stage }) => heard.push(stage));
+  const bark = (stage, epoch = 0) => receive('bark', { playerId: 1, pos: [0, 0, 0], stage, epoch });
+  bark(0);
+  now += 500;
+  bark(1);
+  receive('roster', { players: [{ id: 0, online: true }, { id: 1, online: false }] });
+  receive('roster', { players: [{ id: 0, online: true }, { id: 1, online: true }] });
+  now += 500;
+  bark(3);
+  receive('restart', { epoch: 1 });
+  bark(0, 1);
+  receive('state', { epoch: 1, state: 'playing' });
+  bark(0);
+  bark(0, 1);
+  assert.deepEqual(heard, [0, 1, 0, 0]);
+});
+
+test('guest sends its local bark stage and plays other dogs without echoing its own bark', t => {
+  const { game, receive, sent } = setupSession(t, 1);
+  receive('dogCorrect', { pos: [0, 0, 0], yaw: 0 });
+  const heard = [];
+  game.events.on('dog:bark', event => heard.push(event));
+  const poses = game.dogs.map(dog => t.mock.method(dog, 'barkPose'));
+  game.events.emit('dog:bark', { pos: new Vector3(1, 2, 3), dogId: 1, stage: 2 });
+  receive('bark', { playerId: 1, pos: [1, 2, 3], stage: 2 });
+  receive('bark', { playerId: 0, pos: [4, 5, 6], stage: 1 });
+  receive('bark', { playerId: 2, pos: [9, 8, 7], stage: 3, ridingSheepId: 4 });
+  assert.deepEqual(sent.map(JSON.parse).filter(message => message.type === 'bark'), [
+    { protocol: PROTOCOL, type: 'bark', epoch: 0, playerId: 1, pos: [1, 2, 3], stage: 2 }
+  ]);
+  assert.deepEqual(heard, [
+    { dogId: 1, pos: new Vector3(1, 2, 3), stage: 2 },
+    { dogId: 0, pos: new Vector3(4, 5, 6), stage: 1, remote: true, ridingSheepId: undefined },
+    { dogId: 2, pos: new Vector3(9, 8, 7), stage: 3, remote: true, ridingSheepId: 4 }
+  ]);
+  assert.deepEqual(poses.map(pose => pose.mock.calls.map(call => call.arguments[0])), [[1], [], [3]]);
 });
 
 test('host accepts a guest standing on and jumping off a high prop, then corrects a true out-of-bounds pose', t => {

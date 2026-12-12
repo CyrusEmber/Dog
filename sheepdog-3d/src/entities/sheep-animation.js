@@ -27,7 +27,10 @@ function poseGrazingHead(sheep, terrain, grazing, headPitch, blend) {
     const ground = terrain?.getHeightAt(grazingMouth.x, grazingMouth.z) ?? position.y;
     const reach = head.scale.y * (mouth.position.y * Math.cos(headPitch) - mouth.position.z * Math.sin(headPitch));
     const targetHeight = (ground - position.y + 0.13) / model.scale.y;
-    headDrop = clamp(targetHeight - headRest.y - reach, -0.40, -0.14);
+    // 大羊的嘴离身体落脚点更远，坡面上的高差需要额外的上下活动范围。
+    const slopeOffset = (ground - position.y) / model.scale.y;
+    headDrop = clamp(targetHeight - headRest.y - reach, -0.40 + Math.min(0, slopeOffset),
+      -0.14 + Math.max(0, slopeOffset));
   }
   head.position.y = lerp(head.position.y, headRest.y + headDrop, blend);
   head.position.z = lerp(head.position.z, headRest.z + (grazing ? 0.085 : 0), blend);

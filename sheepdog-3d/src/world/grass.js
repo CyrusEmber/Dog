@@ -156,7 +156,7 @@ export function createGrass(context) {
       }
       for (const s of sheep.list) {
         if (s.state === 'penned') continue;
-        sources.push({ x: s.position.x, z: s.position.z, radius: 0.68, strength: 0.75 });
+        sources.push({ x: s.position.x, z: s.position.z, radius: 0.68 * s.model.scale.x, strength: 0.75 });
       }
       trail.update(dt, sources);
     }

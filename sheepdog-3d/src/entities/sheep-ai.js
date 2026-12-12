@@ -5,9 +5,9 @@ import { triggerBarkJump } from './sheep-animation.js';
 import { bodyReach } from './animal-contact.js';
 import { getDogs } from './dogs.js';
 import { sheepYieldDistance } from './sheep-personalities.js';
+import { barkProfile } from './bark.js';
 import { barrierPathAllows, groundBarrierFilter, worldBarriers } from '../world/barrier-contact.js';
 
-const FLEE_DIST   = 11;
 const FLEE_SPEED  = 7;
 const YIELD_SPEED = 5;
 const WALK_SPEED = 4;
@@ -305,17 +305,18 @@ function beginFlee(sheep, context) {
 }
 
 export function initSheepBarkListener(context) {
-  context.events.on('dog:bark', ({ pos, ridingSheepId, dogId }) => {
+  context.events.on('dog:bark', ({ pos, ridingSheepId, dogId, stage }) => {
     if (!context.sheep.active) return;
+    const { range } = barkProfile(stage);
     for (const sheep of context.sheep.list) {
-      if (sheep.state === 'penned') continue;
+      // A fresh beat can reach new sheep without restarting an existing jump.
+      if (sheep.state === 'penned' || sheep.state === 'flee' || sheep.behavior.barkDelay > 0) continue;
       const distance = sheep.position.distanceTo(pos);
-      if (distance > FLEE_DIST) continue;
+      if (distance > range) continue;
       const behavior = sheep.behavior;
-      if (context.party && (sheep.state === 'flee' || behavior.barkDelay > 0)) continue;
       behavior.bark = { position: pos.clone(), fromBack: ridingSheepId === sheep.id, dogId };
       if (context.party) {
-        behavior.startle += 0.8 * (1 - distance / FLEE_DIST);
+        behavior.startle += 0.8 * (1 - distance / range);
         const threshold = sheep.personality === 'timid' ? 0.65 : sheep.personality === 'foodie' ? 1.15 : 1;
         if (behavior.startle < threshold) {
           behavior.barkPush = 0.38;

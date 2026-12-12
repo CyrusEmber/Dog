@@ -1,3 +1,5 @@
+export const MAX_INTERPOLATION_MS = 250;
+
 export function createInterpolation(delay = 100) {
   const history = new Map();
   let bufferDelay = delay;
@@ -5,7 +7,7 @@ export function createInterpolation(delay = 100) {
   return {
     push(rows, at, now) {
       if (receivedAt !== undefined && now - receivedAt < 1000) {
-        const goal = Math.min(250, Math.max(80, (now - receivedAt) * 2));
+        const goal = Math.min(MAX_INTERPOLATION_MS, Math.max(80, (now - receivedAt) * 2));
         bufferDelay += (goal - bufferDelay) * 0.1;
       }
       receivedAt = now;

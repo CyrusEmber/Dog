@@ -23,6 +23,7 @@ export function readSettings(params, search = location.search) {
   const weather = pick('weather');
   const time = query.has('time') ? query.get('time') : saved.time;
   return {
+    barkSound: saved.barkSound !== false,
     post: pick('post') === '0' ? '0' : '1',
     fov,
     weather: WEATHER.includes(weather) ? weather : 'clear',
@@ -53,6 +54,7 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
     <h2 id="settings-title">设置</h2>
     ${trial ? '<nav class="trial-links" aria-label="切换草场，重新开局"></nav>' : ''}
     <label><input type="checkbox" id="set-grain"> 后期特效</label>
+    <label><input type="checkbox" id="set-bark-sound"> 吠叫音效</label>
     <label>
       <span>视野</span>
       <input type="range" id="set-fov" min="50" max="90" step="any">
@@ -120,6 +122,7 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
     }
   }
   const post = panel.querySelector('#set-grain');
+  const barkSound = panel.querySelector('#set-bark-sound');
   const fov = panel.querySelector('#set-fov');
   const fovValue = panel.querySelector('#fov-val');
   const weather = panel.querySelector('#set-weather');
@@ -131,6 +134,7 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
   }
 
   post.onchange = () => change('post', post.checked ? '1' : '0');
+  barkSound.onchange = () => change('barkSound', barkSound.checked);
   weather.onchange = () => change('weather', weather.value);
   time.onchange = () => change('time', time.value);
   fov.oninput = () => {
@@ -197,6 +201,7 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
       if (panel.open) return;
       const settings = getSettings();
       post.checked = settings.post !== '0';
+      barkSound.checked = settings.barkSound !== false;
       fov.min = Math.min(50, settings.fov);
       fov.max = Math.max(90, settings.fov);
       fov.value = settings.fov;
