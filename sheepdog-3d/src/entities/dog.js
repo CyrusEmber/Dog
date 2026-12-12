@@ -6,7 +6,7 @@ import { registerMaterial } from '../weather/weather.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { createFootstep, updateFootstep } from './footstep.js';
 import { DEFAULT_VARIATION } from '../world/sheep-size.js';
-import { BARK_COOLDOWN, BARK_INTERVAL, BARK_MAX_STAGE } from './bark.js';
+import { BARK_CHARGE_TIME, BARK_MAX_STAGE, barkStageForHold } from './bark.js';
 import {
   deflectDogFromSheep, dogObstacleCeiling, dogObstacleSupport, findAimedSheepBack, findSheepBack, isAboveSheepBack, keepRiderClearOfBarrier,
   moveDogNearSheep, overlapsSheepBody,
@@ -66,7 +66,8 @@ function readIntent(context) {
     sprint: input.sprint,
     jump: input.pressed('jump'),
     bark: input.down('bark'),
-    barkPressed: input.pressed('bark'),
+    barkReleases: input.barkReleases,
+    barkSeconds: input.barkSeconds,
     camYaw: dogCamera ? dogCamera.yaw : 0,
     camPitch: dogCamera ? dogCamera.pitch : 0
   };
@@ -210,9 +211,8 @@ export function createDogFromModel(context, model) {
   let onGround = true;
   let coyoteLeft = 0;
   let bufferLeft = 0;
-  let barkLeft = 0;
-  let beatLeft = 0;
-  let barkStage = -1;
+  let barkTime = 0;
+  let barkNeedsRelease = false;
   let barkPulse = 0;
   let phase = 0;
   let airBlend = 0;
@@ -300,9 +300,7 @@ export function createDogFromModel(context, model) {
     onGround = true;
     coyoteLeft = 0;
     bufferLeft = 0;
-    barkLeft = 0;
-    beatLeft = 0;
-    barkStage = -1;
+    cancelBark();
     barkPulse = 0;
     phase = 0;
     airBlend = 0;
@@ -332,6 +330,42 @@ export function createDogFromModel(context, model) {
     if (tail) tail.rotation.set(tailLift, 0, 0);
   }
 
+  function cancelBark() {
+    barkTime = 0;
+    barkNeedsRelease = false;
+  }
+
+  function bark(seconds) {
+    const stage = barkStageForHold(seconds);
+    dog.barkPose(stage);
+    context.events.emit('dog:bark', {
+      pos: group.position.clone(), ridingSheepId: ridingSheep?.id, dogId: dog.id, stage
+    });
+  }
+
+  function updateBark(dt, intent) {
+    // Keyboard releases carry real press durations. A gamepad is polled once per step.
+    if (intent.barkReleases) {
+      for (const seconds of intent.barkReleases) {
+        if (!barkNeedsRelease) bark(seconds);
+        cancelBark();
+      }
+    } else if (!intent.bark && barkTime > 0) {
+      bark(barkTime);
+    }
+    if (!intent.bark) return cancelBark();
+    if (barkNeedsRelease) return;
+    const prior = barkTime;
+    barkTime = intent.barkSeconds ?? barkTime + dt;
+    if (barkTime + 1e-8 >= BARK_CHARGE_TIME) {
+      bark(BARK_CHARGE_TIME);
+      barkTime = 0;
+      barkNeedsRelease = true;
+    } else if (prior < .12 && barkTime >= .12) {
+      context.events.emit('dog:inhale', { dogId: dog.id, elapsed: barkTime });
+    }
+  }
+
   function animate(dt, intent, wasOnGround, moving, sprinting, targetYaw, support) {
     const p = group.position;
     const { camYaw } = intent;
@@ -352,9 +386,11 @@ export function createDogFromModel(context, model) {
     const bob = onGround ? Math.abs(Math.sin(phase * Math.PI * 2)) * 0.045 * walkF : 0;
     squash = damp(squash, 0, 10, dt);
 
+    // Draw the head back and expand the chest before the forward snap.
+    const inhale = dog.barkCharge;
     if (root) {
-      root.position.y = bob - squash * 0.12;
-      root.scale.set(1 + squash * 0.3, 1 - squash, 1 + squash * 0.3);
+      root.position.y = bob - squash * 0.12 + inhale * .025;
+      root.scale.set(1 + squash * 0.3 + inhale * .035, 1 - squash + inhale * .025, 1 + squash * 0.3);
 
       const pitchTarget = onGround ? (sprinting ? 0.12 : 0) : -clamp(velocity.y * 0.05, -0.35, 0.35);
       pitch = damp(pitch, pitchTarget, 8, dt);
@@ -375,7 +411,7 @@ export function createDogFromModel(context, model) {
     // 耳朵：跑动时向后贴、跳跃时上扬
     const earBounce = onGround ? Math.sin(phase * Math.PI * 4) * 0.08 * walkF : 0;
     for (const ear of ears) {
-      ear.pivot.rotation.x = run * 0.7 + earBounce + airBlend * 0.3;
+      ear.pivot.rotation.x = run * 0.7 + earBounce + airBlend * 0.3 + inhale * .25;
       ear.pivot.rotation.z = ear.side * (0.3 - run * 0.15);
     }
 
@@ -387,8 +423,8 @@ export function createDogFromModel(context, model) {
 
       // 头部俯仰：跟随相机俯仰 + 身体俯仰 + 吠叫
       const headPitchTarget = camPitch * 0.5 + pitch * 0.3;
-      head.rotation.x = -barkPulse * 0.35 + headPitchTarget;
-      head.position.z = HEAD_Z + barkPulse * 0.05;
+      head.rotation.x = -barkPulse * 0.35 + headPitchTarget + inhale * .19;
+      head.position.z = HEAD_Z + barkPulse * 0.065 - inhale * .085;
 
       // 头部偏航：跟随准心方向（相机看向 = camYaw + π），超出范围时带滞后回正
       const headYawRaw = Math.atan2(-Math.sin(camYaw - yaw), -Math.cos(camYaw - yaw));
@@ -528,6 +564,7 @@ export function createDogFromModel(context, model) {
     velocity,
     syncRide,
     reset,
+    cancelBark,
     aimYaw: 0,
     aimPitch: 0,
     sprinting: false,
@@ -701,21 +738,7 @@ export function createDogFromModel(context, model) {
         }
       }
 
-      // A new press ends the old call even if release and press fell between frames.
-      barkLeft = Math.max(0, barkLeft - dt);
-      if (!intent.bark || intent.barkPressed) barkStage = -1;
-      if (barkStage >= 0) beatLeft -= dt;
-      const delay = barkStage < 0 ? barkLeft : beatLeft;
-      if ((intent.bark || intent.barkPressed) && delay <= 1e-8) {
-        // Carry beat overshoot forward, but always time cooldown from actual playback.
-        beatLeft = BARK_INTERVAL + Math.min(0, delay);
-        barkLeft = BARK_COOLDOWN;
-        barkStage = Math.min(BARK_MAX_STAGE, barkStage + 1);
-        dog.barkPose(barkStage);
-        events.emit('dog:bark', {
-          pos: p.clone(), ridingSheepId: ridingSheep?.id, dogId: dog.id, stage: barkStage
-        });
-      }
+      updateBark(dt, intent);
 
       animate(dt, intent, wasOnGround, moving, sprinting, targetYaw, support);
     },
@@ -727,7 +750,6 @@ export function createDogFromModel(context, model) {
       yaw = frame.yaw;
       onGround = !!(frame.flags & 1);
       ridingSheep = frame.ride == null ? null : context.sheep.list[frame.ride];
-      barkLeft = frame.cooldown;
       dog.aimYaw = frame.camYaw;
       dog.aimPitch = frame.camPitch;
       dog.sprinting = !!(frame.flags & 2);
@@ -737,7 +759,7 @@ export function createDogFromModel(context, model) {
         : { height: ground, prop: null };
       animate(dt, frame, wasOnGround, velocity.lengthSq() > 0.01, dog.sprinting, yaw, support);
     },
-    barkPose(stage = 1) { barkPulse = 0.7 + 0.6 * stage / BARK_MAX_STAGE; },
+    barkPose(stage = 2) { barkPulse = .42 + .98 * stage / BARK_MAX_STAGE; },
     setCoatColor(color) {
       group.traverse(node => {
         if (node.isMesh && node.material?.name === 'player-coat') node.material.color.set(color);
@@ -758,8 +780,8 @@ export function createDogFromModel(context, model) {
     get rotation() { return group.rotation; },
     get yaw() { return yaw; },
     get speed() { return planarSpeed; },
-    get barkStage() { return barkStage; },
-    get barkCooldownRemaining() { return barkLeft; },
+    get barkCharge() { return barkTime / BARK_CHARGE_TIME; },
+    get barkNeedsRelease() { return barkNeedsRelease; },
     get onGround() { return onGround && !ridingSheep; }
   };
   return dog;

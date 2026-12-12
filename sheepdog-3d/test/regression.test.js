@@ -432,6 +432,7 @@ test('a carried dog follows real sheep AI without making its own sheep turn in c
   game.input.down = action => action === 'bark';
   tick(game);
   game.input.down = () => false;
+  tick(game);
   assert.equal(sheep.state, 'flee', 'the sheep stopped responding to bark');
   for (let frame = 0; frame < 30; frame++) tick(game);
   assert(sheep.position.distanceTo(barkPosition) > 1);

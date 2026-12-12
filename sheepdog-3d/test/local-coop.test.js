@@ -65,6 +65,12 @@ test('the second player uses standard gamepad axes, held actions and a jump edge
   controls.update();
   assert.equal(controls.connected, true);
   assert.equal(controls.intent(camera).jump, false);
+  assert.equal(controls.intent(camera).bark, false);
+  pad.buttons[1].pressed = false;
+  controls.update();
+  pad.buttons[1].pressed = true;
+  controls.update();
+  assert.equal(controls.intent(camera).bark, true);
 });
 
 test('the shared camera follows the midpoint and widens to keep both dogs visible', () => {

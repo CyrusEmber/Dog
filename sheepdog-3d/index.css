@@ -22,9 +22,18 @@ canvas { display: block; }
 }
 
 .bark-cue:not(.echoing) .echo,
-.bark-cue:not(.loud) .outer { display: none; }
+.bark-cue:not(.loud) .outer,
+.bark-cue:not(.inhaling) .inhale,
+.bark-cue.inhaling .burst { display: none; }
 .bark-cue .echo { fill: #fff3a3; }
-.bark-cue.loud svg { fill: #ffae38; }
+.bark-cue.loud .burst { fill: #ffae38; }
+.bark-cue .inhale {
+  fill: none;
+  stroke: #beffe9;
+  stroke-width: 3;
+  stroke-linecap: round;
+  filter: drop-shadow(0 1.4px 0 #27493e);
+}
 
 #start-menu {
   position: fixed;

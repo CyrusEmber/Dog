@@ -1,6 +1,6 @@
 import { Vector3 } from 'three';
 import { PARTY_PHASES } from '../game/party.js';
-import { barkProfile, BARK_MAX_STAGE } from '../entities/bark.js';
+import { barkProfile, barkStageForHold, BARK_CHARGE_TIME, BARK_MAX_STAGE } from '../entities/bark.js';
 import { createNavigation } from './hud-navigation.js';
 
 function createPartyHUD(root, context) {
@@ -53,7 +53,7 @@ function createCoopHUD(root, context) {
   });
   const help = document.createElement('div');
   help.className = 'hud-coop-help hud-surface';
-  help.textContent = '2P 手柄 · 左摇杆移动 · A 跳跃 · B 吠叫（长按增强） · RT 冲刺';
+  help.textContent = '2P 手柄 · 左摇杆移动 · A 跳跃 · B 点按轻叫／长按蓄力 · RT 冲刺';
   root.appendChild(help);
   const waiting = document.createElement('div');
   waiting.className = 'hud-coop-waiting hud-surface';
@@ -149,18 +149,22 @@ export function createHUD(context) {
       <kbd>E</kbd>
       <div class="hud-bark-info">
         <span id="hud-bark-label">吠叫</span>
-        <span id="hud-bark-hint">长按增强</span>
-        <span id="hud-cooldown" hidden><span id="hud-cooldown-time" class="hud-value"></span> 秒</span>
+        <span id="hud-bark-hint">点按轻叫 · 长按蓄力</span>
+        <span id="hud-bark-meter" aria-hidden="true"></span>
       </div>
-      <span id="hud-bark-meter" aria-hidden="true"></span>
     </div>
     <div id="hud-bark-cue" class="bark-cue" aria-hidden="true" hidden>
       <svg viewBox="0 0 60 48">
-        <path d="M13 16 C17 11 24 5 30 3 Q34 2 33 5 C29 10 23 14 15 18 Q12 19 13 16 Z" />
-        <path d="M20 23 C31 20 45 19 54 20 Q59 21 56 24 C47 28 33 28 21 26 Q17 25 20 23 Z" />
-        <path d="M12 32 C17 33 25 36 29 40 Q31 44 27 43 C21 42 15 38 11 34 Q9 32 12 32 Z" />
-        <path class="echo" d="M56 10 Q53 6 58 6 C69 13 71 32 60 41 Q55 44 57 39 Q67 24 56 10Z"/>
-        <path class="echo outer" d="M65 4 Q63 0 68 1 C83 13 83 34 70 46 Q64 49 67 44 Q80 24 65 4Z"/>
+        <g class="burst">
+          <path d="M13 16 C17 11 24 5 30 3 Q34 2 33 5 C29 10 23 14 15 18 Q12 19 13 16 Z" />
+          <path d="M20 23 C31 20 45 19 54 20 Q59 21 56 24 C47 28 33 28 21 26 Q17 25 20 23 Z" />
+          <path d="M12 32 C17 33 25 36 29 40 Q31 44 27 43 C21 42 15 38 11 34 Q9 32 12 32 Z" />
+          <path class="echo" d="M56 10 Q53 6 58 6 C69 13 71 32 60 41 Q55 44 57 39 Q67 24 56 10Z"/>
+          <path class="echo outer" d="M65 4 Q63 0 68 1 C83 13 83 34 70 46 Q64 49 67 44 Q80 24 65 4Z"/>
+        </g>
+        <g class="inhale">
+          <path d="M49 10 Q35 9 21 18 M56 23 Q35 22 14 23 M47 36 Q34 36 22 29"/>
+        </g>
       </svg>
     </div>
   `;
@@ -171,8 +175,6 @@ export function createHUD(context) {
   const updateNavigation = createNavigation(root, context);
   const gain = root.querySelector('#hud-gain');
   const time = root.querySelector('#hud-time');
-  const cooldown = root.querySelector('#hud-cooldown');
-  const cooldownTime = root.querySelector('#hud-cooldown-time');
   const action = root.querySelector('#hud-bark');
   const label = root.querySelector('#hud-bark-label');
   const hint = root.querySelector('#hud-bark-hint');
@@ -181,8 +183,8 @@ export function createHUD(context) {
   let shownCount = initial.sheepInPen;
   let shownTotal = initial.totalSheep;
   let shownSeconds;
-  let shownCooldown = 0;
-  let shownStage = -1;
+  let shownMode = 'idle';
+  let shownPower = 0;
   let gainLeft = 0;
   let gainOpacity = 1;
   count.textContent = shownCount;
@@ -210,10 +212,10 @@ export function createHUD(context) {
   let barkTime = 0;
   let cueStage = 0;
   let duration = 0;
-  events?.on('dog:bark', ({ dogId, stage = 0 } = {}) => {
-    if (dogId != null && dogId === dog.id && mouth && camera && flow.getState().state === 'playing' && !context.settings?.panel.open) {
+  events?.on('dog:bark', ({ dogId, remote, stage = 0 } = {}) => {
+    if (!remote && dogId != null && dogId === dog.id && flow.getState().state === 'playing' && !context.settings?.panel.open) {
       cueStage = stage;
-      duration = 0.25 + 0.065 * stage;
+      duration = 0.2 + 0.08 * stage;
       barkTime = duration;
       bark.classList.toggle('echoing', stage >= 2);
       bark.classList.toggle('loud', stage === BARK_MAX_STAGE);
@@ -227,7 +229,7 @@ export function createHUD(context) {
       const hidden = state !== 'playing' || !!context.settings?.panel.open;
       if (root.hidden !== hidden) root.hidden = hidden;
       if (barkTime > 0) barkTime = hidden ? 0 : Math.max(0, barkTime - dt);
-      if (barkTime === 0 && !bark.hidden) bark.hidden = true;
+      if (hidden && !bark.hidden) bark.hidden = true;
       if (hidden) return;
       updateNavigation?.();
       updateCoopHUD?.();
@@ -282,26 +284,43 @@ export function createHUD(context) {
         shownSeconds = seconds;
       }
 
-      // Let even a key press shorter than one frame show the first beat.
-      const stage = barkTime > 0 && cueStage === 0 ? 0 : dog.barkStage ?? -1;
-      if (stage !== shownStage) {
-        const active = stage >= 0;
-        action.classList.toggle('calling', active);
-        label.textContent = active ? (stage === 0 ? '轻叫' : '连叫') : '吠叫';
-        hint.textContent = active ? `${barkProfile(stage).range} 米` : '长按增强';
-        meter.style.setProperty('--power', `${100 * (stage + 1) / (BARK_MAX_STAGE + 1)}%`);
-        shownStage = stage;
+      const charge = dog.barkCharge ?? 0;
+      const bursting = barkTime > 0;
+      const needsRelease = dog.barkNeedsRelease;
+      const mode = charge > 0 ? 'charging' : bursting ? 'calling' : needsRelease ? 'awaiting-release' : 'idle';
+      if (mode !== shownMode) {
+        action.classList.toggle('charging', mode === 'charging');
+        action.classList.toggle('calling', mode === 'calling' || mode === 'awaiting-release');
+        shownMode = mode;
       }
-      const tenths = stage >= 0 ? 0 : Math.ceil((dog.barkCooldownRemaining ?? 0) * 10);
-      if (tenths !== shownCooldown) {
-        const hideCooldown = tenths === 0;
-        if (cooldown.hidden !== hideCooldown) cooldown.hidden = hideCooldown;
-        if (hint.hidden === hideCooldown) hint.hidden = !hideCooldown;
-        if (!hideCooldown) cooldownTime.textContent = (tenths / 10).toFixed(1);
-        shownCooldown = tenths;
+      let barkLabel = '吠叫';
+      let barkHint = '点按轻叫 · 长按蓄力';
+      if (mode === 'charging') {
+        const stage = barkStageForHold(charge * BARK_CHARGE_TIME);
+        barkLabel = '蓄力中';
+        barkHint = `松开 · ${barkProfile(stage).range} 米`;
+      } else if (mode === 'calling') {
+        barkLabel = cueStage === BARK_MAX_STAGE ? '大叫' : '轻叫';
+        barkHint = `${barkProfile(cueStage).range} 米`;
+      } else if (mode === 'awaiting-release') {
+        barkLabel = '已大叫';
+        barkHint = '松开 E 再叫';
+      }
+      if (label.textContent !== barkLabel) label.textContent = barkLabel;
+      if (hint.textContent !== barkHint) hint.textContent = barkHint;
+      const power = needsRelease || (mode === 'calling' && cueStage === BARK_MAX_STAGE)
+        ? 100 : Math.round(charge * 100);
+      if (power !== shownPower) {
+        meter.style.setProperty('--power', `${power}%`);
+        shownPower = power;
       }
 
-      if (barkTime <= 0) return;
+      if ((!bursting && charge <= 0) || !mouth || !camera) {
+        if (!bark.hidden) bark.hidden = true;
+        return;
+      }
+      if (bark.classList.contains('inhaling') === bursting) bark.classList.toggle('inhaling', !bursting);
+
       camera.updateMatrixWorld();
       mouth.updateWorldMatrix(true, false);
       mouthPosition.setFromMatrixPosition(mouth.matrixWorld).project(camera);
@@ -319,11 +338,14 @@ export function createHUD(context) {
       const angle = Math.atan2(Math.min(-halfHeight * 0.068, dy - halfHeight * 0.028), dx);
       const x = (mouthPosition.x + 1) * halfWidth;
       const y = (1 - mouthPosition.y) * halfHeight - lift;
-      const progress = 1 - barkTime / duration;
-      const expansion = 1 - (1 - progress) ** 3;
-      const scale = (0.62 + 0.38 * expansion) * (0.85 + cueStage * 0.17);
-      bark.style.transform = `translate(${x}px, ${y}px) translateY(-50%) rotate(${angle}rad) translateX(${14 + 17 * expansion}%) scale(${scale})`;
-      bark.style.opacity = Math.min(1, (1 - progress) * 2.25);
+      const phase = bursting ? 1 - barkTime / duration : (charge * 3) % 1;
+      const expansion = 1 - (1 - phase) ** 3;
+      const offset = bursting ? 14 + 17 * expansion : 50 - 39 * phase;
+      const scale = bursting
+        ? (0.62 + 0.38 * expansion) * (0.85 + cueStage * 0.17)
+        : 0.62 - 0.18 * phase;
+      bark.style.transform = `translate(${x}px, ${y}px) translateY(-50%) rotate(${angle}rad) translateX(${offset}%) scale(${scale})`;
+      bark.style.opacity = bursting ? Math.min(1, (1 - phase) * 2.25) : 0.4 + 0.42 * Math.sin(phase * Math.PI);
     }
   };
 }

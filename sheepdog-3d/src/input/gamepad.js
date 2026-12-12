@@ -3,16 +3,21 @@ const DEAD_ZONE = 0.18;
 export function createGamepadInput(getGamepads = () => navigator.getGamepads?.() ?? []) {
   let index = null;
   let jumpHeld = false;
+  let waitForBarkRelease = false;
   const movement = { moveX: 0, moveY: 0, sprint: false, jump: false, bark: false };
 
   return {
     get connected() { return index !== null; },
+    cancelBark() { waitForBarkRelease = true; },
 
     update() {
       const pads = getGamepads();
-      const current = index === null ? null : pads[index];
-      const pad = current?.connected && current.mapping === 'standard' ? current : pads.find(candidate =>
-        candidate?.connected && candidate.mapping === 'standard');
+      // Report a disconnect for one step before adopting a different pad.
+      // Its neutral B button must not release the previous player's charge.
+      const current = index === null
+        ? pads.find(candidate => candidate?.connected && candidate.mapping === 'standard')
+        : pads[index];
+      const pad = current?.connected && current.mapping === 'standard' ? current : null;
       const nextIndex = pad?.index ?? null;
       const x = pad?.axes[0] ?? 0;
       const y = -(pad?.axes[1] ?? 0);
@@ -23,7 +28,10 @@ export function createGamepadInput(getGamepads = () => navigator.getGamepads?.()
       movement.moveX = scale ? x * scale : 0;
       movement.moveY = scale ? y * scale : 0;
       movement.sprint = pad?.buttons[7]?.pressed ?? false;
-      movement.bark = pad?.buttons[1]?.pressed ?? false;
+      const bark = pad?.buttons[1]?.pressed ?? false;
+      if (nextIndex !== index) waitForBarkRelease = true;
+      if (!bark) waitForBarkRelease = false;
+      movement.bark = bark && !waitForBarkRelease;
       movement.jump = nextIndex === index && jump && !jumpHeld;
       jumpHeld = jump;
       index = nextIndex;

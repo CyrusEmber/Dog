@@ -10,6 +10,7 @@ import { sheepSpawnRadius } from './world/sheep-size.js';
 import { createDog } from './entities/dog.js';
 import { createBarkAudio } from './entities/bark-audio.js';
 import barkUrl from './assets/bark.mp3?inline';
+import inhaleUrl from './assets/inhale.mp3?inline';
 import { clearObstacleSpawns } from './entities/animal-contact.js';
 import { createSheepManager } from './entities/sheep.js';
 import { initSheepBarkListener } from './entities/sheep-ai.js';
@@ -45,7 +46,7 @@ export async function bootGame(options = {}) {
 // --- FALLBACKS: noop stubs so single-system failures don't cascade ---
 const FALLBACKS = {
   input:       () => ({ state: {}, move: { x: 0, y: 0 }, look: { dx: 0, dy: 0 }, sprint: false, locked: false, pressed: () => false, down: () => false, update() {}, endFrame() {}, requestLock() {}, setEnabled() {}, destroy() {} }),
-  dog:         () => ({ group: { position: new THREE.Vector3(), rotation: new THREE.Euler() }, velocity: new THREE.Vector3(), update() {}, syncRide() {}, position: new THREE.Vector3(), rotation: new THREE.Euler(), yaw: 0, speed: 0, feetY: 0, ridingSheep: null, barkCooldownRemaining: 0, onGround: true }),
+  dog:         () => ({ group: { position: new THREE.Vector3(), rotation: new THREE.Euler() }, velocity: new THREE.Vector3(), update() {}, syncRide() {}, position: new THREE.Vector3(), rotation: new THREE.Euler(), yaw: 0, speed: 0, feetY: 0, ridingSheep: null, barkCharge: 0, onGround: true }),
   sheep:       () => ({ list: [], active: false, update() {}, spawn() {}, moveContact() {} }),
   pen:         () => ({ position: new THREE.Vector3(), hasCrossed: () => false }),
   grass:       () => ({ update() {} }),
@@ -197,8 +198,7 @@ return (async () => {
 
   try { createGameOverUI(context); } catch (err) { console.error('[boot] gameOverUI:', err); }
   await initializeSystem('hud',         () => createHUD(context));
-  await initializeSystem('barkAudio',   () => createBarkAudio(context, barkUrl));
-  if (context.barkAudio) window.addEventListener('blur', context.barkAudio.stop);
+  await initializeSystem('barkAudio',   () => createBarkAudio(context, barkUrl, inhaleUrl));
   await initializeSystem('visualizers', () => createDebugVisualizers(context));
   network?.attach(context);
 
@@ -223,7 +223,6 @@ return (async () => {
       params[name] = value;
     },
     onVisibilityChange(open) {
-      if (open) context.barkAudio?.stop();
       context.input.setEnabled(!open && (network ? network.playing : context.flow.state === 'playing'));
     }
   }));

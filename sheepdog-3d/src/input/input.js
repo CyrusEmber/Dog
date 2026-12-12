@@ -21,6 +21,9 @@ export function createInput(context) {
   const canvas = context.renderer.domElement;
   const down = new Set();
   const pressedSet = new Set();
+  // Keep every completed press, even when several taps land in one render frame.
+  const barkReleases = [];
+  let barkStart = 0;
   let enabled = true;
 
   const api = {
@@ -33,6 +36,9 @@ export function createInput(context) {
 
     down(action) { return down.has(action); },
     pressed(action) { return pressedSet.has(action); },
+    barkReleases,
+    get barkSeconds() { return down.has('bark') ? Math.max(0, performance.now() - barkStart) / 1000 : 0; },
+    cancelBark,
 
     update(dt) {
       let x = (down.has('right') ? 1 : 0) - (down.has('left') ? 1 : 0);
@@ -51,6 +57,7 @@ export function createInput(context) {
 
     endFrame() {
       pressedSet.clear();
+      barkReleases.length = 0;
       api.look.dx = 0;
       api.look.dy = 0;
     },
@@ -92,19 +99,32 @@ export function createInput(context) {
     const action = KEY_BINDINGS[e.code];
     if (!enabled || !action || isTypingTarget(e.target)) return;
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-    if (e.repeat) return;
-    if (!down.has(action)) pressedSet.add(action);
+    if (e.repeat || down.has(action)) return;
+    if (action === 'bark') barkStart = e.timeStamp;
+    pressedSet.add(action);
     down.add(action);
   }
 
   function onKeyUp(e) {
     const action = KEY_BINDINGS[e.code];
+    // Rendering can stall between physical key-up and delivery of the event.
+    if (action === 'bark' && down.has(action)) barkReleases.push((e.timeStamp - barkStart) / 1000);
     if (action) down.delete(action);
+  }
+
+  function cancelBark() {
+    down.delete('bark');
+    pressedSet.delete('bark');
+    barkReleases.length = 0;
+    context.gamepad?.cancelBark();
+    for (const dog of context.dogs ?? []) dog.cancelBark?.();
+    context.barkAudio?.stop();
   }
 
   function releaseAll() {
     down.clear();
     pressedSet.clear();
+    cancelBark();
     api.move.x = 0;
     api.move.y = 0;
     api.sprint = false;

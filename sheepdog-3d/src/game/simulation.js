@@ -9,7 +9,11 @@ export function createSimulationStep(game, update = (_name, dt, system, intent) 
     update('gamepad', dt, gamepad);
     const playing = game.flow.state === 'playing';
     const settingsOpen = game.settings?.panel.open;
-    if (!network && (settingsOpen || (playing && gamepad && !gamepad.connected))) return false;
+    if (!network && settingsOpen) return false;
+    if (playing && gamepad && !gamepad.connected) {
+      game.input.cancelBark?.();
+      return false;
+    }
 
     network?.applyRemote(dt);
     const active = network ? network.playing && !settingsOpen : playing;

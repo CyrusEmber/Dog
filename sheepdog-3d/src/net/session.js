@@ -3,7 +3,7 @@ import { PROTOCOL, MAX_MESSAGE_BYTES, DOG_PACKET, encodeDog, encodeWorld, decode
 import { HIP_HEIGHT } from '../entities/dog.js';
 import { dogObstacleSupport, isAboveSheepBack, sheepBackHeight } from '../entities/animal-contact.js';
 import { triggerBarkJump } from '../entities/sheep-animation.js';
-import { BARK_COOLDOWN, BARK_INTERVAL, BARK_MAX_STAGE } from '../entities/bark.js';
+import { BARK_CHARGE_TIME, BARK_MAX_STAGE } from '../entities/bark.js';
 
 const tokenKey = 'sheepdog.online.token';
 const RECONNECT_MS = 30_000;
@@ -29,7 +29,7 @@ function frameDog(dog, camera = {}) {
   const { x: vx, y: vy, z: vz } = dog.velocity;
   return { id: dog.id, x, y, z, yaw: dog.yaw, vx, vy, vz,
     flags: (dog.onGround ? 1 : 0) | (dog.sprinting ? 2 : 0), ride: dog.ridingSheep?.id,
-    camYaw: camera.yaw ?? dog.aimYaw ?? 0, camPitch: camera.pitch ?? dog.aimPitch ?? 0, cooldown: dog.barkCooldownRemaining };
+    camYaw: camera.yaw ?? dog.aimYaw ?? 0, camPitch: camera.pitch ?? dog.aimPitch ?? 0, cooldown: 0 };
 }
 
 export function createMirrorFlow(sheepCount) {
@@ -75,7 +75,7 @@ export function connectSession({ url, name, onLoad, onStatus }) {
   let hash;
   let peers = new Map();
   let sheepBaseline = new Map();
-  const barkHistory = new Map();
+  const lastFullBarkAt = new Map();
   const dogViews = createInterpolation();
   const sheepViews = createInterpolation();
   const clock = () => Date.now() + clockOffset;
@@ -128,7 +128,7 @@ export function connectSession({ url, name, onLoad, onStatus }) {
       context.dogs.splice(context.dogs.indexOf(dog), 1);
     }
     peers.delete(id);
-    barkHistory.delete(id);
+    lastFullBarkAt.delete(id);
   }
 
   function resetSnapshotState() {
@@ -145,8 +145,8 @@ export function connectSession({ url, name, onLoad, onStatus }) {
   }
   function handleBark(msg) {
     if (!context || phase !== 'playing') return;
-    const { pos: coords, playerId } = msg;
-    let { stage, ridingSheepId } = msg;
+    const { pos: coords, playerId, stage } = msg;
+    let { ridingSheepId } = msg;
     if (!Array.isArray(coords) || coords.length !== 3 || !coords.every(Number.isFinite) ||
         !Number.isInteger(stage) || stage < 0 || stage > BARK_MAX_STAGE) return;
     const dog = context.dogs.find(candidate => candidate.id === playerId);
@@ -155,17 +155,13 @@ export function connectSession({ url, name, onLoad, onStatus }) {
     const pos = new THREE.Vector3(...coords);
     if (id === 0) {
       if (pos.distanceTo(dog.position) > 5) return;
-      const now = Date.now();
-      const previous = barkHistory.get(playerId);
-      const continuing = previous && stage > 0;
-      if (previous) {
-        const earliest = continuing ? previous.nextAt : previous.at + BARK_COOLDOWN * 1000;
-        if (now + BARK_JITTER_MS < earliest) return;
+      // Separate releases can arrive in a batch. Only rate-limit repeated full barks.
+      if (stage === BARK_MAX_STAGE) {
+        const now = Date.now();
+        const previous = lastFullBarkAt.get(playerId);
+        if (previous !== undefined && now - previous + BARK_JITTER_MS < BARK_CHARGE_TIME * 1000) return;
+        lastFullBarkAt.set(playerId, now);
       }
-      // Limit progression using accepted barks so a held key can recover after a delayed or rejected packet.
-      stage = Math.min(stage, continuing ? previous.stage + 1 : 0);
-      const nextAt = Math.max(now, continuing ? previous.nextAt : now) + BARK_INTERVAL * 1000;
-      barkHistory.set(playerId, { stage, at: now, nextAt });
       // A bark is sent before this frame's dog pose. Check the claimed ride at the bark position.
       const sheep = Number.isInteger(ridingSheepId) ? context.sheep.list[ridingSheepId] : undefined;
       ridingSheepId = barkFromBack(sheep, pos) ? sheep.id : undefined;
@@ -229,7 +225,7 @@ export function connectSession({ url, name, onLoad, onStatus }) {
       case 'roster':
         roster = message.players;
         if (id === 0) {
-          for (const player of roster) if (player.online === false) barkHistory.delete(player.id);
+          for (const player of roster) if (player.online === false) lastFullBarkAt.delete(player.id);
         }
         startWhenReady();
         break;
@@ -272,7 +268,7 @@ export function connectSession({ url, name, onLoad, onStatus }) {
         pendingResult = undefined;
         resetSnapshotState();
         sheepBaseline.clear();
-        barkHistory.clear();
+        lastFullBarkAt.clear();
         peers.clear();
         keyframe = nextPacket = 0;
         sequence = 0;

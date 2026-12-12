@@ -111,12 +111,12 @@ test('relay locks the roster, preserves snapshot order under jitter, and recover
 
   host.send('state', { epoch: 0, state: 'playing' });
   await countdownGuest.take('state');
-  countdownGuest.send('bark', { epoch: 0, playerId: 3, pos: [1, 2, 3], stage: 2 });
+  countdownGuest.send('bark', { epoch: 0, playerId: 3, pos: [1, 2, 3], stage: 3 });
   const bark = await host.take('bark');
   assert.equal(bark.playerId, 1);
-  assert.equal(bark.stage, 2);
-  host.send('bark', { ...bark, stage: 1 });
-  assert.equal((await third.take('bark')).stage, 1);
+  assert.equal(bark.stage, 3);
+  host.send('bark', bark);
+  assert.equal((await third.take('bark')).stage, 3);
   const world = (seq, full, sheep) => host.ws.send(encodeWorld({
     epoch: 0, seq, at: 1000 + seq * 50, full, timeLeft: 80, penned: seq > 0 ? 1 : 0, dogs: [], sheep
   }, FIELD_BOUNDS));
@@ -250,7 +250,7 @@ test('in-place reconnect removes departed dogs before the following roster messa
   assert.equal(scene.children.length, 2);
 });
 
-test('host validates and relays guest bark stages while allowing jitter and recovery', t => {
+test('host relays batched light barks and limits repeated full barks with jitter tolerance', t => {
   const { game, receive, sent } = setupSession(t, 0);
   let now = 10_000;
   t.mock.method(Date, 'now', () => now);
@@ -268,50 +268,40 @@ test('host validates and relays guest bark stages while allowing jitter and reco
   bark(4);
   bark(1.5);
   assert.equal(heard.length, 0);
-  bark(0, { ridingSheepId: 99 });
-  assert.deepEqual(heard[0], { dogId: 1, remote: true, pos: new Vector3(1, 2, 3), stage: 0, ridingSheepId: undefined });
+  bark(3, { ridingSheepId: 99 });
+  assert.deepEqual(heard[0], { dogId: 1, remote: true, pos: new Vector3(1, 2, 3), stage: 3, ridingSheepId: undefined });
   assert.deepEqual(forwarded()[0], { protocol: PROTOCOL, type: 'bark', epoch: 0, playerId: 1,
-    pos: [1, 2, 3], stage: 0 });
+    pos: [1, 2, 3], stage: 3 });
 
-  now = 10_200;
+  now = 10_050;
+  bark(0);
   bark(1);
-  now = 10_400;
-  bark(1);
-  now = 10_800;
+  bark(0);
   bark(2);
-  now = 10_900;
   bark(3);
-  now = 11_400;
+  now = 11_100;
+  bark(2);
   bark(3);
-  now = 11_900;
   bark(3);
-  now = 12_500;
-  bark(0);
-  assert.deepEqual(heard.map(event => event.stage), [0, 1, 2, 3, 3]);
-
-  now = 14_000;
-  bark(3);
-  now = 14_500;
-  bark(3);
-  now = 16_350;
-  bark(0);
-  assert.deepEqual(heard.map(event => event.stage), [0, 1, 2, 3, 3, 3, 3, 0]);
+  assert.deepEqual(heard.map(event => event.stage), [3, 0, 1, 0, 2, 2, 3]);
   assert.deepEqual(pose.mock.calls.map(call => call.arguments[0]), heard.map(event => event.stage));
   assert.deepEqual(forwarded().map(message => message.stage), heard.map(event => event.stage));
 });
 
-test('host preserves the stages of a slow guest holding the bark button', t => {
+test('host validates full bark timing independently for each guest', t => {
   const { game, receive } = setupSession(t, 0);
   let now = 10_000;
   t.mock.method(Date, 'now', () => now);
   const heard = [];
-  game.events.on('dog:bark', ({ stage }) => heard.push(stage));
-  // A guest rendering at 5 fps with dt clamped to .05 reaches each .5-second beat every 2 seconds.
-  for (const stage of [0, 1, 2, 3, 3]) {
-    receive('bark', { playerId: 1, pos: [0, 0, 0], stage });
-    now += 2000;
-  }
-  assert.deepEqual(heard, [0, 1, 2, 3, 3]);
+  game.events.on('dog:bark', ({ dogId, stage }) => heard.push([dogId, stage]));
+  const bark = (playerId, stage) => receive('bark', { playerId, pos: [0, 0, 0], stage });
+  bark(1, 3);
+  now += 100;
+  bark(1, 3);
+  bark(2, 3);
+  now += 1100;
+  bark(1, 3);
+  assert.deepEqual(heard, [[1, 3], [2, 3], [1, 3]]);
 });
 
 test('host uses ride geometry at the time of a bark before the updated guest pose arrives', t => {
@@ -326,7 +316,7 @@ test('host uses ride geometry at the time of a bark before the updated guest pos
   const backY = sheepBackHeight(sheep) + HIP_HEIGHT;
   let now = 10_000;
   t.mock.method(Date, 'now', () => now);
-  const bark = (y, ridingSheepId) => receive('bark', { playerId: 1, pos: [0, y, 0], stage: 0, ridingSheepId });
+  const bark = (y, ridingSheepId) => receive('bark', { playerId: 1, pos: [0, y, 0], stage: 1, ridingSheepId });
   const lastBark = () => sent.map(JSON.parse).findLast(message => message.type === 'bark');
 
   receiveDog({ y: HIP_HEIGHT });
@@ -379,26 +369,25 @@ test('a guest riding a moving sheep can bark from the interpolated back but not 
   assert.equal(barkAt(-3), undefined);
 });
 
-test('host resets guest bark progression after reconnect and restart', t => {
+test('host resets guest full bark timing after reconnect and restart', t => {
   const { game, receive } = setupSession(t, 0);
   let now = 10_000;
   t.mock.method(Date, 'now', () => now);
   const heard = [];
   game.events.on('dog:bark', ({ stage }) => heard.push(stage));
   const bark = (stage, epoch = 0) => receive('bark', { playerId: 1, pos: [0, 0, 0], stage, epoch });
-  bark(0);
-  now += 500;
-  bark(1);
+  bark(3);
+  now += 100;
+  bark(3);
   receive('roster', { players: [{ id: 0, online: true }, { id: 1, online: false }] });
   receive('roster', { players: [{ id: 0, online: true }, { id: 1, online: true }] });
-  now += 500;
   bark(3);
   receive('restart', { epoch: 1 });
-  bark(0, 1);
+  bark(3, 1);
   receive('state', { epoch: 1, state: 'playing' });
-  bark(0);
-  bark(0, 1);
-  assert.deepEqual(heard, [0, 1, 0, 0]);
+  bark(3);
+  bark(3, 1);
+  assert.deepEqual(heard, [3, 3, 3]);
 });
 
 test('guest sends its local bark stage and plays other dogs without echoing its own bark', t => {

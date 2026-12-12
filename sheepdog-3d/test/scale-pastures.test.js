@@ -189,14 +189,26 @@ for (const sheepScale of [1.3, 1.75]) {
   });
 }
 
+function repeatBark(input, holdFrames, releaseFrames) {
+  let framesLeft = 0;
+  let held = false;
+  input.down = action => action === 'bark' && held;
+  return ready => {
+    if (framesLeft === 0 && ready) framesLeft = holdFrames + releaseFrames;
+    held = framesLeft > releaseFrames;
+    if (framesLeft > 0) framesLeft--;
+  };
+}
+
 function driveLine(game, dt) {
   for (const sheep of game.sheep.list) sheep.model.rotation.y = 0;
   game.input.sprint = true;
-  game.input.down = action => action === 'bark';
+  const bark = repeatBark(game.input, Math.round(.65 / dt), 1);
   for (let i = 0; i < 40 / dt && game.flow.state === 'playing'; i++) {
     const outside = game.sheep.list.filter(s => s.state !== 'penned');
     const tail = Math.min(...outside.map(s => s.position.z));
     game.input.move.y = game.dog.position.z < Math.min(-6, tail - 4) ? -1 : 0;
+    bark(true);
     tick(game, dt);
   }
   assert.equal(game.flow.state, 'victory');
@@ -235,6 +247,7 @@ for (const name of trials) {
     const entries = new Set();
     game.events.on('sheep:penned', ({ id }) => entries.add(id));
     const dt = .05;
+    const bark = repeatBark(game.input, Math.round(.2 / dt), Math.round(.4 / dt));
     let remaining = (name === 'pasture-c' ? game.flow.timeLeft : 60) / dt;
     function moveTo(px, pz, circling, canBark) {
       assert.ok(remaining-- > 0, `Time limit reached with ${entries.size}/12 penned`);
@@ -244,7 +257,7 @@ for (const name of trials) {
       game.input.move.x = x / Math.max(distance, 2);
       game.input.move.y = -z / Math.max(distance, 2);
       game.input.sprint = circling || distance > 4;
-      game.input.down = action => action === 'bark' && canBark && distance < 1.4;
+      bark(canBark && distance < 1.4);
       tick(game, dt);
       return distance;
     }

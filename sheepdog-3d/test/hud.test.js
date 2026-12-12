@@ -44,7 +44,7 @@ function hudDocument(t) {
   return { root, elements, writes: () => writes };
 }
 
-test('HUD follows live flow and bark cooldown, freezes while hidden, and only mutates on change', async t => {
+test('HUD follows live flow and the player bark, freezes while hidden, and only mutates on change', t => {
   const { root, elements, writes } = hudDocument(t);
   const events = createEventBus();
   let barking = false;
@@ -63,8 +63,7 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   const count = elements.get('hud-count');
   const gain = elements.get('hud-gain');
   const time = elements.get('hud-time');
-  const cooldown = elements.get('hud-cooldown');
-  const cooldownTime = elements.get('hud-cooldown-time');
+  const barkLabel = elements.get('hud-bark-label');
   let barkingDogId;
   events.on('dog:bark', ({ dogId }) => { barkingDogId = dogId; });
 
@@ -76,15 +75,17 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   assert.equal(elements.get('hud-total').textContent, '5');
   assert.equal(time.textContent, '01:58');
   assert.equal(gain.hidden, true);
-  assert.equal(cooldown.hidden, true);
+  assert.equal(barkLabel.textContent, '吠叫');
+  assert.equal(elements.has('hud-cooldown'), false);
 
   events.emit('sheep:penned', {});
   barking = true;
   context.dog.update(0.05);
-  assert.equal(barkingDogId, context.dog.id);
+  assert.equal(barkingDogId, undefined);
   assert.equal(context.dog.mouth?.name, 'Socket_Mouth');
   barking = false;
-  for (let frame = 0; frame < 17; frame++) context.dog.update(0.048);
+  context.dog.update(0.05);
+  assert.equal(barkingDogId, context.dog.id);
   context.flow.update(107.7);
   hud.update(0.05);
   assert.equal(count.textContent, '1');
@@ -93,8 +94,7 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   assert.equal(gain.hidden, false);
   assert.equal(time.textContent, '00:11');
   assert.equal(time.classList.contains('is-urgent'), false);
-  assert.equal(cooldownTime.textContent, '1.2');
-  assert.equal(cooldown.hidden, false);
+  assert.equal(barkLabel.textContent, '轻叫');
 
   const stableWrites = writes();
   hud.update(0.05);
@@ -114,7 +114,7 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   assert.equal(root.hidden, false);
   assert.equal(gain.hidden, false);
   assert.equal(gainOpacity(), fadingOpacity);
-  assert.equal(cooldownTime.textContent, '1.2');
+  assert.equal(barkLabel.textContent, '吠叫');
 
   events.emit('sheep:penned', {});
   hud.update(0.05);
@@ -126,10 +126,6 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   assert.equal(time.textContent, '00:10');
   assert.equal(time.classList.contains('is-urgent'), true);
   assert.equal(gain.hidden, true);
-  for (let frame = 0; frame < 24; frame++) context.dog.update(0.05);
-  hud.update(0.05);
-  assert.equal(cooldown.hidden, true);
-
   events.emit('sheep:penned', {});
   events.emit('sheep:penned', {});
   hud.update(0.05);
@@ -155,7 +151,7 @@ test('HUD can render a degraded flow that exposes its values only in a snapshot'
       state: 'playing',
       getState: () => ({ state: 'playing', sheepInPen: 0, totalSheep: 12, timeLeft: 180 })
     },
-    dog: { barkCooldownRemaining: 1.2 }
+    dog: { barkCharge: 0.25 }
   });
 
   hud.update(0);
@@ -163,7 +159,7 @@ test('HUD can render a degraded flow that exposes its values only in a snapshot'
   assert.equal(elements.get('hud-count').textContent, '0');
   assert.equal(elements.get('hud-total').textContent, '12');
   assert.equal(elements.get('hud-time').textContent, '03:00');
-  assert.equal(elements.get('hud-cooldown-time').textContent, '1.2');
+  assert.equal(elements.get('hud-bark-meter').style.getPropertyValue('--power'), '25%');
 });
 
 test('mouth cue follows the player bark direction and clears on expiry, settings, or restart', t => {
@@ -184,7 +180,7 @@ test('mouth cue follows the player bark direction and clears on expiry, settings
 
   camera.position.set(6, 4, 0);
   camera.lookAt(0, 0, 0);
-  events.emit('dog:bark', { dogId: 0, remote: true });
+  events.emit('dog:bark', { dogId: dog.id, remote: true });
   events.emit('dog:bark', { dogId: 3 });
   events.emit('dog:bark');
   hud.update(0);
@@ -196,14 +192,14 @@ test('mouth cue follows the player bark direction and clears on expiry, settings
   assert.ok(angle() < -Math.PI / 2);
   camera.position.set(0, 4, -6);
   camera.lookAt(0, 0, 0);
-  hud.update(0.125);
+  hud.update(0.1);
   assert.ok(Math.abs(angle() + Math.PI / 2) < 1e-6);
   camera.position.set(-6, 4, 0);
   camera.lookAt(0, 0, 0);
-  hud.update(0.0625);
+  hud.update(0.05);
   assert.ok(angle() > -Math.PI / 2);
   assert.ok(bark.style.opacity > 0 && bark.style.opacity < 1);
-  hud.update(0.0625);
+  hud.update(0.06);
   assert.equal(bark.hidden, true);
 
   emitBark();
@@ -225,45 +221,80 @@ test('mouth cue follows the player bark direction and clears on expiry, settings
   assert.equal(bark.hidden, true);
 });
 
-test('a brief bark reads as one beat, a held bark grows at the mouth and shows its reach between beats', t => {
+test('inhaling tracks charge, rapid taps restart the short burst, and a full burst waits for release', t => {
   const { elements } = hudDocument(t);
   globalThis.window = { innerWidth: 1280, innerHeight: 720 };
   t.after(() => { delete globalThis.window; });
   const events = createEventBus();
-  const dog = { id: 0, mouth: new Group(), barkStage: -1, barkCooldownRemaining: 2 };
+  const dog = { id: 0, mouth: new Group(), barkCharge: 0, barkNeedsRelease: false };
   const camera = new PerspectiveCamera(75, 1280 / 720, 0.1, 1000);
   camera.position.set(0, 0, 5);
   const context = { camera, dog, events, sheep: { list: [] } };
   context.flow = createGameFlow(context);
   const hud = createHUD(context);
   const cue = elements.get('hud-bark-cue');
+  const label = elements.get('hud-bark-label');
   const hint = elements.get('hud-bark-hint');
-  const cooldown = elements.get('hud-cooldown');
   const meter = elements.get('hud-bark-meter');
+  const power = () => meter.style.getPropertyValue('--power');
+  const offset = () => Number(cue.style.transform.match(/translateX\(([.\d]+)%\)/)[1]);
   const scale = () => Number(cue.style.transform.match(/scale\(([.\d]+)\)/)[1]);
+  dog.barkCharge = 0.05;
+  hud.update(0);
+  assert.equal(cue.hidden, false);
+  assert.equal(cue.classList.contains('inhaling'), true);
+  assert.equal(label.textContent, '蓄力中');
+  assert.equal(hint.textContent, '松开 · 4 米');
+  assert.equal(power(), '5%');
+  const inhaleStart = offset();
+  dog.barkCharge = 0.2;
+  hud.update(0);
+  assert.ok(offset() < inhaleStart);
+  assert.equal(hint.textContent, '松开 · 8 米');
+  assert.equal(power(), '20%');
+
+  dog.barkCharge = 0;
   events.emit('dog:bark', { dogId: 0, stage: 0 });
   hud.update(0);
-  assert.equal(hint.textContent, '8 米');
-  assert.equal(meter.style.getPropertyValue('--power'), '25%');
+  assert.equal(cue.classList.contains('inhaling'), false);
+  assert.equal(label.textContent, '轻叫');
+  assert.equal(hint.textContent, '4 米');
+  assert.equal(power(), '0%');
+  const shortStart = offset();
   const initial = scale();
-  hud.update(0.26);
-  assert.equal(cooldown.hidden, false);
-  dog.barkStage = 3;
+  hud.update(0.12);
+  assert.ok(offset() > shortStart);
+  events.emit('dog:bark', { dogId: 0, stage: 0 });
+  hud.update(0);
+  assert.equal(offset(), shortStart);
+  assert.equal(cue.style.opacity, 1);
+  hud.update(0.12);
+  assert.equal(cue.hidden, false);
+
+  events.emit('dog:bark', { dogId: 0, stage: 2 });
+  hud.update(0);
+  assert.equal(label.textContent, '轻叫');
+  assert.equal(hint.textContent, '11 米');
+  assert.equal(cue.classList.contains('loud'), false);
+  assert.equal(cue.classList.contains('echoing'), true);
+
+  dog.barkNeedsRelease = true;
   events.emit('dog:bark', { dogId: 0, stage: 3 });
   hud.update(0);
   assert.ok(scale() > initial);
   assert.ok(cue.classList.contains('loud'));
-  assert.equal(meter.style.getPropertyValue('--power'), '100%');
-  hud.update(0.47);
-  assert.equal(cue.hidden, true);
-  assert.equal(elements.get('hud-bark-label').textContent, '连叫');
+  assert.equal(label.textContent, '大叫');
   assert.equal(hint.textContent, '17 米');
-  assert.equal(hint.hidden, false);
-  assert.equal(cooldown.hidden, true);
-  events.emit('dog:bark', { dogId: 0, stage: 3 });
-  dog.barkStage = -1;
+  assert.equal(power(), '100%');
+  hud.update(0.45);
+  assert.equal(cue.hidden, true);
+  assert.equal(label.textContent, '已大叫');
+  assert.equal(hint.textContent, '松开 E 再叫');
+  assert.equal(power(), '100%');
   hud.update(0.05);
-  assert.equal(cue.hidden, false);
-  assert.equal(cooldown.hidden, false);
-  assert.equal(hint.hidden, true);
+  assert.equal(cue.hidden, true);
+  dog.barkNeedsRelease = false;
+  hud.update(0);
+  assert.equal(label.textContent, '吠叫');
+  assert.equal(power(), '0%');
 });

@@ -54,7 +54,8 @@ test('reset restores penned sheep, dog state, flow and the grazing map', async (
   assert.deepEqual(first.position.toArray(), start.toArray());
   assert.deepEqual(game.dog.position.toArray(), dogStart.toArray());
   assert.equal(game.dog.ridingSheep, null);
-  assert.equal(game.dog.barkCooldownRemaining, 0);
+  assert.equal(game.dog.barkCharge, 0);
+  assert.equal(game.dog.barkNeedsRelease, false);
   assert.deepEqual(game.flow.getState(), { state: 'playing', timeLeft: 180, sheepInPen: 0, totalSheep: 12 });
   assert(game.terrain.grazing.texture.image.data.every(value => value === 255), 'grazing data is not fully restored');
 });
