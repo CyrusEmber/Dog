@@ -118,7 +118,10 @@ test('shrinking warns about a rock crossing the wall even when its centre stays 
   editor.importFromJson(JSON.stringify({
     fieldScale: 1.5, sheep: [], props: [{ type: 'rock', size: 2, pos: [45.9, 0] }]
   }));
-  assert.equal(editor.getSizeView().clippedProps, 0);
+  const original = editor.getSizeView();
+  close(original.playableWidth, 138.225);
+  close(original.playableDepth, 87.225);
+  assert.equal(original.clippedProps, 0);
   editor.setSizeProp('fieldScale', 1);
   const view = editor.getSizeView();
   close(view.playableWidth, 92.15);

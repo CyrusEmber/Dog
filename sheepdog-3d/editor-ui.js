@@ -44,8 +44,8 @@ function syncSizes() {
   const view = editor.getSizeView();
   for (const [key, input] of Object.entries(sizeInputs)) input.value = Number((view[key] * 100).toFixed(10));
   for (const button of scalePresets) button.setAttribute('aria-pressed', String(Number(button.dataset.fieldScale) === view.fieldScale));
-  const meters = value => Number(value.toFixed(2));
-  byId('field-dimensions').textContent = `墙内 ${meters(view.playableWidth)} × ${meters(view.playableDepth)} m · 面积 ×${meters(view.fieldScale ** 2)}`;
+  const display = value => Number(value.toFixed(3));
+  byId('field-dimensions').textContent = `墙内 ${display(view.playableWidth)} × ${display(view.playableDepth)} m · 面积 ×${display(view.fieldScale ** 2)}`;
   byId('reset-sheep-size').disabled = view.sheepScale === 1 && view.sizeVariation === DEFAULT_VARIATION;
 
   const { gates, recommendedWidth } = view;
@@ -55,8 +55,8 @@ function syncSizes() {
   for (const { team, width } of gates) byId(team ? 'pen-width-' + team : 'pen-width').value = width;
   if (!hasTeams) byId('pen-rotation').value = gates[0].rotation;
   const widths = gates.map(({ team, effectiveWidth }) =>
-    `${teamLabels[team] ?? ''}${meters(effectiveWidth)} m`).join('、');
-  byId('pen-width-info').textContent = `建议宽度 ${meters(recommendedWidth)} m，实际 ${widths}`;
+    `${teamLabels[team] ?? ''}${display(effectiveWidth)} m`).join('、');
+  byId('pen-width-info').textContent = `建议宽度 ${display(recommendedWidth)} m，实际 ${widths}`;
   const narrow = gates.filter(({ width }) => width < recommendedWidth);
   byId('adapt-gates').disabled = narrow.length === 0;
 
