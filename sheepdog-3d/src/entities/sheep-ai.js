@@ -125,17 +125,18 @@ function canWalkTo(sheep, context, target) {
 function chooseGrazePoint(sheep, context, nearest) {
   const { rng } = sheep.behavior;
   const foodie = sheep.personality === 'foodie';
-  const minDistance = foodie ? 1 : 1.5;
-  const maxDistance = foodie ? 2.5 : 4;
+  const patch = context.tutorial?.grazingPatch;
+  const minDistance = patch ? patch.radius * .4 : foodie ? 1 : 1.5;
+  const maxDistance = patch?.radius ?? (foodie ? 2.5 : 4);
   const bounds = context.terrain?.bounds ?? FIELD_BOUNDS;
   const minX = bounds.minX + EDGE_MARGIN;
   const maxX = bounds.maxX - EDGE_MARGIN;
   const minZ = bounds.minZ + EDGE_MARGIN;
   const maxZ = bounds.maxZ - EDGE_MARGIN;
-  const startX = clamp(sheep.position.x, minX, maxX);
-  const startZ = clamp(sheep.position.z, minZ, maxZ);
+  const startX = patch?.x ?? clamp(sheep.position.x, minX, maxX);
+  const startZ = patch?.z ?? clamp(sheep.position.z, minZ, maxZ);
   const target = new Vector3();
-  if (foodie) {
+  if (foodie && !patch) {
     const nearbyFood = context.party?.food.find(([x, z]) =>
       Math.hypot(x - startX, z - startZ) <= 6);
     if (nearbyFood) {
@@ -144,7 +145,6 @@ function chooseGrazePoint(sheep, context, nearest) {
     }
   }
   let bareTarget = null;
-  const patch = context.tutorial?.grazingPatch;
   for (let attempt = 0; attempt < 12; attempt++) {
     const canRejoin = attempt === 0 && nearest?.distanceSq > (sheep.sizeClass === 'lamb' ? 3.5 : 4.5) ** 2;
     const direction = canRejoin
@@ -157,7 +157,6 @@ function chooseGrazePoint(sheep, context, nearest) {
       startZ + Math.sin(direction) * distance
     );
     if (target.x < minX || target.x > maxX || target.z < minZ || target.z > maxZ) continue;
-    if (patch && Math.hypot(target.x - patch.x, target.z - patch.z) > patch.radius) continue;
     if (!canWalkTo(sheep, context, target)) continue;
     if (!context.terrain?.cover?.isCovered(target.x, target.z)) return target;
     bareTarget ??= target.clone();
@@ -534,13 +533,21 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
     behavior.drivenHeading = null;
     behavior.drivenTime = behavior.bend = 0;
   }
+  const watching = context.tutorial?.watching &&
+    (sheep.state === 'graze' || sheep.state === 'roam' || sheep.state === 'settle');
+  if (watching) behavior.vigilance = 1;
   const focus = behavior.response?.delay > 0 ? behavior.response.focus : dog?.position;
-  if (focus && !response && (behavior.standOff > 0 || sheep.state === 'alert' || sheep.state === 'recover' ||
+  if (focus && !response && (watching || behavior.standOff > 0 || sheep.state === 'alert' || sheep.state === 'recover' ||
       (behavior.vigilance > .1 && sheep.state === 'graze'))) {
     const angle = Math.atan2(focus.x - position.x, focus.z - position.z) - sheep.model.rotation.y;
     const turn = Math.atan2(Math.sin(angle), Math.cos(angle));
     // Keep looking over the same shoulder while the dog crosses directly behind.
     if (Math.abs(turn) < Math.PI - .2 || behavior.glance === 0) behavior.glance = clamp(turn, -.72, .72);
+    if (watching) {
+      // Turn the shoulders only as far as the neck can't reach.
+      const step = YIELD_TURN_RATE * dt;
+      sheep.pivotHeading = sheep.model.rotation.y + clamp(turn - behavior.glance, -step, step);
+    }
   } else behavior.glance = 0;
 
   if (sheep.state === 'yield' || sheep.state === 'flee') {
@@ -586,7 +593,8 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
     steerDriven(sheep, desired, dt, waitAtGate || (gateTraffic && atGate), closeYield);
   } else if (sheep.state === 'recover') {
     recoverFromDog(sheep, context, dt);
-  } else if (sheep.state === 'alert' || (behavior.vigilance > .1 && sheep.state === 'graze' && !behavior.follow)) {
+  } else if (watching || sheep.state === 'alert' ||
+      (behavior.vigilance > .1 && sheep.state === 'graze' && !behavior.follow)) {
     velocity.set(0, 0, 0);
   } else {
     if (context.party?.phase === 2 && sheep.personality === 'mischievous' && sheep.state === 'graze') {

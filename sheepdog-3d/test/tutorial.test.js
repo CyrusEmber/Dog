@@ -28,30 +28,41 @@ function advance(game, seconds, dt = DT) {
   for (let frame = 0; frame < Math.round(seconds / dt); frame++) tick(game, dt);
 }
 
-function playTutorial(game, dt, bark) {
+function stopAtPawPrint(game, dt) {
+  const target = game.tutorial.target;
   game.input.move.y = 1;
   advance(game, 1, dt);
-  game.input.move.y = 0;
-  advance(game, 1 / 3, dt);
-  assert.equal(game.tutorial.step, 'bark');
+  assert.equal(game.tutorial.step, 'approach');
   assert.equal(game.tutorial.moved, true);
+  game.input.move.y = 0;
+  advance(game, .2, dt);
+  assert.equal(game.tutorial.step, 'approach', 'show the paw print while the dog settles');
+  assert.deepEqual(game.tutorial.target, target);
+  advance(game, .5, dt);
+  assert.equal(game.tutorial.step, 'bark');
+  assert.equal(game.tutorial.key, 'bark');
   assert.equal(game.tutorial.barked, false);
+}
 
-  game.input.down = action => bark && action === 'bark';
+function fullBark(game, dt) {
+  game.input.down = action => action === 'bark';
   advance(game, 1.3, dt);
   game.input.down = () => false;
-  advance(game, .52, dt);
-  if (bark) assert.equal(game.tutorial.step, 'herd');
-  assert.equal(game.tutorial.barked, bark);
+  assert.equal(game.tutorial.step, 'herd');
+  assert.equal(game.tutorial.barked, true);
+}
 
+function winWithForwardOnly(game, dt) {
   game.input.move.y = 1;
-  for (let frame = 0; frame < 10 / dt && game.flow.state === 'playing'; frame++) tick(game, dt);
+  for (let frame = 0; frame < 10 / dt && game.flow.state === 'playing'; frame++) {
+    tick(game, dt);
+    assert.notEqual(game.tutorial.key, 'bark', 'forward movement never interrupts play with the bark lesson');
+  }
   game.input.move.y = 0;
   assert.equal(game.flow.state, 'victory');
   assert.equal(game.flow.sheepInPen, 1);
   assert.equal(game.sheep.list[0].state, 'penned');
   assert.equal(game.tutorial.moved, true);
-  assert.equal(game.tutorial.barked, bark);
 }
 
 test('the first tutorial has one sheep and leads to the meadow campaign level', () => {
@@ -62,7 +73,7 @@ test('the first tutorial has one sheep and leads to the meadow campaign level', 
   assert.equal(level.seed, 123);
   assert.deepEqual(level.dogStart, [0, 20]);
   assert.deepEqual(level.sheep.map(sheep => sheep.pos), [[0, 5]]);
-  assert.deepEqual(level.pen.pos, [0, 0, -10]);
+  assert.deepEqual(level.pen.pos, [0, 0, -6]);
   assert.equal(level.pen.width, 8);
   assert.equal(nextCampaignLevel('tutorial-01'), 'party-meadow');
 });
@@ -73,15 +84,19 @@ for (const dt of [DT, 1 / 30, .05]) {
     const sheep = game.sheep.list[0];
     const dogStart = game.dog.position.clone();
     const sheepStart = sheep.position.clone();
+    const barks = [];
     const heard = [];
     const outcomes = [];
-    game.events.on('dog:bark', ({ stage, pos }) => {
-      heard.push({ stage, hit: sheep.position.distanceTo(pos) <= barkProfile(stage).range });
-    });
+    game.events.on('dog:bark', ({ stage }) => barks.push(stage));
+    game.events.on('sheep:heard-bark', ({ id, dogId }) => heard.push({ id, dogId }));
     game.events.on('game:end', outcome => outcomes.push(outcome.result));
 
-    playTutorial(game, dt, true);
-    assert.deepEqual(heard, [{ stage: BARK_MAX_STAGE, hit: true }]);
+    stopAtPawPrint(game, dt);
+    fullBark(game, dt);
+    advance(game, .52, dt);
+    winWithForwardOnly(game, dt);
+    assert.deepEqual(barks, [BARK_MAX_STAGE]);
+    assert.deepEqual(heard, [{ id: sheep.id, dogId: game.dog.id }]);
     assert.deepEqual(outcomes, ['victory']);
 
     resetWorld(game);
@@ -93,9 +108,10 @@ for (const dt of [DT, 1 / 30, .05]) {
     assert.equal(game.tutorial.barked, false);
     assert.ok(game.dog.position.equals(dogStart) && sheep.position.equals(sheepStart));
 
-    heard.length = 0;
-    playTutorial(game, dt, false);
-    assert.deepEqual(heard, []);
+    winWithForwardOnly(game, dt);
+    assert.equal(game.tutorial.barked, false);
+    assert.deepEqual(barks, [BARK_MAX_STAGE]);
+    assert.deepEqual(heard, [{ id: sheep.id, dogId: game.dog.id }]);
     assert.deepEqual(outcomes, ['victory', 'victory']);
   });
 }
@@ -104,20 +120,63 @@ test('the tutorial remains playable after the ordinary deadline', () => {
   const game = startTutorial();
   const sheep = game.sheep.list[0];
   const start = sheep.position.clone();
+  const target = { ...game.tutorial.target };
+  assert.deepEqual(target, { kind: 'approach', x: 0, z: 15 });
   const ended = [];
   game.events.on('game:end', result => ended.push(result));
   let furthest = 0;
   for (let i = 0; i < 181; i++) {
     advance(game, 1, .05);
     furthest = Math.max(furthest, Math.hypot(sheep.position.x - start.x, sheep.position.z - start.z));
+    assert.deepEqual(game.tutorial.target, target);
   }
-  assert.ok(furthest > 1 && furthest <= 2.31, 'the sheep moves around without wandering off during the instructions');
+  assert.ok(furthest > .1 && furthest <= .51, 'the sheep grazes inside its opening patch');
   game.dogCamera = { yaw: Math.PI };
   tick(game);
   assert.equal(game.tutorial.key, '', 'do not highlight forward movement with the camera facing away');
   assert.equal(game.flow.state, 'playing');
   assert.equal(game.flow.timeLeft, null);
   assert.deepEqual(ended, []);
+
+  game.dogCamera.yaw = 0;
+  winWithForwardOnly(game, .05);
+});
+
+test('slow reading leaves time to bark and follow the sheep straight into the pen', () => {
+  const game = startTutorial();
+  const sheep = game.sheep.list[0];
+  const { tutorial } = game;
+  advance(game, 25);
+  assert.deepEqual(tutorial.target, { kind: 'approach', x: 0, z: 15 });
+  stopAtPawPrint(game, DT);
+
+  const position = sheep.position.clone();
+  for (let second = 0; second < 60; second++) {
+    advance(game, 1);
+    assert.equal(tutorial.key, 'bark');
+    assert.ok(sheep.behavior.vigilance > .1, 'the sheep looks up during the bark lesson');
+    const yaw = sheep.model.rotation.y + sheep.model.userData.head.rotation.y;
+    const toDog = Math.atan2(game.dog.position.x - sheep.position.x, game.dog.position.z - sheep.position.z);
+    assert.ok(Math.cos(yaw - toDog) > .95, 'the dog can see the sheep looking back');
+    assert.ok(sheep.position.distanceTo(position) <= .1, 'the sheep stands still while the player reads the bark hint');
+  }
+
+  fullBark(game, DT);
+  const feedback = tutorial.hint;
+  assert.equal(tutorial.key, '');
+  advance(game, 1.3);
+  assert.equal(tutorial.hint, feedback);
+  advance(game, .2);
+  assert.equal(tutorial.key, 'move');
+  assert.equal(tutorial.target?.kind, 'gate');
+  advance(game, 4);
+  assert.equal(tutorial.target?.kind, 'gate', 'carryover idle time must not skip the follow instruction');
+  advance(game, 1.3);
+  assert.equal(tutorial.target?.kind, 'behind', 'remind the player after waiting in the herd lesson');
+  game.input.move.y = 1;
+  tick(game);
+  assert.equal(tutorial.target?.kind, 'behind', 'keep the reminder while the dog is still far away');
+  winWithForwardOnly(game, DT);
 });
 
 test('a pause and an audible short bark out of range do not advance the tutorial', () => {
@@ -149,7 +208,96 @@ test('a pause and an audible short bark out of range do not advance the tutorial
   assert.equal(game.flow.state, 'playing');
 });
 
-test('a weak bark near the sheep can be retried, and the lesson guides a dog on the wrong side', () => {
+test('an opening tap preserves the movement hint, but a bark the sheep hears can skip it', () => {
+  const game = startTutorial();
+  const { tutorial } = game;
+  const target = { ...tutorial.target };
+  const barks = [];
+  const heard = [];
+  game.events.on('dog:bark', ({ stage }) => barks.push(stage));
+  game.events.on('sheep:heard-bark', ({ id }) => heard.push(id));
+
+  game.input.down = action => action === 'bark';
+  tick(game);
+  game.input.down = () => false;
+  for (let frame = 0; frame < 30; frame++) {
+    tick(game);
+    assert.equal(tutorial.step, 'approach');
+    assert.equal(tutorial.key, 'move');
+    assert.deepEqual(tutorial.target, target);
+  }
+  assert.deepEqual(barks, [0]);
+  assert.deepEqual(heard, []);
+
+  fullBark(game, DT);
+  assert.deepEqual(barks, [0, BARK_MAX_STAGE]);
+  assert.deepEqual(heard, [game.sheep.list[0].id]);
+  assert.equal(tutorial.moved, false);
+});
+
+test('leaving the paw print cancels the bark lesson and releases the sheep from watching', () => {
+  const game = startTutorial();
+  const { tutorial } = game;
+  const target = { ...tutorial.target };
+  stopAtPawPrint(game, DT);
+  assert.equal(tutorial.watching, true);
+
+  game.input.move.x = 1;
+  advance(game, 1);
+  assert.equal(tutorial.step, 'approach');
+  assert.equal(tutorial.key, 'move');
+  assert.deepEqual(tutorial.target, target);
+  assert.equal(tutorial.watching, false);
+});
+
+test('returning to the paw print after driving the sheep does not restart the bark lesson', () => {
+  const game = startTutorial();
+  const { tutorial } = game;
+  const target = { ...tutorial.target };
+  game.input.move.y = 1;
+  advance(game, 2.15);
+  assert.equal(tutorial.step, 'herd');
+
+  game.input.move.y = -1;
+  advance(game, 1.1);
+  game.input.move.y = 0;
+  for (let frame = 0; frame < 2 / DT; frame++) {
+    tick(game);
+    assert.equal(tutorial.step, 'herd');
+    assert.equal(tutorial.watching, false);
+  }
+  assert.ok(Math.hypot(game.dog.position.x - target.x, game.dog.position.z - target.z) <= tutorial.stanceRadius);
+  assert.equal(tutorial.barked, false);
+});
+
+test('the opening ring stays put even on a detour, and an overshoot gets a backward hint', () => {
+  const game = startTutorial();
+  const { tutorial } = game;
+  const target = { ...tutorial.target };
+  game.input.move.x = 1;
+  advance(game, 2.6);
+  game.input.move.x = 0;
+  game.input.move.y = 1;
+  advance(game, 3.2);
+  game.input.move.y = 0;
+  advance(game, 1.2);
+  assert.deepEqual(tutorial.target, target);
+
+  resetWorld(game);
+  game.input.move.y = 1;
+  advance(game, 1.3);
+  game.input.move.y = 0;
+  advance(game, 5.5);
+  assert.ok(game.dog.position.z < target.z - tutorial.stanceRadius);
+  assert.match(tutorial.hint, / S /);
+  game.input.move.y = -1;
+  advance(game, .33);
+  game.input.move.y = 0;
+  advance(game, .7);
+  assert.equal(tutorial.step, 'bark');
+});
+
+test('a weak bark near the sheep can be retried', () => {
   const game = startTutorial();
   const sheep = game.sheep.list[0];
   const { tutorial } = game;
@@ -159,10 +307,7 @@ test('a weak bark near the sheep can be retried, and the lesson guides a dog on 
     heard.push({ stage, distance: sheep.position.distanceTo(pos) });
   });
 
-  game.input.move.y = 1;
-  advance(game, 1, dt);
-  game.input.move.y = 0;
-  advance(game, 1 / 3, dt);
+  stopAtPawPrint(game, dt);
   game.input.down = action => action === 'bark';
   tick(game, dt);
   game.input.down = () => false;
@@ -173,33 +318,30 @@ test('a weak bark near the sheep can be retried, and the lesson guides a dog on 
   assert.equal(tutorial.step, 'bark');
   assert.equal(tutorial.barked, false);
 
-  game.input.down = action => action === 'bark';
-  advance(game, 1.3, dt);
-  game.input.down = () => false;
-  tick(game, dt);
+  fullBark(game, dt);
   assert.deepEqual(heard.map(({ stage }) => stage), [0, BARK_MAX_STAGE]);
-  assert.equal(tutorial.step, 'herd');
-  assert.equal(tutorial.barked, true);
+});
 
-  resetWorld(game);
-  assert.equal(tutorial.step, 'approach');
-  assert.equal(tutorial.barked, false);
-  assert.equal(tutorial.target.kind, 'approach');
+test('the lesson waits before correcting a wrong stance and suggests driving along a wall', () => {
+  const game = startTutorial();
+  const sheep = game.sheep.list[0];
+  const { tutorial } = game;
+  const dt = .05;
+  stopAtPawPrint(game, dt);
+  fullBark(game, dt);
+  advance(game, 1.6, dt);
 
-  game.input.move.x = 1;
-  advance(game, 1.9, dt);
-  game.input.move.x = 0;
-  game.input.move.y = 1;
-  // Walk past the grazing patch even if the sheep moved towards the pen.
-  advance(game, 3.75, dt);
-  game.input.move.y = 0;
-  advance(game, .2, dt);
-
+  // Start on the gate side with enough space that ordinary pressure cannot move the sheep.
+  const gate = game.pen.position;
+  const { x, z } = sheep.position;
+  game.dog.position.set(x + (gate.x - x) * 2, game.dog.position.y, z + (gate.z - z) * 2);
+  advance(game, .8, dt);
+  assert.notEqual(tutorial.target?.kind, 'behind');
+  advance(game, .3, dt);
   assert.equal(tutorial.key, 'move');
   assert.equal(tutorial.target.kind, 'behind');
-  const { x, z } = sheep.position;
-  const gate = game.pen.position;
-  const offset = (target) => (target.x - x) * (x - gate.x) + (target.z - z) * (z - gate.z);
+  const offset = (target) => (target.x - sheep.position.x) * (sheep.position.x - gate.x) +
+    (target.z - sheep.position.z) * (sheep.position.z - gate.z);
   assert.ok(offset(game.dog.position) < 0 && offset(tutorial.target) > 0);
 
   // At the perimeter the intended spot can be inside the sheep itself.
@@ -208,4 +350,5 @@ test('a weak bark near the sheep can be retried, and the lesson guides a dog on 
   tutorial.update(dt);
   assert.equal(tutorial.target, null);
   assert.equal(tutorial.key, 'move');
+  assert.match(tutorial.hint, /沿墙/);
 });

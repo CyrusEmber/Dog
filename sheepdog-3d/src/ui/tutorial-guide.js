@@ -2,8 +2,6 @@ import { Group, Mesh, RingGeometry, Vector3, DynamicDrawUsage } from 'three';
 import { createWeatherMaterial } from '../render/base-material.js';
 import { registerMaterial } from '../weather/weather.js';
 
-const RADIUS = 1.25;
-
 function groundRing(inner, outer, color, opacity) {
   const material = createWeatherMaterial('fabric', {
     baseColor: color, snowAccumulation: 0, wetDarkening: 0
@@ -24,10 +22,11 @@ function groundRing(inner, outer, color, opacity) {
 // tall grass and the opening wide shot cannot hide the destination.
 export function createTutorialGuide(context, marker) {
   const { scene, terrain, camera } = context;
+  const radius = context.tutorial.stanceRadius;
   const point = new Vector3();
   const ring = new Group();
   ring.name = 'Tutorial guide';
-  ring.add(groundRing(0, RADIUS - .11, 0xffae22, .32), groundRing(RADIUS - .11, RADIUS, 0xffcd42, .94));
+  ring.add(groundRing(0, radius - .11, 0xffae22, .32), groundRing(radius - .11, radius, 0xffcd42, .94));
   ring.visible = false;
   scene.add(ring);
 
