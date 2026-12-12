@@ -12,6 +12,7 @@ import { createBarkAudio } from './entities/bark-audio.js';
 import barkUrl from './assets/bark.mp3?inline';
 import inhaleUrl from './assets/inhale.mp3?inline';
 import { clearObstacleSpawns } from './entities/animal-contact.js';
+import { loadSheepModel } from './entities/sheep-model.js';
 import { createSheepManager } from './entities/sheep.js';
 import { initSheepBarkListener } from './entities/sheep-ai.js';
 import { createPens } from './world/pen.js';
@@ -154,7 +155,8 @@ return (async () => {
     context.gamepad = createGamepadInput();
   }
 
-  await initializeSystem('sheep', () => {
+  await initializeSystem('sheep', async () => {
+    await loadSheepModel();
     const radius = sheepSpawnRadius(levelData);
     const spawnList = levelData.sheep.map(sheep => ({
       ...sheep, pos: keepSpawnInsideStoneWall(sheep.pos, context.terrain.bounds, radius)
@@ -162,7 +164,7 @@ return (async () => {
     const mgr = createSheepManager(context, spawnList, random.sheep, levelData);
     initSheepBarkListener(context);
     return mgr;
-  }, !!network);
+  }, true);
 
   await initializeSystem('pen',         () => createPens(context, levelData), !!network);
   await initializeSystem('props',       () => createProps(context, levelData, random.props), !!network);

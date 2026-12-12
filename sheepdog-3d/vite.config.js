@@ -4,25 +4,21 @@ import { defineConfig, normalizePath } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 
 const srcDir = fileURLToPath(new URL('./src', import.meta.url)) + '/';
-const DOG_GLB = srcDir + 'assets/models/dog.glb';
-const DOG_URL = normalizePath(srcDir + 'assets/models/dog-url.js');
-const VIRTUAL = '\0dog-glb-url';
+const modelUrls = new Map(['dog', 'lamb'].map(name => [
+  normalizePath(srcDir + 'assets/models/' + name + '-url.js').toLowerCase(),
+  srcDir + 'assets/models/' + name + '.glb'
+]));
 
 function inlineModels() {
   return {
     name: 'inline-models',
     enforce: 'pre',
-    async resolveId(source, importer) {
-      if (source === VIRTUAL) return VIRTUAL;
-      if (!source.endsWith('dog-url.js')) return null;
-      const resolved = await this.resolve(source, importer, { skipSelf: true });
-      return resolved && normalizePath(resolved.id).toLowerCase() === DOG_URL.toLowerCase() ? VIRTUAL : null;
-    },
     load(id) {
-      if (id === VIRTUAL) {
-        const data = readFileSync(DOG_GLB).toString('base64');
-        return `export default 'data:model/gltf-binary;base64,${data}';`;
-      }
+      const path = modelUrls.get(normalizePath(id).toLowerCase());
+      if (!path) return;
+      this.addWatchFile(path);
+      const data = readFileSync(path).toString('base64');
+      return `export default 'data:model/gltf-binary;base64,${data}';`;
     }
   };
 }

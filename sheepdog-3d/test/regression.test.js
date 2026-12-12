@@ -17,10 +17,11 @@ import { createGame, DT, installDocument, removeDocument, tick } from './game-ha
 
 const speed = sheep => Math.hypot(sheep.velocity.x, sheep.velocity.z);
 
-// World-space targets from the neutral standing design, before adding the visible wool shells.
-const SHEEP_SIZE = [1.498263, 1.410500, 2.335000];
-const HEAD_SIZE = [1.053809, 0.679304, 0.708462];
-const HOOF_SIZE = [0.130200, 0.068200, 0.142600];
+// Blender lamb in pasture units, standing without a pose.
+const SHEEP_SIZE = [1.7792, 2.0544, 2.358517];
+const WOOL_SIZE = [1.690197, 1.2608, 2.088261];
+const HEAD_SIZE = [1.7792, 1.0624, 1.1776];
+const HOOF_SIZE = [0.3008, 0.1504, 0.3456];
 
 before(installDocument);
 after(removeDocument);
@@ -329,13 +330,12 @@ test('a dog can jump onto a sheep from level ground and jump off at 60 fps and t
     const support = sheep.position.y + sheep.model.userData.footprint.height;
     assertClose(game.dog.feetY, support, 'dog support height on the sheep');
     game.scene.updateMatrixWorld(true);
-    const wool = sheep.model.userData.body.children.find(child => child.userData.isFur);
-    const shell = wool.children.findLast(child => child.material.opacity > child.material.alphaTest);
+    const { wool } = sheep.model.userData;
     const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0));
     for (const { paw } of getDogLimbs(game.dog)) {
       const center = paw.getWorldPosition(new Vector3());
       ray.ray.origin.set(center.x, support + 1, center.z);
-      const fleece = ray.intersectObject(shell)[0];
+      const fleece = ray.intersectObject(wool)[0];
       assert(fleece, 'no visible fleece under a planted paw');
       const sole = new Box3().setFromObject(paw, true).min.y;
       assert(Math.abs(sole - fleece.point.y) < 0.065, 'a planted paw floated above or sank into the wool');
@@ -570,18 +570,6 @@ function assertMeshSize(object, expected, message) {
   assertSize(meshSize(object), expected, message);
 }
 
-function baseSheepBounds(model) {
-  model.updateWorldMatrix(true, true);
-  const bounds = new Box3();
-  for (const part of model.userData.body.children) {
-    const base = part.userData.isFur
-      ? part.userData.shellLayers.find(layer => layer.t === 0).mesh
-      : part;
-    bounds.expandByObject(base, true);
-  }
-  return bounds;
-}
-
 test('the browser RNG and query-string suite also passes under Node', async () => {
   const { pass, fail, results } = runTests();
   assert.equal(fail, 0, results.filter(result => !result.ok).map(result => result.error).join('\n'));
@@ -589,25 +577,21 @@ test('the browser RNG and query-string suite also passes under Node', async () =
   assert(pass > 0);
 });
 
-test('the standing sheep matches the approved height, belly line, proportions and original hoof size', async () => {
+test('the standing lamb preserves its fleece, joints and hoof proportions across sizes', () => {
   const woolColor = new Color();
   const neutral = createSheepModel({ scale: 1, woolColor });
-  const neutralBase = baseSheepBounds(neutral);
-  assertSize(neutralBase.getSize(new Vector3()).toArray(), SHEEP_SIZE, 'neutral sheep base');
-  assertClose(neutralBase.min.y, 0, 'standing hoof clearance');
-  const wool = neutral.userData.body.children.find(part => part.userData.isFur);
-  const baseWool = wool.userData.shellLayers.find(layer => layer.t === 0).mesh;
-  const visibleWool = wool.children.findLast(shell => shell.material.opacity > shell.material.alphaTest);
-  assertClose(new Box3().setFromObject(baseWool, true).min.y, 0.395, 'base belly height');
-  assertClose(new Box3().setFromObject(visibleWool, true).min.y, 0.370743, 'visible wool belly height');
-  assertClose(neutral.userData.legs[0].hip.position.y, 0.5644, 'hip height');
-  assertMeshSize(neutral, [1.734724, 1.498419, 2.480701], 'neutral sheep with wool');
+  assertMeshSize(neutral, SHEEP_SIZE, 'standing lamb');
+  assertClose(new Box3().setFromObject(neutral, true).min.y, 0, 'standing hoof clearance');
+  const fleece = new Box3().setFromObject(neutral.userData.wool, true);
+  assertClose(fleece.min.y, 0.2368, 'belly height');
+  assertClose(fleece.max.y, neutral.userData.footprint.height, 'riding height');
+  assertClose(neutral.userData.legs[0].hip.position.y, 0.6016, 'hip height');
 
   for (const [scale, bodyWidth] of [[0.92, 1.06], [1.08, 0.94]]) {
     const model = createSheepModel({ scale, woolColor, bodyWidth });
     const { head, legs } = model.userData;
-    const dimensions = baseSheepBounds(model).getSize(new Vector3()).toArray();
-    assertSize(dimensions, [SHEEP_SIZE[0] * bodyWidth, SHEEP_SIZE[1], SHEEP_SIZE[2]].map(size => size * scale), 'varied sheep base');
+    model.updateMatrixWorld(true);
+    assertMeshSize(model.userData.wool, WOOL_SIZE.map((size, i) => size * scale * (i ? 1 : bodyWidth)), 'varied fleece');
     assertMeshSize(head, HEAD_SIZE.map(size => size * scale), 'varied head');
     for (const { hoof } of legs) {
       assertMeshSize(hoof, HOOF_SIZE.map(size => size * scale), 'varied hoof');
@@ -663,20 +647,16 @@ test('the seeded flock has centered torso variation independent of size and pres
   const sample = sheep => {
     const { model } = sheep;
     model.rotation.y = 0;
-    const { head, headRest, neck, neckRest } = model.userData;
-    head.rotation.x = 0;
-    head.position.copy(headRest);
-    neck.position.copy(neckRest);
-    neck.rotation.x = 0;
-    return baseSheepBounds(model).getSize(new Vector3()).toArray();
+    model.updateMatrixWorld(true);
+    return meshSize(model.userData.wool);
   };
   const widths = game.sheep.list.map((sheep, index) => {
     const oldScale = legacyRandom.fork().range(0.92, 1.08);
     const size = sample(sheep);
     assert.deepEqual(size, sample(replay.sheep.list[index]));
-    assertClose(size[1], SHEEP_SIZE[1] * oldScale, 'legacy whole sheep scale applied to the new height');
-    assertClose(size[2], SHEEP_SIZE[2] * oldScale, 'varied sheep length');
-    const width = size[0] / (SHEEP_SIZE[0] * oldScale);
+    assertClose(size[1], WOOL_SIZE[1] * oldScale, 'fleece height');
+    assertClose(size[2], WOOL_SIZE[2] * oldScale, 'fleece length');
+    const width = size[0] / (WOOL_SIZE[0] * oldScale);
     assert(width >= 0.94 - 0.00001 && width <= 1.06 + 0.00001, 'torso width outside the allowed range');
     return { width, oldScale };
   });
@@ -845,8 +825,7 @@ test('opposing sheep brake before overlapping and both eventually take a new rou
   const sheepPair = game.sheep.list;
   const oldTargets = [new Vector3(6, 0, 0), new Vector3(-6, 0, 0)];
   const parts = [
-    ['torsos', sheepPair.map(({ model }) => model.userData.body.children
-      .find(child => child.userData.isFur).userData.shellLayers.find(layer => layer.t === 0).mesh)],
+    ['torsos', sheepPair.map(({ model }) => model.userData.wool)],
     ['heads', sheepPair.map(({ model }) => model.userData.head)]
   ];
   const [leftBounds, rightBounds] = [new Box3(), new Box3()];

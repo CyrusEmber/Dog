@@ -46,13 +46,12 @@ test('the dog can jump onto sheep of different sizes on level and sloping ground
         assertClose(dog.feetY, sheepBackHeight(sheep), 'landed at the sheep’s back height');
         if (grade === 0) {
           scene.updateMatrixWorld(true);
-          const wool = sheep.model.userData.body.children.find(child => child.userData.isFur);
-          const shell = wool.children.findLast(child => child.material.opacity > child.material.alphaTest);
+          const { wool } = sheep.model.userData;
           const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0));
           for (const { paw } of getDogLimbs(dog)) {
             const center = paw.getWorldPosition(new Vector3());
             ray.ray.origin.set(center.x, dog.feetY + 1, center.z);
-            const fleece = ray.intersectObject(shell)[0];
+            const fleece = ray.intersectObject(wool)[0];
             assert.ok(fleece, 'no visible fleece under the planted paw');
             const sole = new Box3().setFromObject(paw, true).min.y;
             assert.ok(Math.abs(sole - fleece.point.y) < 0.065, 'the planted paw floated above or sank into the wool');
@@ -143,7 +142,7 @@ test('the sheep back and rider rise along with the model during a startled hop',
     triggerBarkJump(sheep);
     updateSheepAnimation(sheep, terrain, 0.075);
     dog.syncRide();
-    const modelTop = new Box3().setFromObject(sheep.model, true).max.y;
+    const modelTop = new Box3().setFromObject(sheep.model.userData.wool, true).max.y;
     assertClose(dog.feetY, modelTop, 'the rider’s vertical support follows the wool');
     assertClose(sheepBackSurface(sheep, 0, 0) - sampledHeight, dog.feetY - restY, 'sampled surface follows the wool');
     for (let frame = 0; frame < 6; frame++) {

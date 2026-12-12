@@ -1,7 +1,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { updateFootstep } from './footstep.js';
-import { HOOF_HEIGHT, UPPER_LEG_LENGTH, LOWER_LEG_LENGTH } from './sheep-model.js';
+import { HOOF_HEIGHT } from './sheep-model.js';
 import { groundBarrierFilter, limitBarrierTurn } from '../world/barrier-contact.js';
 
 const BARK_JUMP_DURATION = 0.15;
@@ -24,23 +24,35 @@ function grazeHeadPitch(cycle) {
 
 function poseGrazingHead(sheep, terrain, grazing, headPitch, blend, headLift = 0) {
   const { model, position } = sheep;
-  const { head, headRest, neck, neckRest, mouth } = model.userData;
+  const { head, headRest, mouth } = model.userData;
   let headDrop = 0;
   if (grazing) {
     mouth.getWorldPosition(grazingMouth);
     const ground = terrain?.getHeightAt(grazingMouth.x, grazingMouth.z) ?? position.y;
     const reach = head.scale.y * (mouth.position.y * Math.cos(headPitch) - mouth.position.z * Math.sin(headPitch));
-    const targetHeight = (ground - position.y + 0.13) / model.scale.y;
+    const chew = .04 * (1 + Math.cos(sheep.grazeTime * Math.PI * 2 / GRAZE_PERIOD));
+    const targetHeight = (ground - position.y + 0.13) / model.scale.y + chew;
     // 大羊的嘴离身体落脚点更远，坡面上的高差需要额外的上下活动范围。
     const slopeOffset = (ground - position.y) / model.scale.y;
-    headDrop = clamp(targetHeight - headRest.y - reach, -0.40 + Math.min(0, slopeOffset),
+    headDrop = clamp(targetHeight - headRest.y - reach, -0.65 + Math.min(0, slopeOffset),
       -0.14 + Math.max(0, slopeOffset));
   }
   head.position.y = lerp(head.position.y, headRest.y + headDrop + headLift, blend);
-  head.position.z = lerp(head.position.z, headRest.z + (grazing ? 0.085 : 0), blend);
-  neck.position.y = lerp(neck.position.y, neckRest.y + (headDrop + headLift) * 0.64, blend);
-  neck.position.z = lerp(neck.position.z, neckRest.z + (grazing ? 0.035 : 0), blend);
-  neck.rotation.x = lerp(neck.rotation.x, grazing ? 0.5 : 0, blend);
+  // 低头时向前探出胸毛，让嘴而非额头接触草地。
+  head.position.z = lerp(head.position.z, headRest.z + (grazing ? .43 : 0), blend);
+}
+
+function animateEarsAndTail(sheep, dt, watching, bounce, speed) {
+  const { ears, tail } = sheep.model.userData;
+  sheep.idleTime = (sheep.idleTime ?? 0) + dt;
+  const t = sheep.idleTime + (sheep.id ?? 0) * 1.73;
+  const stride = saturate(speed / 4);
+  const flick = Math.max(0, Math.sin(t * 1.85)) ** 32;
+  const perk = (watching ? .38 : 0) + (bounce - .5) * stride * .28;
+  ears[0].rotation.z = damp(ears[0].rotation.z, perk + flick * .27, 24, dt);
+  ears[1].rotation.z = damp(ears[1].rotation.z, -perk - flick * .12, 24, dt);
+  tail.rotation.x = damp(tail.rotation.x, stride * (.28 + bounce * .38), 22, dt);
+  tail.rotation.z = (.07 + stride * .22) * Math.sin(t * 5 + 2 * Math.sin(t));
 }
 
 export function initializeSheepAnimation(sheep, rng, terrain) {
@@ -55,6 +67,8 @@ export function initializeSheepAnimation(sheep, rng, terrain) {
 export function resetSheepAnimation(sheep) {
   const { head, body, torso, legs } = sheep.model.userData;
   sheep.grazeTime = 0;
+  sheep.idleTime = 0;
+  for (const part of [...sheep.model.userData.ears, sheep.model.userData.tail]) part.rotation.set(0, 0, 0);
   sheep.barkJump = 0;
   sheep.gaitPhase = null;
   sheep.animationSpeed = null;
@@ -126,7 +140,8 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn, re
   const previousGrazeTime = sheep.grazeTime ?? 0;
   sheep.grazeTime = grazing ? previousGrazeTime + dt : 0;
   const cycle = sheep.grazeTime / GRAZE_PERIOD;
-  const headPitch = watching ? -.12 - .16 * vigilance : grazing ? grazeHeadPitch(cycle) : 0;
+  const nod = Math.sin((sheep.gaitPhase ?? 0) * Math.PI * 4) * .06 * saturate(speed / 4);
+  const headPitch = watching ? -.12 - .16 * vigilance : grazing ? grazeHeadPitch(cycle) : nod;
   head.rotation.x = damp(head.rotation.x, headPitch, 8, dt);
   poseGrazingHead(sheep, terrain, grazing, headPitch, 1 - Math.exp(-8 * dt), watching ? .055 * vigilance : 0);
 
@@ -152,12 +167,13 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn, re
   const nextPhase = previousPhase == null ? firstPhase : previousPhase + phaseStep;
   sheep.gaitPhase = jumping || !moving ? null : nextPhase % 1;
   const bounce = .5 - .5 * Math.cos((sheep.gaitPhase ?? 0) * Math.PI * 4);
+  animateEarsAndTail(sheep, dt, watching, bounce, speed);
   const bob = bounce * lerp(.012, .048, run) * saturate(speed / 1.5) * (1 - pushBlend);
   body.position.y = wasJumping ? Math.sin(sheep.barkJump / BARK_JUMP_DURATION * Math.PI) * .12
     : damp(body.position.y, bob, 20, dt);
   body.updateWorldMatrix(true, false);
   worldToBody.copy(body.matrixWorld).invert();
-  for (const [i, { hip, knee, hoof, step }] of legs.entries()) {
+  for (const [i, { hip, knee, hoof, upperLength, lowerLength, step }] of legs.entries()) {
     if (jumping) {
       step.position.copy(hoof.position).applyMatrix4(body.matrixWorld);
       step.mode = 'air';
@@ -177,7 +193,7 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn, re
       step.mode = 'swing';
     }
     step.phaseOffset = offset;
-    rest.set(hip.position.x, 0, hip.position.z + (front ? 0.065 : -0.065)).applyMatrix4(body.matrixWorld);
+    rest.set(hip.position.x, 0, hip.position.z).applyMatrix4(body.matrixWorld);
     const lift = updateFootstep(step, rest, sheep.velocity, cycle, 2 * stancePortion * stride * stepBlend,
       lerp(.075, .12, run) * stepBlend, dt);
     const { x, z } = step.position;
@@ -188,9 +204,9 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn, re
     // 用两段腿连接髋与蹄，支撑和抬蹄时都保留膝关节。
     direction.copy(hoof.position).sub(hip.position);
     const distance = Math.max(direction.length(), 0.001);
-    const scale = Math.max(1, (distance + 0.001) / (UPPER_LEG_LENGTH + LOWER_LEG_LENGTH));
-    const upper = UPPER_LEG_LENGTH * scale;
-    const lower = LOWER_LEG_LENGTH * scale;
+    const scale = Math.max(1, (distance + 0.001) / (upperLength + lowerLength));
+    const upper = upperLength * scale;
+    const lower = lowerLength * scale;
     const angleAtHip = Math.acos(clamp((upper ** 2 + distance ** 2 - lower ** 2) / (2 * upper * distance), -1, 1));
     const angleAtKnee = Math.acos(clamp((upper ** 2 + lower ** 2 - distance ** 2) / (2 * upper * lower), -1, 1));
     const bend = front ? 1 : -1;

@@ -36,7 +36,8 @@ void main() {
   float d0 = getDepth(vUv);
   
   // 草叶和地表不用描边，在场景颜色的 alpha 通道中标为 0。
-  if (d0 > 0.9999 || texture2D(tScene, vUv).a < 0.5) {
+  float mask = texture2D(tScene, vUv).a;
+  if (d0 > 0.9999 || mask < 0.5) {
     gl_FragColor = vec4(0.0);
     return;
   }
@@ -61,7 +62,8 @@ void main() {
   
   float edge = smoothstep(uDepthThreshold * 0.5, uDepthThreshold + edgeWidth * 0.01, depthEdge);
   
-  gl_FragColor = vec4(uEdgeColor, edge * uEdgeOpacity);
+  bool sheep = abs(mask - 0.75) < 0.04;
+  gl_FragColor = vec4(uEdgeColor, edge * (sheep ? 0.15 : uEdgeOpacity));
 }
 `;
 

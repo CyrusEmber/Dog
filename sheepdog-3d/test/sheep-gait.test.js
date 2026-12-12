@@ -25,6 +25,26 @@ function swingLegs(sheep) {
   return sheep.model.userData.legs.map(({ step }) => step.mode === 'swing');
 }
 
+test('lamb instances share geometry but alert ears, running tails and knees move independently', () => {
+  const sheep = createSheep();
+  const other = createSheep().model.userData;
+  const { ears, tail, legs, wool, head, mouth } = sheep.model.userData;
+  assert.equal(wool.geometry, other.wool.geometry);
+  assert.notEqual(wool.material, other.wool.material);
+  assert.equal(mouth.parent, head);
+  assert.ok(legs.every(({ hip, knee }) => knee.parent === hip));
+  sheep.state = 'alert';
+  for (let i = 0; i < 30; i++) advance(sheep);
+  assert.ok(ears[0].rotation.z > .3 && ears[1].rotation.z < -.3);
+  sheep.state = 'flee';
+  sheep.velocity.z = 6;
+  for (let i = 0; i < 30; i++) advance(sheep, true);
+  assert.ok(tail.rotation.x > .25);
+  assert.ok([...other.ears, other.tail].every(part => part.quaternion.angleTo(other.body.quaternion) === 0));
+  resetSheepAnimation(sheep);
+  assert.ok([...ears, tail].every(part => part.rotation.x === 0 && part.rotation.z === 0));
+});
+
 test('walking lifts each hind hoof before its fore hoof and keeps three hooves down', () => {
   const sheep = createSheep();
   sheep.velocity.z = 1;

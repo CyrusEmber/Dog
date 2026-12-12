@@ -172,7 +172,8 @@ uniform sampler2D tColor, tDepth, tDepthHalf, tAO, tVol;
 uniform vec2 uHalfRes; uniform float uNear, uFar, uAoOn, uVolOn, uAoStrength;
 ${Og}
 void main(){
-  vec3 col = max(texture2D(tColor, vUv).rgb, vec3(0.0));
+  vec4 sceneColor = texture2D(tColor, vUv);
+  vec3 col = max(sceneColor.rgb, vec3(0.0));
   float d = texture2D(tDepth, vUv).r;
   if (d >= ${n1}) {
     float z = (uNear * uFar) / (uFar - d * (uFar - uNear));
@@ -193,7 +194,8 @@ void main(){
     if (uAoOn > 0.5 && d < 0.99999) {
       // occlusion belongs to ambient light: fade it out on brightly lit pixels so sunlit surfaces never get dirty halos
       float lit = smoothstep(0.16, 0.85, luma(col) * slExposure());
-      float a = mix(1.0, ao, uAoStrength * (1.0 - 0.8 * lit));
+      bool sheep = abs(sceneColor.a - 0.75) < 0.04;
+      float a = mix(1.0, ao, (sheep ? 0.13 : uAoStrength) * (1.0 - 0.8 * lit));
       col *= mix(vec3(a), vec3(1.0), vec3(0.0, 0.03, 0.07));      // faintly cool occlusion
     }
     if (uVolOn > 0.5) col = col * vol.a + vol.rgb;
