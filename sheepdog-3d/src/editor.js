@@ -7,7 +7,7 @@ import { getFieldBounds, WALL_INSET, WALL_THICKNESS } from './world/field.js';
 import { clampGateWidth, createLevelPenLayouts, createStoneWallLayout, keepSpawnInsideStoneWall } from './world/enclosure-layout.js';
 import { createLevelRandom, resolveLevelSeed } from './world/level-random.js';
 import { getPropPreviewFootprint, resolveLevelProps } from './world/prop-layout.js';
-import { recommendedGateWidth, sampleSheepScale, sheepSize, sheepSpawnRadius } from './world/sheep-size.js';
+import { recommendedGateWidth, sampleSheepScale, SHEEP_SIZE_LABELS, sheepSize, sheepSpawnRadius } from './world/sheep-size.js';
 import { createTerrainHeights } from './world/terrain-heights.js';
 
 const WIDTH = 768;
@@ -110,10 +110,10 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
 
   function sheepRadii() {
     const { sheepScale, sizeVariation } = sheepSize(level);
-    const key = JSON.stringify([level.seed, level.sheep.length, sheepScale, sizeVariation]);
+    const key = JSON.stringify([level.seed, sheepScale, sizeVariation, level.sheep.map(sheep => sheep.sizeClass)]);
     if (key !== cachedSizeKey) {
       const { sheep } = createLevelRandom(level.seed, level.sheep.length);
-      cachedSheepRadii = sheep.map(rng => 0.75 * sampleSheepScale(rng, level));
+      cachedSheepRadii = sheep.map((rng, index) => 0.75 * sampleSheepScale(rng, level, level.sheep[index]));
       cachedSizeKey = key;
     }
     return cachedSheepRadii;
@@ -379,9 +379,9 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     },
     getSheepView() {
       return {
-        sheep: level.sheep.map(({ pos, personality }) => {
+        sheep: level.sheep.map(({ pos, personality, sizeClass }) => {
           const known = normalizeSheepPersonality(personality);
-          return { pos: [...pos], personality: known, unknown: personality !== undefined && personality !== known };
+          return { pos: [...pos], personality: known, unknown: personality !== undefined && personality !== known, sizeClass };
         }),
         selected: level.sheep.indexOf(selectedSheep),
         limit: sheepLimit,
@@ -401,6 +401,12 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     editSheepPersonality(value) {
       if (!selectedSheep || typeof value !== 'string' || !Object.hasOwn(SHEEP_PERSONALITY_LABELS, value)) return;
       selectedSheep.personality = value;
+      redraw();
+    },
+    editSheepSizeClass(value) {
+      if (!selectedSheep || typeof value !== 'string' || (value !== '' && !Object.hasOwn(SHEEP_SIZE_LABELS, value))) return;
+      if (value === '') delete selectedSheep.sizeClass;
+      else selectedSheep.sizeClass = value;
       redraw();
     },
     setPropPreset(value) { preset = value; draw(); },

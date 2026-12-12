@@ -148,13 +148,6 @@
   box-shadow: 0 0 0 1.5px var(--ink), 0 2px 3px #153d3077;
   font-size: .79em;
 }
-#game-hud .hud-north::before {
-  content: '';
-  width: .78em;
-  height: .43em;
-  background: #ff9674;
-  clip-path: polygon(50% 0, 100% 100%, 50% 73%, 0 100%);
-}
 #hud-timer { gap: .52em; height: 2.48em; padding: 0 .94em 0 .68em; }
 #hud-timer svg { color: var(--gold); width: 1.3em; }
 #hud-time { font-size: 1.44em; letter-spacing: .038em; }

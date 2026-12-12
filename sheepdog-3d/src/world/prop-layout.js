@@ -337,6 +337,33 @@ export function defaultObstacleProps() {
   ].map((prop, i) => ({ ...prop, id: 'default-prop-' + (i + 1) }));
 }
 
+// Authored groups, expanded to ordinary editable props. Leave the run into
+// the gate and the gaps between grazing groups free of obstacles.
+export function largePastureProps(fieldScale) {
+  const rocks = [
+    [[3.6, 6.5], -.14, 1, 6],
+    [[-33, -16.5], 1.35, 1.18, 4],
+    [[49, -11], 2.8, .83, 3],
+    [[-22, 30.5], -2.1, .76, 3],
+    [[62, 32], .73, 1.12, 5]
+  ];
+  const bales = [
+    ['hay-3', [32.5, 12], .38],
+    ['hay-2', [-26, -4], -1.06],
+    ['hay-3', [46, 3.5], -.52],
+    ['hay-1', [-47.5, 25], 1.8]
+  ];
+  return [
+    ...rocks.flatMap(([pos, yaw, scale, count], index) => {
+      const layout = ROCK_CLUSTER.slice(0, count).map(([type, x, z, size, twist]) =>
+        [type, x * scale, z * scale, size * scale, twist]);
+      return placePreset(layout, pos, yaw, 'pasture-rock-' + index);
+    }),
+    ...bales.flatMap(([preset, pos, yaw], index) => createPropPreset(preset, pos, yaw, 'pasture-hay-' + index)),
+    ...treeLayout().map(tree => ({ ...tree, pos: tree.pos.map(n => n * fieldScale) }))
+  ].map((prop, i) => ({ ...prop, id: 'pasture-prop-' + (i + 1) }));
+}
+
 export function defaultProps(bounds, pen, rng) {
   const { minX, maxX, minZ, maxZ } = bounds;
   const layout = [];

@@ -39,7 +39,8 @@ test('pasture trials are selectable, reproducible, and preserve original seed st
   const dogDistance = level => level.sheep.map(({ pos: [x, z] }) =>
     Math.hypot(x - level.dogStart[0], z - level.dogStart[1]));
   assert.ok(Math.abs(Math.min(...dogDistance(expanded)) - Math.min(...dogDistance(largest))) < 1);
-  assert.ok(Math.max(...dogDistance(largest)) < 24);
+  assert.equal(dogDistance(largest).filter(distance => distance < 24).length, 5);
+  assert.ok(Math.max(...dogDistance(largest)) > 40);
   assert.equal(largest.pen.pos[2], expanded.pen.pos[2]);
   assert.ok(Math.abs(largest.pen.pos[0] - expanded.pen.pos[0]) <= 3);
   assert.equal(largest.pen.rotation, expanded.pen.rotation);
@@ -62,16 +63,18 @@ test('pasture trials are selectable, reproducible, and preserve original seed st
     close(maxZ - minZ - walls, 58.15 * span);
     assert.equal(game.sheep.list.length, 12);
     assert.equal(game.flow.timeLeft, 180);
+    close(level.sheepScale ?? 1, scale);
     const random = createLevelRandom(resolveLevelSeed(level), 12);
     for (const [i, animal] of game.sheep.list.entries()) {
       const original = baseline.sheep.list[i];
       const { model, position } = animal;
       assert.deepEqual([position.x, position.z], level.sheep[i].pos);
-      close(model.scale.y, sampleSheepScale(random.sheep[i], level));
-      close(model.scale.y, original.model.scale.y * scale);
-      close(model.userData.contactBody.side, original.model.userData.contactBody.side * scale);
-      close(model.userData.footprint.height, original.model.userData.footprint.height * scale);
-      close(model.userData.back.length, original.model.userData.back.length * scale);
+      close(model.scale.y, sampleSheepScale(random.sheep[i], level, level.sheep[i]));
+      const ratio = model.scale.y / original.model.scale.y;
+      if (name !== 'pasture-c') close(ratio, scale);
+      close(model.userData.contactBody.side, original.model.userData.contactBody.side * ratio);
+      close(model.userData.footprint.height, original.model.userData.footprint.height * ratio);
+      close(model.userData.back.length, original.model.userData.back.length * ratio);
       assert.equal(animal.behaviorSeed, original.behaviorSeed);
       assert.equal(animal.animationSeed, original.animationSeed);
       for (const other of game.sheep.list.slice(0, i)) {
@@ -88,12 +91,73 @@ test('pasture trials are selectable, reproducible, and preserve original seed st
   }
 });
 
+test('C pasture has four loose groups and each lamb starts near an adult', () => {
+  const level = getLevel('pasture-c');
+  const ranges = { small: [1.55, 1.71], medium: [1.7, 1.85], large: [1.84, 1.95], lamb: [.95, 1.15] };
+  const counts = { small: 0, medium: 0, large: 0, lamb: 0 };
+  const [gate] = createLevelPenLayouts(level, getFieldBounds(level));
+  const distance = (a, b) => Math.hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1]);
+  const unseen = new Set(level.sheep);
+  const groups = [];
+  for (const first of unseen) {
+    const group = [first];
+    unseen.delete(first);
+    for (const animal of group) {
+      for (const other of unseen) {
+        if (distance(animal, other) < 8) {
+          group.push(other);
+          unseen.delete(other);
+        }
+      }
+    }
+    groups.push(group.length);
+  }
+  assert.deepEqual(groups.sort(), [1, 2, 4, 5]);
+  for (const entry of level.sheep) {
+    const [x, z] = gate.toLocal(...entry.pos);
+    assert.ok(Math.abs(x) > gate.halfWidth + 2 || z < -5 || z > gate.depth + 2);
+    counts[entry.sizeClass]++;
+    if (entry.sizeClass === 'lamb') {
+      assert.ok(level.sheep.some(other => other.sizeClass !== 'lamb' && distance(entry, other) < 6));
+    }
+  }
+  assert.deepEqual(counts, { small: 3, medium: 5, large: 2, lamb: 2 });
+  for (const seed of [1, 123, 321, 937]) {
+    const streams = createLevelRandom(seed, level.sheep.length);
+    for (const [i, entry] of level.sheep.entries()) {
+      const [min, max] = ranges[entry.sizeClass];
+      const scale = sampleSheepScale(streams.sheep[i], level, entry);
+      assert.ok(scale >= min && scale <= max);
+    }
+  }
+});
+
+test('C pasture keeps the central approach open and all prop clusters editable', () => {
+  const level = getLevel('pasture-c');
+  const rocks = level.props.filter(p => p.type.startsWith('rock'));
+  const hay = level.props.filter(p => p.type === 'hay');
+  const groups = props => new Set(props.map(p => p.group ?? p.id)).size;
+  assert.equal(groups(rocks), 5);
+  assert.equal(groups(hay), 4);
+  const [gate] = createLevelPenLayouts(level, getFieldBounds(level));
+  for (const prop of level.props) {
+    for (const point of getPropPreviewFootprint(prop)) {
+      const [x, z] = gate.toLocal(...point);
+      assert.ok(Math.abs(x) > 7 || z < -32 || z > gate.depth + 1);
+    }
+  }
+  assert.equal(worldHash(start(level)), worldHash(start(parseLevel(JSON.stringify(level)))));
+});
+
 test('invalid sizes are rejected and uniform sheep keep the same online world only for matching sizes', () => {
   for (const sheepScale of [0.79, 1.76, '1', null]) {
     assert.throws(() => parseLevel(JSON.stringify({ sheepScale })), /羊体型/);
   }
   for (const sizeVariation of [-0.01, 0.16, '0', null]) {
     assert.throws(() => parseLevel(JSON.stringify({ sizeVariation })), /个体差异/);
+  }
+  for (const sizeClass of [null, 'constructor', '__proto__', 'tiny', ['lamb']]) {
+    assert.throws(() => parseLevel(JSON.stringify({ sheep: [{ pos: [0, 0], sizeClass }] })), /体型类别/);
   }
   const level = { ...getLevel('party-colors'), sheepScale: 1.15, sizeVariation: 0 };
   const host = start(level);
@@ -170,24 +234,53 @@ for (const name of trials) {
     const gate = game.pen.position;
     const entries = new Set();
     game.events.on('sheep:penned', ({ id }) => entries.add(id));
-    // Run behind the most distant straggler, then straighten the approach near the gate.
-    for (let frame = 0; frame < 1200 && game.flow.state === 'playing'; frame++) {
-      const outside = game.sheep.list.filter(s => s.state !== 'penned');
-      outside.sort((a, b) => b.position.distanceToSquared(gate) - a.position.distanceToSquared(gate));
-      const target = outside[0].position;
-      let dx = target.x - gate.x;
-      let dz = target.z - gate.z;
-      if (Math.abs(dx) < 6 && dz < 6) { dx = 0; dz = 1; }
-      const length = Math.hypot(dx, dz);
-      const x = target.x + dx / length * 5 - dog.x;
-      const z = target.z + dz / length * 5 - dog.z;
+    const dt = .05;
+    let remaining = (name === 'pasture-c' ? game.flow.timeLeft : 60) / dt;
+    function moveTo(px, pz, circling, canBark) {
+      assert.ok(remaining-- > 0, `Time limit reached with ${entries.size}/12 penned`);
+      const x = px - dog.x;
+      const z = pz - dog.z;
       const distance = Math.hypot(x, z);
       game.input.move.x = x / Math.max(distance, 2);
       game.input.move.y = -z / Math.max(distance, 2);
-      game.input.sprint = distance > 4;
-      game.input.down = action => action === 'bark' && distance < 1.4 && dz > 0;
-      tick(game, 0.05);
+      game.input.sprint = circling || distance > 4;
+      game.input.down = action => action === 'bark' && canBark && distance < 1.4;
+      tick(game, dt);
+      return distance;
     }
+    function circle(points) {
+      for (const [x, z] of points) {
+        while (game.flow.state === 'playing' && moveTo(x, z, true, false) >= 1) {}
+      }
+    }
+    function herd(ids) {
+      const lastSweep = name === 'pasture-c' && !ids;
+      while (game.flow.state === 'playing') {
+        const outside = game.sheep.list.filter(s => s.state !== 'penned' && (!ids || ids.includes(s.id)));
+        if (!outside.length) return;
+        outside.sort((a, b) => b.position.distanceToSquared(gate) - a.position.distanceToSquared(gate));
+        const target = outside[0].position;
+        let dx = target.x - gate.x;
+        let dz = target.z - gate.z;
+        // Sweep down the outside of the west fence before turning toward the gate.
+        if (lastSweep && Math.abs(dx) > 11 && dz < 0) { dx = Math.sign(dx) * .1; dz = -1; }
+        else if (lastSweep && outside.length === 1 && Math.abs(dx) > 3 && dz < 6) dz = 0;
+        else if (Math.abs(dx) < 6 && dz < 6) { dx = 0; dz = 1; }
+        const length = Math.hypot(dx, dz);
+        moveTo(target.x + dx / length * 5, target.z + dz / length * 5, false, dz > 0);
+      }
+    }
+    if (name === 'pasture-c') {
+      // Take the closest group, circle the bales for the eastern pair, then
+      // collect the lone sheep north of the gate and the western flock.
+      herd([0, 1, 2, 3, 4]);
+      circle([[35, 5], [49, 11], [57, -3], [54, -15], [43, -13]]);
+      herd([9, 10]);
+      circle([[16, -3], [0, -8], [-7, -21], [0, -32], [10, -24], [8, -17]]);
+      herd([11]);
+      circle([[10, -3], [1, -16], [-14, -15], [-22, -8]]);
+    }
+    herd();
     assert.equal(game.flow.state, 'victory');
     assert.equal(entries.size, 12);
   });

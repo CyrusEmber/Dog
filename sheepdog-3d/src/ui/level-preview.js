@@ -120,7 +120,7 @@ export function createLevelPreview(level) {
   const markers = [
     ...mapMarkers(level.sheep.map((entry, i) => ({
       pos: keepSpawnInsideStoneWall(entry.pos, bounds, radius),
-      team: entry.team, scale: sampleSheepScale(sheep[i], level)
+      team: entry.team, scale: sampleSheepScale(sheep[i], level, entry)
     })), 150, 'sheep'),
     ...mapMarkers(resolveLevelProps(level, bounds, pens[0].position, rng), 60, 'prop'),
     { kind: 'dog', item: { pos: keepSpawnInsideStoneWall(level.dogStart, bounds, 0.7) } }

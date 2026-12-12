@@ -126,7 +126,7 @@ export function createHUD(context) {
       <canvas id="hud-bearings"></canvas>
     </div>
     <div class="hud-navigation">
-      <div id="hud-map" role="img" aria-label="牧场地图，北朝上。箭头为自己，青色为队友，圆点为未归圈的羊，菱形为羊圈">
+      <div id="hud-map" role="img" aria-label="牧场地图，北朝上。深色圆点为自己，金色箭头指示镜头方向，青色为队友，白色或分色圆点为未归圈的羊，菱形为羊圈">
         <canvas id="hud-field"></canvas>
         <canvas id="hud-markers"></canvas>
         <span class="hud-north" aria-hidden="true">N</span>

@@ -210,6 +210,35 @@ test('sheep markers use the seeded sizes and new wall spawns use the gameplay cl
   close(canvas.markers[1].x, (position[0] - bounds.minX) * pixelsPerMeter);
 });
 
+test('editing one sheep updates its marker and preserves its size class through save and preview', t => {
+  const { canvas, editor, output } = setup(t);
+  editor.importFromJson(JSON.stringify({ seed: 89, sheepScale: 1.75, props: [], sheep: [{ pos: [0, 0] }, { pos: [4, 0] }] }));
+  const bounds = getFieldBounds(editor.getLevelData());
+  const [adult, neighbor] = canvas.markers.map(marker => marker.radius);
+  editor.setMode('sheep-edit');
+  canvas.click([0, 0], bounds);
+  assert.equal(editor.getSheepView().selected, 0);
+  editor.editSheepSizeClass('lamb');
+
+  const level = editor.getLevelData();
+  const lamb = level.sheep[0];
+  assert.equal(editor.getSheepView().sheep[0].sizeClass, 'lamb');
+  assert.equal(JSON.parse(output.value).sheep[0].sizeClass, 'lamb');
+  assert.ok(canvas.markers[0].radius < adult);
+  close(canvas.markers[1].radius, neighbor);
+  const rng = createLevelRandom(level.seed, level.sheep.length).sheep[0];
+  close(canvas.markers[0].radius, 0.75 * sampleSheepScale(rng, level, lamb) * canvas.width / (bounds.maxX - bounds.minX));
+
+  editor.saveAs('custom-sheep-size-class');
+  editor.preview();
+  assert.deepEqual(loadPreviewLevel().sheep, level.sheep);
+  editor.editSheepSizeClass('');
+  assert.equal(Object.hasOwn(editor.getLevelData().sheep[0], 'sizeClass'), false);
+  close(canvas.markers[0].radius, adult);
+  editor.loadFrom('custom-sheep-size-class');
+  assert.deepEqual(editor.getLevelData().sheep, level.sheep);
+});
+
 test('adaptation widens only undersized colored gates and keeps implicit legacy props', t => {
   const { editor } = setup(t);
   const level = {

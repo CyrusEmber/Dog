@@ -297,9 +297,9 @@ export function createSheepModel(variant) {
   return group;
 }
 
-export function generateVariant(rng, level) {
+export function generateVariant(rng, level, entry) {
   return {
-    scale:     sampleSheepScale(rng, level),
+    scale:     sampleSheepScale(rng, level, entry),
     woolColor: new THREE.Color().setHSL(0.08, 0.12, rng.range(0.82, 0.96))
   };
 }

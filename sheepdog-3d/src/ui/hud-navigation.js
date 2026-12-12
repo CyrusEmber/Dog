@@ -135,14 +135,20 @@ function paintMarkers(ctx, map, context, heading) {
   const x = map.x(dog.position.x), y = map.y(dog.position.z);
   ctx.clearRect(0, 0, WIDTH, HEIGHT);
   const halfFov = Math.atan(camera.aspect * Math.tan(camera.fov * Math.PI / 360));
-  const view = ctx.createRadialGradient(x, y, 0, x, y, 42);
-  view.addColorStop(0, '#fff8bcce');
+  // The cone sits below the flock, the pointer stays visible in a crowd.
+  const forward = heading - Math.PI / 2;
+  const view = ctx.createRadialGradient(x, y, 5, x, y, 39);
+  view.addColorStop(0, '#ffb72bcf');
+  view.addColorStop(.48, '#ffe5768f');
   view.addColorStop(1, '#fff9bd00');
   ctx.beginPath();
   ctx.moveTo(x, y);
-  ctx.arc(x, y, 42, heading - Math.PI / 2 - halfFov, heading - Math.PI / 2 + halfFov);
+  ctx.arc(x, y, 39, forward - halfFov, forward + halfFov);
+  ctx.closePath();
   fill(ctx, view);
-
+  ctx.strokeStyle = view;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
   for (const animal of sheep.list) {
     if (animal.state === 'penned') continue;
     dot(ctx, map.x(animal.position.x), map.y(animal.position.z), 2.35, TEAMS[animal.team] ?? PAPER, INK, 1.05);
@@ -154,20 +160,23 @@ function paintMarkers(ctx, map, context, heading) {
     const overlap = Math.hypot(x - u, y - v) < 7;
     dot(ctx, u, v, overlap ? 7.5 : 4, '#76ecda', INK, 1.6);
   }
+  // Leave two pixels for the white outline when looking out over a wall.
+  const tip = Math.min(13, x - 2, WIDTH - x - 2, y - 2, HEIGHT - y - 2);
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(heading);
   ctx.beginPath();
-  ctx.moveTo(0, -8);
-  ctx.lineTo(6, 6);
-  ctx.lineTo(0, 3);
-  ctx.lineTo(-6, 6);
+  ctx.moveTo(0, -tip);
+  ctx.lineTo(6.5, -3);
+  ctx.lineTo(0, -5);
+  ctx.lineTo(-6.5, -3);
   ctx.closePath();
-  ctx.lineWidth = 4.5;
+  ctx.lineWidth = 4;
   ctx.strokeStyle = PAPER;
   ctx.stroke();
-  fill(ctx, GOLD, INK, 1.7);
+  fill(ctx, GOLD, INK, 1.6);
   ctx.restore();
+  dot(ctx, x, y, 3.8, INK, PAPER, 1.5);
 }
 
 function paintCompass(ctx, heading, player, pens) {

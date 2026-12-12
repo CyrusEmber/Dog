@@ -3,15 +3,26 @@
 export const GATE_POST_WIDTH = 0.31;
 export const BODY_WIDTH_VARIATION = 0.06;
 export const DEFAULT_VARIATION = 0.08;
+export const SHEEP_SIZE_LABELS = {
+  small: '偏小成年羊', medium: '普通成年羊', large: '偏大成年羊', lamb: '小羊羔'
+};
 
 export function sheepSize({ sheepScale = 1, sizeVariation = DEFAULT_VARIATION } = {}) {
   return { sheepScale, sizeVariation };
 }
 
-export function sampleSheepScale(rng, level) {
+export function sampleSheepScale(rng, level, entry) {
   const { sheepScale, sizeVariation } = sheepSize(level);
-  // Even a uniform flock consumes one draw to keep its behaviour streams intact.
-  return sheepScale * rng.range(1 - sizeVariation, 1 + sizeVariation);
+  // Partition the existing adult variation. All sizes stay inside the gate
+  // allowance and use one draw, preserving the behaviour and animation streams.
+  const v = sizeVariation;
+  switch (entry?.sizeClass) {
+    case 'small': return sheepScale * rng.range(1 - v, 1 - v * .25);
+    case 'medium': return sheepScale * rng.range(1 - v * .25, 1 + v * .5);
+    case 'large': return sheepScale * rng.range(1 + v * .5, 1 + v);
+    case 'lamb': return sheepScale * rng.range(.6 - v * .5, .6 + v * .5);
+    default: return sheepScale * rng.range(1 - v, 1 + v);
+  }
 }
 
 export function sheepContactBody(scale, bodyWidth = 1) {

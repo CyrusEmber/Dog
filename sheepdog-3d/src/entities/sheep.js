@@ -35,10 +35,11 @@ export function createSheepManager(context, spawnList, spawnRandom = [], level) 
   const parkingSlots = new Map();
   const teamMarkers = new Map();
 
-  function spawn(pos, personality, team) {
-    personality = normalizeSheepPersonality(personality);
+  function spawn(entry) {
+    const { pos, team } = entry;
+    const personality = normalizeSheepPersonality(entry.personality);
     const rng     = spawnRandom[list.length] ?? context.rng.fork();
-    const variant = generateVariant(rng, level);
+    const variant = generateVariant(rng, level, entry);
     // 先保留旧的行为和动画分流，再抽取新增的体型变化。
     const behaviorRng = rng.fork();
     const animationRng = rng.fork();
@@ -90,7 +91,7 @@ export function createSheepManager(context, spawnList, spawnRandom = [], level) 
     return sheep;
   }
 
-  for (const { pos, personality, team } of (spawnList || DEFAULT_SPAWN)) spawn(pos, personality, team);
+  for (const entry of (spawnList || DEFAULT_SPAWN)) spawn(entry);
 
   function checkPen(sheep) {
     const pen = context.pen;
@@ -183,7 +184,7 @@ export function createSheepManager(context, spawnList, spawnRandom = [], level) 
   return {
     list,
     neighbors,
-    spawn,
+    spawn: (pos, personality, team, sizeClass) => spawn({ pos, personality, team, sizeClass }),
     captureSpawn,
     reset,
     rejectWrongEntry,

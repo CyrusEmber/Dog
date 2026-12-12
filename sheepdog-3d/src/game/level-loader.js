@@ -1,7 +1,7 @@
 import { getBackdropPreset } from '../world/backdrop-presets.js';
-import { defaultObstacleProps, PROP_TYPES } from '../world/prop-layout.js';
+import { defaultObstacleProps, largePastureProps, PROP_TYPES } from '../world/prop-layout.js';
 import { DEFAULT_PEN } from '../world/enclosure-layout.js';
-import { recommendedGateWidth } from '../world/sheep-size.js';
+import { recommendedGateWidth, SHEEP_SIZE_LABELS } from '../world/sheep-size.js';
 import { CAMPAIGN } from './campaign.js';
 
 const PASTURE_TEST_2 = 'pasture-test-2';
@@ -39,20 +39,23 @@ function openPasture(sheepScale, fieldScale) {
 }
 
 function largeSheepPasture() {
-  const level = openPasture(1.75, 2);
+  const level = { fieldScale: 2, sheepScale: 1.75, sizeVariation: .114 };
+  // Keep a lamb near an adult in each of the two larger groups. The open
+  // ground between groups gives the dog room to circle behind them.
+  const flocks = [
+    [[14.1, 13.6, 'large'], [18.4, 16.7, 'lamb'], [22.9, 15.4, 'medium'],
+      [20.2, 10.4, 'small'], [15.1, 9.6, 'medium']],
+    [[-7.5, 2.3, 'medium'], [-3.8, -1.9, 'large'], [-9.4, -3.4, 'small'], [-12.2, 1.3, 'lamb']],
+    [[37.8, 1.6, 'medium'], [42.5, -.6, 'small']],
+    [[4, -16.8, 'medium']]
+  ];
   return {
     ...level,
     backdrop: 'hay-farm',
-    sheep: [5.2, 8.8, 12.4, 16].flatMap(z => [14.2, 18, 21.8].map(x => ({
-      pos: [x, z], personality: 'normal'
-    }))),
+    sheep: flocks.flat().map(([x, z, sizeClass]) => ({ pos: [x, z], sizeClass, personality: 'normal' })),
     dogStart: [17.5, 28],
-    pen: { ...level.pen, pos: [24, 0, -9], width: Math.max(6, recommendedGateWidth(level)) },
-    props: level.props.map(prop => {
-      if (prop.type === 'tree') return prop;
-      const [x, z] = prop.pos;
-      return { ...prop, pos: [x + (prop.type === 'hay' ? 8 : -5), z] };
-    })
+    pen: { ...DEFAULT_PEN, pos: [24, 0, -9], width: Math.max(6, recommendedGateWidth(level)) },
+    props: largePastureProps(level.fieldScale)
   };
 }
 
@@ -148,6 +151,11 @@ export function parseLevel(json) {
     }
   }
   const sheep = shapeList(data.sheep ?? [], sheep => sheep && point(sheep.pos, 2), '羊群');
+  for (const { sizeClass } of sheep) {
+    if (sizeClass !== undefined && (typeof sizeClass !== 'string' || !Object.hasOwn(SHEEP_SIZE_LABELS, sizeClass))) {
+      throw new Error('羊的体型类别无效');
+    }
+  }
   const pen = { ...structuredClone(LEVELS.default.pen), ...data.pen };
   if (!point(pen.pos, 3) || !Number.isFinite(pen.width) || pen.width <= 0 || !Number.isFinite(pen.rotation)) {
     throw new Error('圈门格式无效');

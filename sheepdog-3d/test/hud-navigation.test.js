@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CAMPAIGN } from '../src/game/campaign.js';
 import { PerspectiveCamera, Vector3 } from 'three';
+import { createDogCamera } from '../src/camera/camera.js';
 import { bearing, createMapProjection, createNavigation } from '../src/ui/hud-navigation.js';
 import { createLevelPenLayouts } from '../src/world/enclosure-layout.js';
 import { getFieldBounds } from '../src/world/field.js';
@@ -70,14 +71,18 @@ function recordingCanvas() {
   const ctx = {
     dots: [], rectangles: [], labels: [],
     scale() {}, save() {}, restore() {}, beginPath() {}, closePath() {},
-    fill() {}, stroke() {}, moveTo() {}, lineTo() {}, translate() {},
+    fill() {}, stroke() {}, moveTo(x, y) { this.lastMove = [x, y]; }, lineTo() {},
+    translate(x, y) { this.origin = [x, y]; },
     rotate(angle) { this.angle = angle; },
     createLinearGradient: () => ({ addColorStop() {} }),
     createRadialGradient: () => ({ addColorStop() {} }),
     clearRect() { this.dots.length = this.labels.length = 0; },
     fillText(text, x) { this.labels.push([text, x]); },
     fillRect(...rect) { this.rectangles.push(rect); },
-    arc(x, y, r, a, b) { if (b - a === Math.PI * 2) this.dots.push([x, y, r]); }
+    arc(x, y, r, a, b) {
+      if (b - a === Math.PI * 2) this.dots.push([x, y, r]);
+      else this.cone = (a + b) / 2;
+    }
   };
   return { ctx, getContext: () => ctx };
 }
@@ -102,22 +107,57 @@ test('map paints the bridge once, tracks active dogs and loose sheep, and shares
     && span === bridgeWidth * map.scale && top <= map.y(z - width / 2) && top + depth >= map.y(z + width / 2)));
   const staticCount = rects.length;
   update();
-  assert.deepEqual(markers.ctx.dots.map(([x, y]) => [x, y]), [[map.x(2), map.y(8)], [map.x(-9), map.y(6)]]);
+  assert.deepEqual(markers.ctx.dots.map(([x, y]) => [x, y]),
+    [[map.x(2), map.y(8)], [map.x(-9), map.y(6)], [map.x(0), map.y(24)]]);
   const normalRadius = markers.ctx.dots[1][2];
   near(markers.ctx.angle, 0);
   assert.ok(bearings.ctx.labels.some(([label, x]) => label === 'N' && x === 180));
   animal.state = 'penned';
   partner.position.copy(dog.position);
   update();
-  assert.equal(markers.ctx.dots.length, 1);
+  assert.equal(markers.ctx.dots.length, 2);
   assert.ok(markers.ctx.dots[0][2] > normalRadius);
   partner.inactive = true;
   camera.lookAt(10, -6, 0);
   update();
   assert.equal(rects.length, staticCount);
-  assert.deepEqual(markers.ctx.dots, []);
+  assert.deepEqual(markers.ctx.dots.map(([x, y]) => [x, y]), [[map.x(0), map.y(24)]]);
   near(markers.ctx.angle, Math.PI / 2);
   near(bearings.ctx.labels.find(([label]) => label === 'E')[1], 180);
+});
+
+test('the orbit camera turns the map pointer while the dog stands still, then its pivot follows movement', () => {
+  const camera = new PerspectiveCamera(75, 16 / 9, .1, 1000);
+  const context = {
+    camera, dog: { position: new Vector3(5, .7, 7), speed: 0, yaw: 0 },
+    fieldBounds: getFieldBounds({ fieldScale: 2 }), sheep: { list: [] }, input: { look: { dx: 0, dy: 0 } }
+  };
+  const map = createMapProjection(context.fieldBounds);
+  const control = createDogCamera(context);
+  const markers = recordingCanvas(), bearings = recordingCanvas();
+  const layers = { '#hud-field': recordingCanvas(), '#hud-markers': markers, '#hud-bearings': bearings };
+  const update = createNavigation({ querySelector: key => layers[key] }, context);
+  for (let i = 0; i < 350; i++) control.update(1 / 60);
+  for (const [i, label] of ['N', 'E', 'S', 'W', 'N'].entries()) {
+    context.input.look.dx = i ? Math.PI / 2 : 0;
+    control.update(1 / 60);
+    update();
+    near(Math.cos(markers.ctx.angle), Math.cos(i * Math.PI / 2));
+    near(Math.sin(markers.ctx.angle), Math.sin(i * Math.PI / 2));
+    near(markers.ctx.cone, markers.ctx.angle - Math.PI / 2);
+    near(bearings.ctx.labels.find(([name]) => name === label)[1], 180);
+    assert.deepEqual(markers.ctx.origin, [map.x(5), map.y(7)]);
+  }
+  context.dog.position.set(9, .7, -3);
+  context.input.look.dx = 0;
+  control.update(1 / 60);
+  update();
+  assert.deepEqual(markers.ctx.origin, [map.x(9), map.y(-3)]);
+  assert.deepEqual(markers.ctx.lastMove, [0, -13]);
+  context.dog.position.z = context.fieldBounds.minZ + 3;
+  update();
+  const [, tipY] = markers.ctx.lastMove;
+  assert.ok(tipY < -5 && markers.ctx.origin[1] + tipY >= 2);
 });
 
 test('navigation can be hidden without failing HUD creation if 2D canvas is unavailable', () => {
