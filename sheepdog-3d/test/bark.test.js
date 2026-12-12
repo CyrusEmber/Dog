@@ -76,6 +76,47 @@ test('a delayed key-up keeps the real tap duration', t => {
   assert.deepEqual(heard, [0]);
 });
 
+test('hold time counts from key-down while the breath pose waits for 150 ms', t => {
+  const { game, key, frame, heard } = keyboard(t);
+  frame(0);
+  const head = game.dog.group.getObjectByName('Head');
+  const rest = head.position.z;
+  const breaths = [];
+  game.events.on('dog:inhale', e => breaths.push(e.elapsed));
+  key('keydown', 0);
+  frame(149);
+  assert.deepEqual(breaths, []);
+  frame(150);
+  assert.equal(game.dog.barkCharge, .15 / 1.2);
+  assert.deepEqual(breaths, [.15]);
+  assert.equal(head.position.z, rest);
+  frame(170);
+  assert.deepEqual(breaths, [.15]);
+  assert.ok(head.position.z < rest);
+  frame(179);
+  key('keyup', 185);
+  frame(190);
+  assert.deepEqual(breaths, [.15]);
+  assert.deepEqual(heard, [1]);
+});
+
+test('repeated taps move the muzzle smoothly with a small forward pulse', () => {
+  const game = createGame([], { dogStart: [0, 0] });
+  const head = game.dog.group.getObjectByName('Head');
+  let previous = head.rotation.x;
+  let lowest = previous;
+  for (let frame = 0; frame < 60; frame++) {
+    if (frame < 24 && frame % 6 === 0) game.dog.barkPose(0);
+    game.dog.update(1 / 60);
+    assert.ok(Math.abs(head.rotation.x - previous) < .025);
+    assert.ok(head.rotation.x > -.06);
+    previous = head.rotation.x;
+    lowest = Math.min(lowest, previous);
+  }
+  assert.ok(lowest < -.025);
+  assert.ok(Math.abs(head.rotation.x) < .001);
+});
+
 test('disconnecting a controller cancels both breaths until fresh presses', t => {
   const { key, game, heard } = keyboard(t);
   const pad = { connected: true, index: 0, mapping: 'standard', axes: [0, 0], buttons: [{}, { pressed: false }] };
@@ -173,7 +214,17 @@ test('early release only reaches the sheep within its current radius', () => {
     assert.ok(game.sheep.list.every(s => s.state !== 'flee'));
     game.input.down = () => false;
     game.dog.update(.05);
-    assert.equal(game.sheep.list.filter(s => s.state === 'flee').length, count);
+    const reached = game.sheep.list.filter(s => s.behavior.bark !== null);
+    assert.equal(reached.length, count);
+    for (const sheep of reached) {
+      if (held < .65) {
+        assert.ok(sheep.behavior.barkPush > 0);
+        assert.ok(!sheep.barkJump);
+      } else {
+        assert.equal(sheep.state, 'flee');
+        assert.equal(sheep.fleeTimer, .85);
+      }
+    }
   }
 });
 
@@ -196,10 +247,12 @@ test('party barks accumulate at close range, extend to new sheep and preserve a 
 
 test('short taps have distinct attacks and fades, release interrupts inhaling and full barks ring out', async t => {
   const played = [];
+  let audio;
   globalThis.window = new EventTarget();
   globalThis.AudioContext = class {
     state = 'running';
     currentTime = 1;
+    constructor() { audio = this; }
     decodeAudioData() { return { duration: 1 }; }
     createBufferSource() {
       return {
@@ -213,43 +266,73 @@ test('short taps have distinct attacks and fades, release interrupts inhaling an
       return { connect() {}, gain: {
         setValueAtTime() {},
         linearRampToValueAtTime(value, at) { this.fade = [value, at]; },
-        setTargetAtTime(value) { this.target = value; }
+        setTargetAtTime(value, at, smoothing) { this.target = { value, at, smoothing }; },
+        cancelScheduledValues(at) { this.cancelAt = at; }
       } };
     }
   };
   t.after(() => { delete globalThis.AudioContext; delete globalThis.window; });
   const game = createGame([], { dogStart: [0, 0] });
   const url = 'data:audio/mpeg;base64,AA==';
-  await createBarkAudio(game, url, url);
+  const barkAudio = await createBarkAudio(game, url, url);
   const call = stage => game.events.emit('dog:bark', { dogId: 0, stage });
-  call(0);
-  call(0);
-  assert.equal(played.length, 2);
-  assert.ok(played[1].startAt > played[0].startAt);
-  assert.deepEqual(played[0].gain.fade, [0, 1.08]);
-  assert.equal(played[0].stopAt, 1.08);
-  game.events.emit('dog:inhale', { dogId: 0, elapsed: .12 });
+  for (let i = 0; i < 5; i++) {
+    call(0);
+    assert.equal(played[i].startAt, audio.currentTime);
+    assert.equal(played[i].gain.target.value, 0);
+    assert.ok(played[i].gain.target.at < played[i].stopAt);
+    audio.currentTime += .13;
+  }
+  const naturalTaps = [...played];
+  assert.equal(new Set(naturalTaps.map(source => source.playbackRate.value)).size, 5);
+  assert.equal(new Set(naturalTaps.map(source => source.gain.value)).size, 5);
+  assert.equal(new Set(naturalTaps.map(source => (source.stopAt - source.startAt).toFixed(3))).size, 5);
+
+  audio.currentTime = 2;
+  let cues = 0;
+  game.events.on('dog:bark', () => cues++);
+  for (let i = 0; i < 12; i++) call(0);
+  const denseTaps = played.slice(5);
+  assert.equal(cues, 12);
+  assert.equal(denseTaps.length, 4);
+  assert.equal(denseTaps[0].startAt, audio.currentTime);
+  assert.equal(denseTaps[0].playbackRate.value, naturalTaps[0].playbackRate.value);
+  assert.ok(denseTaps.at(-1).startAt <= audio.currentTime + .21);
+  for (let i = 1; i < denseTaps.length; i++) {
+    const previous = denseTaps[i - 1];
+    assert.ok(denseTaps[i].startAt - previous.startAt >= .065 - 1e-8);
+    assert.ok(previous.stopAt <= denseTaps[i].startAt + .006);
+    assert.ok(previous.gain.cancelAt < denseTaps[i].startAt);
+  }
+  barkAudio.stop();
+  assert.ok(played.every(source => source.stopAt === 0));
+
+  const firstStage = played.length;
+  game.events.emit('dog:inhale', { dogId: 0, elapsed: .15 });
   call(1);
-  assert.equal(played[2].gain.target, 0);
-  assert.ok(played[2].stopAt < played[3].stopAt);
   call(2);
   call(3);
-  const voices = [played[0], ...played.slice(3)];
+  const [breath, ...stages] = played.slice(firstStage);
+  assert.equal(stages[0].startAt, audio.currentTime);
+  assert.equal(breath.gain.target.value, 0);
+  assert.ok(breath.stopAt < stages[0].stopAt);
+  const voices = [naturalTaps[0], ...stages];
   for (let i = 1; i < voices.length; i++) {
     assert.ok(voices[i].gain.value > voices[i - 1].gain.value && voices[i].gain.value <= 1);
     assert.ok(voices[i].playbackRate.value < voices[i - 1].playbackRate.value);
   }
-  assert.equal(played[5].stopAt, undefined);
+  assert.equal(stages[2].stopAt, undefined);
   game.events.emit('dog:bark', { dogId: 1, pos: new Vector3(15, 0, 0), stage: 3 });
-  assert.ok(played[6].gain.value < played[5].gain.value && played[6].gain.value > 0);
+  assert.ok(played.at(-1).gain.value < stages[2].gain.value && played.at(-1).gain.value > 0);
+  const beforeMute = played.length;
   game.params.barkSound = false;
   call(0);
-  game.events.emit('dog:inhale', { dogId: 0, elapsed: .12 });
-  assert.equal(played.length, 7);
+  game.events.emit('dog:inhale', { dogId: 0, elapsed: .15 });
+  assert.equal(played.length, beforeMute);
   game.params.barkSound = true;
-  for (let i = 0; i < 5; i++) call(0);
-  const taps = played.slice(-5);
-  for (let i = 1; i < taps.length; i++) assert.ok(taps[i].startAt > taps[i - 1].startAt);
+  game.settings = { panel: { open: true } };
+  call(0);
+  assert.equal(played.length, beforeMute);
   game.events.emit('game:reset');
   assert.ok(played.every(source => source.stopAt === 0));
 });

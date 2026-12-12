@@ -92,7 +92,7 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn, re
     const bodyTurn = model.rotation.y - oldYaw;
     headYaw = clamp(yawDelta - bodyTurn, -0.45, 0.45);
   }
-  head.rotation.y = damp(head.rotation.y, headYaw, 14, dt);
+  head.rotation.y = damp(head.rotation.y, sheep.behavior.glance || headYaw, 14, dt);
   const lateralPush = pushX * Math.cos(model.rotation.y) - pushZ * Math.sin(model.rotation.y);
   body.rotation.z = damp(body.rotation.z, -clamp(lateralPush * 0.16, -0.16, 0.16), pushed ? 18 : 10, dt);
   

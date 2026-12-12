@@ -175,6 +175,7 @@ test('mouth cue follows the player bark direction and clears on expiry, settings
   context.flow = createGameFlow(context);
   const hud = createHUD(context);
   const bark = elements.get('hud-bark-cue');
+  const burst = elements.get('hud-bark-burst');
   const angle = () => Number(bark.style.transform.match(/rotate\(([-.\d]+)rad\)/)[1]);
   const emitBark = () => events.emit('dog:bark', { dogId: dog.id });
 
@@ -198,8 +199,12 @@ test('mouth cue follows the player bark direction and clears on expiry, settings
   camera.lookAt(0, 0, 0);
   hud.update(0.05);
   assert.ok(angle() > -Math.PI / 2);
-  assert.ok(bark.style.opacity > 0 && bark.style.opacity < 1);
-  hud.update(0.06);
+  const heldOpacity = burst.style.opacity;
+  assert.ok(heldOpacity > 0 && heldOpacity < 1);
+  hud.update(0.11);
+  assert.equal(bark.hidden, false);
+  assert.ok(burst.style.opacity > 0 && burst.style.opacity < heldOpacity);
+  hud.update(0.11);
   assert.equal(bark.hidden, true);
 
   emitBark();
@@ -221,7 +226,7 @@ test('mouth cue follows the player bark direction and clears on expiry, settings
   assert.equal(bark.hidden, true);
 });
 
-test('inhaling tracks charge, rapid taps restart the short burst, and a full burst waits for release', t => {
+test('rapid taps keep the light bark steady with a pulse on each release, then yield to a held charge', t => {
   const { elements } = hudDocument(t);
   globalThis.window = { innerWidth: 1280, innerHeight: 720 };
   t.after(() => { delete globalThis.window; });
@@ -233,59 +238,95 @@ test('inhaling tracks charge, rapid taps restart the short burst, and a full bur
   context.flow = createGameFlow(context);
   const hud = createHUD(context);
   const cue = elements.get('hud-bark-cue');
+  const burst = elements.get('hud-bark-burst');
+  const inhale = elements.get('hud-bark-inhale');
+  const action = elements.get('hud-bark');
   const label = elements.get('hud-bark-label');
   const hint = elements.get('hud-bark-hint');
   const meter = elements.get('hud-bark-meter');
   const power = () => meter.style.getPropertyValue('--power');
-  const offset = () => Number(cue.style.transform.match(/translateX\(([.\d]+)%\)/)[1]);
-  const scale = () => Number(cue.style.transform.match(/scale\(([.\d]+)\)/)[1]);
-  dog.barkCharge = 0.05;
-  hud.update(0);
-  assert.equal(cue.hidden, false);
-  assert.equal(cue.classList.contains('inhaling'), true);
+  const offset = element => Number(element.style.transform.match(/translateX\(([.\d]+)%\)/)[1]);
+  const scale = element => Number(element.style.transform.match(/scale\(([.\d]+)\)/)[1]);
+  const hold = (seconds, dt) => {
+    dog.barkCharge = seconds / 1.2;
+    hud.update(dt);
+  };
+  const release = stage => {
+    dog.barkCharge = 0;
+    events.emit('dog:bark', { dogId: 0, stage });
+    hud.update(0);
+  };
+  const assertLightBark = () => {
+    assert.equal(cue.hidden, false);
+    assert.equal(action.classList.contains('calling'), true);
+    assert.equal(action.classList.contains('charging'), false);
+    assert.equal(meter.classList.contains('active'), false);
+    assert.equal(label.textContent, '轻叫');
+    assert.equal(hint.textContent, '4 米');
+    assert.equal(inhale.style.opacity, 0);
+  };
+
+  hold(0.07, 0.07);
+  assert.equal(cue.hidden, true);
+  assert.equal(meter.classList.contains('active'), false);
+  assert.equal(label.textContent, '吠叫');
+  release(0);
+  for (let i = 0; i < 3; i++) {
+    hud.update(i === 0 ? 0.08 : 0.064);
+    assertLightBark();
+    hold(0.07, 0.07);
+    assertLightBark();
+    const beforeRelease = burst.style.transform;
+    const beforeOpacity = burst.style.opacity;
+    const beforeOffset = offset(burst);
+    assert.ok(beforeOpacity > 0.7);
+    release(0);
+    assertLightBark();
+    assert.equal(burst.style.transform, beforeRelease);
+    assert.equal(burst.style.opacity, beforeOpacity);
+    hud.update(0.016);
+    assert.ok(offset(burst) > beforeOffset);
+  }
+
+  hud.update(0.064);
+  hold(0.149, 0.149);
+  assertLightBark();
+  const goldOpacity = burst.style.opacity;
+  hold(0.15, 0.001);
   assert.equal(label.textContent, '蓄力中');
   assert.equal(hint.textContent, '松开 · 4 米');
-  assert.equal(power(), '5%');
-  const inhaleStart = offset();
-  dog.barkCharge = 0.2;
-  hud.update(0);
-  assert.ok(offset() < inhaleStart);
+  assert.equal(action.classList.contains('charging'), true);
+  assert.equal(action.classList.contains('calling'), false);
+  assert.equal(meter.classList.contains('active'), true);
+  assert.equal(power(), '13%');
+  assert.ok(burst.style.opacity > 0 && burst.style.opacity < goldOpacity);
+  const inhaleStart = offset(inhale);
+  hold(0.24, 0.09);
+  assert.ok(offset(inhale) < inhaleStart);
+  assert.ok(inhale.style.opacity > 0);
   assert.equal(hint.textContent, '松开 · 8 米');
   assert.equal(power(), '20%');
+  hold(0.75, 0.51);
+  assert.equal(hint.textContent, '松开 · 11 米');
+  assert.equal(power(), '63%');
 
-  dog.barkCharge = 0;
-  events.emit('dog:bark', { dogId: 0, stage: 0 });
-  hud.update(0);
-  assert.equal(cue.classList.contains('inhaling'), false);
-  assert.equal(label.textContent, '轻叫');
-  assert.equal(hint.textContent, '4 米');
-  assert.equal(power(), '0%');
-  const shortStart = offset();
-  const initial = scale();
-  hud.update(0.12);
-  assert.ok(offset() > shortStart);
-  events.emit('dog:bark', { dogId: 0, stage: 0 });
-  hud.update(0);
-  assert.equal(offset(), shortStart);
-  assert.equal(cue.style.opacity, 1);
-  hud.update(0.12);
-  assert.equal(cue.hidden, false);
-
-  events.emit('dog:bark', { dogId: 0, stage: 2 });
-  hud.update(0);
+  release(2);
   assert.equal(label.textContent, '轻叫');
   assert.equal(hint.textContent, '11 米');
   assert.equal(cue.classList.contains('loud'), false);
   assert.equal(cue.classList.contains('echoing'), true);
+  assert.equal(meter.classList.contains('active'), false);
+  const lightScale = scale(burst);
 
   dog.barkNeedsRelease = true;
-  events.emit('dog:bark', { dogId: 0, stage: 3 });
-  hud.update(0);
-  assert.ok(scale() > initial);
+  release(3);
+  assert.ok(scale(burst) > lightScale);
+  assert.equal(burst.style.opacity, 1);
   assert.ok(cue.classList.contains('loud'));
   assert.equal(label.textContent, '大叫');
   assert.equal(hint.textContent, '17 米');
   assert.equal(power(), '100%');
+  assert.equal(meter.classList.contains('active'), true);
   hud.update(0.45);
   assert.equal(cue.hidden, true);
   assert.equal(label.textContent, '已大叫');
@@ -297,4 +338,5 @@ test('inhaling tracks charge, rapid taps restart the short burst, and a full bur
   hud.update(0);
   assert.equal(label.textContent, '吠叫');
   assert.equal(power(), '0%');
+  assert.equal(meter.classList.contains('active'), false);
 });

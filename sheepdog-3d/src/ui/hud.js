@@ -1,7 +1,11 @@
 import { Vector3 } from 'three';
 import { PARTY_PHASES } from '../game/party.js';
-import { barkProfile, barkStageForHold, BARK_CHARGE_TIME, BARK_MAX_STAGE } from '../entities/bark.js';
+import { barkProfile, barkStageForHold, BARK_CHARGE_TIME, BARK_INHALE_DELAY, BARK_MAX_STAGE } from '../entities/bark.js';
 import { createNavigation } from './hud-navigation.js';
+
+const LIGHT_BARK_HOLD = 0.19;
+const LIGHT_BARK_FADE = 0.17;
+const FULL_BARK_DURATION = 0.44;
 
 function createPartyHUD(root, context) {
   const phase = document.createElement('div');
@@ -155,14 +159,14 @@ export function createHUD(context) {
     </div>
     <div id="hud-bark-cue" class="bark-cue" aria-hidden="true" hidden>
       <svg viewBox="0 0 60 48">
-        <g class="burst">
+        <g id="hud-bark-burst" class="burst">
           <path d="M13 16 C17 11 24 5 30 3 Q34 2 33 5 C29 10 23 14 15 18 Q12 19 13 16 Z" />
           <path d="M20 23 C31 20 45 19 54 20 Q59 21 56 24 C47 28 33 28 21 26 Q17 25 20 23 Z" />
           <path d="M12 32 C17 33 25 36 29 40 Q31 44 27 43 C21 42 15 38 11 34 Q9 32 12 32 Z" />
           <path class="echo" d="M56 10 Q53 6 58 6 C69 13 71 32 60 41 Q55 44 57 39 Q67 24 56 10Z"/>
           <path class="echo outer" d="M65 4 Q63 0 68 1 C83 13 83 34 70 46 Q64 49 67 44 Q80 24 65 4Z"/>
         </g>
-        <g class="inhale">
+        <g id="hud-bark-inhale" class="inhale">
           <path d="M49 10 Q35 9 21 18 M56 23 Q35 22 14 23 M47 36 Q34 36 22 29"/>
         </g>
       </svg>
@@ -206,31 +210,51 @@ export function createHUD(context) {
   document.body.appendChild(root);
 
   const bark = root.querySelector('#hud-bark-cue');
+  const burst = root.querySelector('#hud-bark-burst');
+  const inhale = root.querySelector('#hud-bark-inhale');
   const mouth = dog.mouth;
   const mouthPosition = new Vector3();
   const forwardPosition = new Vector3();
   let barkTime = 0;
   let cueStage = 0;
-  let duration = 0;
+  let lightOpacity = 0;
+  let lightImpulse = 0;
+  let lightPulse = 0;
+  function clearBarkCue() {
+    barkTime = lightOpacity = lightImpulse = lightPulse = 0;
+  }
   events?.on('dog:bark', ({ dogId, remote, stage = 0 } = {}) => {
     if (!remote && dogId != null && dogId === dog.id && flow.getState().state === 'playing' && !context.settings?.panel.open) {
-      cueStage = stage;
-      duration = 0.2 + 0.08 * stage;
-      barkTime = duration;
-      bark.classList.toggle('echoing', stage >= 2);
-      bark.classList.toggle('loud', stage === BARK_MAX_STAGE);
+      if (stage !== cueStage) {
+        bark.classList.toggle('echoing', stage >= 2);
+        bark.classList.toggle('loud', stage === BARK_MAX_STAGE);
+        cueStage = stage;
+      }
+      if (stage === BARK_MAX_STAGE) {
+        clearBarkCue();
+        barkTime = FULL_BARK_DURATION;
+      } else {
+        barkTime = LIGHT_BARK_HOLD + LIGHT_BARK_FADE;
+        lightImpulse = 1;
+      }
     }
   });
-  events?.on('game:reset', () => { barkTime = gainLeft = 0; });
+  events?.on('game:reset', () => {
+    clearBarkCue();
+    gainLeft = 0;
+  });
 
   return {
     update(dt) {
       const { state, sheepInPen, timeLeft, totalSheep } = flow.getState();
       const hidden = state !== 'playing' || !!context.settings?.panel.open;
       if (root.hidden !== hidden) root.hidden = hidden;
-      if (barkTime > 0) barkTime = hidden ? 0 : Math.max(0, barkTime - dt);
-      if (hidden && !bark.hidden) bark.hidden = true;
-      if (hidden) return;
+      if (hidden) {
+        clearBarkCue();
+        if (!bark.hidden) bark.hidden = true;
+        return;
+      }
+      barkTime = Math.max(0, barkTime - dt);
       updateNavigation?.();
       updateCoopHUD?.();
       updatePartyHUD?.(sheepInPen, totalSheep);
@@ -285,9 +309,12 @@ export function createHUD(context) {
       }
 
       const charge = dog.barkCharge ?? 0;
-      const bursting = barkTime > 0;
+      const held = charge * BARK_CHARGE_TIME;
+      const charging = held + 1e-8 >= BARK_INHALE_DELAY;
+      const calling = barkTime > 0;
+      const fullBark = calling && cueStage === BARK_MAX_STAGE;
       const needsRelease = dog.barkNeedsRelease;
-      const mode = charge > 0 ? 'charging' : bursting ? 'calling' : needsRelease ? 'awaiting-release' : 'idle';
+      const mode = charging ? 'charging' : calling ? 'calling' : needsRelease ? 'awaiting-release' : 'idle';
       if (mode !== shownMode) {
         action.classList.toggle('charging', mode === 'charging');
         action.classList.toggle('calling', mode === 'calling' || mode === 'awaiting-release');
@@ -296,7 +323,7 @@ export function createHUD(context) {
       let barkLabel = '吠叫';
       let barkHint = '点按轻叫 · 长按蓄力';
       if (mode === 'charging') {
-        const stage = barkStageForHold(charge * BARK_CHARGE_TIME);
+        const stage = barkStageForHold(held);
         barkLabel = '蓄力中';
         barkHint = `松开 · ${barkProfile(stage).range} 米`;
       } else if (mode === 'calling') {
@@ -308,18 +335,29 @@ export function createHUD(context) {
       }
       if (label.textContent !== barkLabel) label.textContent = barkLabel;
       if (hint.textContent !== barkHint) hint.textContent = barkHint;
-      const power = needsRelease || (mode === 'calling' && cueStage === BARK_MAX_STAGE)
-        ? 100 : Math.round(charge * 100);
+      const power = charging ? Math.round(charge * 100) : needsRelease || fullBark ? 100 : 0;
       if (power !== shownPower) {
+        if ((power > 0) !== (shownPower > 0)) meter.classList.toggle('active', power > 0);
         meter.style.setProperty('--power', `${power}%`);
         shownPower = power;
       }
 
-      if ((!bursting && charge <= 0) || !mouth || !camera) {
+      if (calling && !fullBark) {
+        // Feed the next tap into the pulse without jumping the wave back to its origin.
+        const step = 24 * dt;
+        const decay = Math.exp(-step);
+        lightPulse = (lightPulse + lightImpulse * step) * decay;
+        lightImpulse *= decay;
+        const fadeTime = charging ? dt : Math.min(dt, Math.max(0, LIGHT_BARK_FADE - barkTime));
+        lightOpacity = lightOpacity * decay + 0.85 * (Math.exp(-24 * fadeTime) - decay);
+      } else {
+        lightOpacity = lightImpulse = lightPulse = 0;
+      }
+
+      if ((!calling && !charging) || !mouth || !camera) {
         if (!bark.hidden) bark.hidden = true;
         return;
       }
-      if (bark.classList.contains('inhaling') === bursting) bark.classList.toggle('inhaling', !bursting);
 
       camera.updateMatrixWorld();
       mouth.updateWorldMatrix(true, false);
@@ -338,14 +376,18 @@ export function createHUD(context) {
       const angle = Math.atan2(Math.min(-halfHeight * 0.068, dy - halfHeight * 0.028), dx);
       const x = (mouthPosition.x + 1) * halfWidth;
       const y = (1 - mouthPosition.y) * halfHeight - lift;
-      const phase = bursting ? 1 - barkTime / duration : (charge * 3) % 1;
-      const expansion = 1 - (1 - phase) ** 3;
-      const offset = bursting ? 14 + 17 * expansion : 50 - 39 * phase;
-      const scale = bursting
-        ? (0.62 + 0.38 * expansion) * (0.85 + cueStage * 0.17)
-        : 0.62 - 0.18 * phase;
-      bark.style.transform = `translate(${x}px, ${y}px) translateY(-50%) rotate(${angle}rad) translateX(${offset}%) scale(${scale})`;
-      bark.style.opacity = bursting ? Math.min(1, (1 - phase) * 2.25) : 0.4 + 0.42 * Math.sin(phase * Math.PI);
+      bark.style.transform = `translate(${x}px, ${y}px) translateY(-50%) rotate(${angle}rad)`;
+
+      const remaining = barkTime / FULL_BARK_DURATION;
+      const expansion = 1 - remaining ** 3;
+      const offset = fullBark ? 14 + 17 * expansion : 20 + 12 * lightPulse;
+      const scale = fullBark ? (0.62 + 0.38 * expansion) * 1.36 : 0.69 + 0.22 * lightPulse;
+      burst.style.transform = `translateX(${offset}%) scale(${scale})`;
+      burst.style.opacity = fullBark ? Math.min(1, remaining * 2.25) : lightOpacity * (1 + 0.2 * lightPulse);
+
+      const inhalePhase = (Math.max(0, held - BARK_INHALE_DELAY) * 3 / BARK_CHARGE_TIME) % 1;
+      inhale.style.transform = `translateX(${50 - 39 * inhalePhase}%) scale(${0.62 - 0.18 * inhalePhase})`;
+      inhale.style.opacity = charging ? 0.85 * Math.sin(inhalePhase * Math.PI) : 0;
     }
   };
 }

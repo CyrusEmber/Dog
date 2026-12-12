@@ -11,6 +11,7 @@ import { registerMaterial } from '../weather/weather.js';
 import { createWeatherMaterial } from '../render/base-material.js';
 import { getDogs } from './dogs.js';
 import { nearestSheep, snapshotFlock } from './sheep-flock.js';
+import { sheepBuild } from './sheep-driving.js';
 
 const DEFAULT_SPAWN = [
   { pos: [10, 10], personality: 'normal' },
@@ -80,6 +81,8 @@ export function createSheepManager(context, spawnList, spawnRandom = [], level) 
       behavior:     createSheepBehavior(behaviorRng, personality),
       behaviorSeed: behaviorRng.seed,
       animationSeed: animationRng.seed,
+      sizeClass: entry.sizeClass,
+      build: sheepBuild(entry.sizeClass),
       personality,
       team,
       fleeTimer:    0,

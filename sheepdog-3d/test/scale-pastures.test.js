@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import { PerspectiveCamera } from 'three';
 import { createDogCamera } from '../src/camera/camera.js';
 import { clearObstacleSpawns } from '../src/entities/animal-contact.js';
+import { BARK_CHARGE_TIME } from '../src/entities/bark.js';
 import { getLevel, getLevelNames, parseLevel, pastureTrials } from '../src/game/level-loader.js';
 import { worldHash } from '../src/net/interpolation.js';
 import { createLevelPenLayouts } from '../src/world/enclosure-layout.js';
@@ -200,10 +201,10 @@ function repeatBark(input, holdFrames, releaseFrames) {
   };
 }
 
-function driveLine(game, dt) {
+function driveLine(game, dt, { hold = .65, release = dt } = {}) {
   for (const sheep of game.sheep.list) sheep.model.rotation.y = 0;
   game.input.sprint = true;
-  const bark = repeatBark(game.input, Math.round(.65 / dt), 1);
+  const bark = repeatBark(game.input, Math.round(hold / dt), Math.round(release / dt));
   for (let i = 0; i < 40 / dt && game.flow.state === 'playing'; i++) {
     const outside = game.sheep.list.filter(s => s.state !== 'penned');
     const tail = Math.min(...outside.map(s => s.position.z));
@@ -232,11 +233,23 @@ test('an enlarged sheep can clear the outer end of a wing before turning into th
   }), 1 / 60);
 });
 
+test('a broad sheep can turn in from beside the right wing of the wide pasture gate', () => {
+  const level = { ...getLevel('pasture-c'), props: [], dogStart: [28.86, .63],
+    sheep: [{ pos: [28.86, -4.37], sizeClass: 'large' }] };
+  const game = start(level);
+  game.sheep.list[0].model.rotation.y = -1.49;
+  for (let i = 0; i < 90 && game.flow.state === 'playing'; i++) {
+    game.input.move.y = i >= 10 && game.dog.position.z > -3 ? 1 : 0;
+    tick(game, .05);
+  }
+  assert.equal(game.flow.state, 'victory');
+});
+
 test('the largest custom flock can pass through the automatically widened minimum gate', () => {
   const game = start({ fieldScale: 2, sheepScale: 1.75, sizeVariation: 0.15, props: [],
     sheep: Array.from({ length: 12 }, (_, i) => ({ pos: [0, -0.25 - i * 3.8] })),
     dogStart: [0, -48.85], pen: { pos: [0, 0, 0], rotation: 0, width: 1.8 } });
-  driveLine(game, 0.05);
+  driveLine(game, 0.05, { hold: BARK_CHARGE_TIME, release: .2 });
 });
 
 for (const name of trials) {

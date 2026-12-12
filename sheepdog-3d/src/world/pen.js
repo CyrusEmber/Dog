@@ -151,6 +151,15 @@ function buildPen(context, layout, team) {
       }
       const outsideWing = !alignAtWingTip && z > -4.5 && lateral > gap + Math.max(0, -z) * 0.48 - 0.25;
       const alignOutside = alignAtWingTip || (z > -6.2 && lateral > gap + 1.25);
+      // Narrow gates already back up at the wing tip above. At wide gates,
+      // keep the shoulder clear of the end post while turning inward.
+      if (!singleFile && spacing > 1 && z < -WING_DEPTH && !outsideWing &&
+          lateral > gap + WING_FLARE - body.front - RAIL_THICKNESS &&
+          z > -WING_DEPTH - body.front - RAIL_THICKNESS) {
+        const [tx, tz] = layout.toWorld(x - Math.sign(x), -WING_DEPTH - body.front - RAIL_THICKNESS - .12);
+        velocity.set(tx - position.x, 0, tz - position.z).setLength(speed);
+        return;
+      }
       const [tx, tz] = outsideWing
         ? layout.toWorld(Math.sign(x) * (gap + WING_FLARE + 0.9), -5.2)
         : alignOutside ? layout.toWorld(0, -5.3) : layout.toWorld(0, 1.7);

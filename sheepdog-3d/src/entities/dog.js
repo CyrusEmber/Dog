@@ -6,7 +6,7 @@ import { registerMaterial } from '../weather/weather.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { createFootstep, updateFootstep } from './footstep.js';
 import { DEFAULT_VARIATION } from '../world/sheep-size.js';
-import { BARK_CHARGE_TIME, BARK_MAX_STAGE, barkStageForHold } from './bark.js';
+import { BARK_CHARGE_TIME, BARK_INHALE_DELAY, BARK_MAX_STAGE, barkStageForHold } from './bark.js';
 import {
   deflectDogFromSheep, dogObstacleCeiling, dogObstacleSupport, findAimedSheepBack, findSheepBack, isAboveSheepBack, keepRiderClearOfBarrier,
   moveDogNearSheep, overlapsSheepBody,
@@ -213,6 +213,8 @@ export function createDogFromModel(context, model) {
   let bufferLeft = 0;
   let barkTime = 0;
   let barkNeedsRelease = false;
+  let inhalePose = 0;
+  let barkDrive = 0;
   let barkPulse = 0;
   let phase = 0;
   let airBlend = 0;
@@ -301,6 +303,8 @@ export function createDogFromModel(context, model) {
     coyoteLeft = 0;
     bufferLeft = 0;
     cancelBark();
+    inhalePose = 0;
+    barkDrive = 0;
     barkPulse = 0;
     phase = 0;
     airBlend = 0;
@@ -361,7 +365,7 @@ export function createDogFromModel(context, model) {
       bark(BARK_CHARGE_TIME);
       barkTime = 0;
       barkNeedsRelease = true;
-    } else if (prior < .12 && barkTime >= .12) {
+    } else if (prior + 1e-8 < BARK_INHALE_DELAY && barkTime + 1e-8 >= BARK_INHALE_DELAY) {
       context.events.emit('dog:inhale', { dogId: dog.id, elapsed: barkTime });
     }
   }
@@ -386,8 +390,10 @@ export function createDogFromModel(context, model) {
     const bob = onGround ? Math.abs(Math.sin(phase * Math.PI * 2)) * 0.045 * walkF : 0;
     squash = damp(squash, 0, 10, dt);
 
-    // Draw the head back and expand the chest before the forward snap.
-    const inhale = dog.barkCharge;
+    // Leave quick taps to the muzzle motion. The head and chest draw back on a sustained hold.
+    const inhaleTarget = saturate((barkTime - BARK_INHALE_DELAY) / (BARK_CHARGE_TIME - BARK_INHALE_DELAY));
+    inhalePose = damp(inhalePose, inhaleTarget, 18, dt);
+    const inhale = inhalePose;
     if (root) {
       root.position.y = bob - squash * 0.12 + inhale * .025;
       root.scale.set(1 + squash * 0.3 + inhale * .035, 1 - squash + inhale * .025, 1 + squash * 0.3);
@@ -416,7 +422,9 @@ export function createDogFromModel(context, model) {
     }
 
     // 头部：瞄准鼠标朝向（相机方向）
-    barkPulse = damp(barkPulse, 0, 9, dt);
+    const nextDrive = damp(barkDrive, 0, 12, dt);
+    barkPulse = damp(barkPulse, (barkDrive + nextDrive) / 2, 30, dt);
+    barkDrive = nextDrive;
     if (head) {
       // 获取相机俯仰角
       const camPitch = intent.camPitch;
@@ -759,7 +767,7 @@ export function createDogFromModel(context, model) {
         : { height: ground, prop: null };
       animate(dt, frame, wasOnGround, velocity.lengthSq() > 0.01, dog.sprinting, yaw, support);
     },
-    barkPose(stage = 2) { barkPulse = .42 + .98 * stage / BARK_MAX_STAGE; },
+    barkPose(stage = 2) { barkDrive = Math.max(barkDrive, .18 + 1.22 * stage / BARK_MAX_STAGE); },
     setCoatColor(color) {
       group.traverse(node => {
         if (node.isMesh && node.material?.name === 'player-coat') node.material.color.set(color);

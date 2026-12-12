@@ -6,6 +6,8 @@ export function snapshotFlock(list) {
     model: sheep.model,
     state: sheep.state,
     personality: sheep.personality,
+    sizeClass: sheep.sizeClass,
+    team: sheep.team,
     position: sheep.position.clone(),
     velocity: sheep.velocity.clone(),
     heading: sheep.model.rotation.y,

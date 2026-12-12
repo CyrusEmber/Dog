@@ -21,10 +21,9 @@ canvas { display: block; }
   stroke-linejoin: round;
 }
 
+.bark-cue .burst, .bark-cue .inhale { opacity: 0; transform-origin: left center; }
 .bark-cue:not(.echoing) .echo,
-.bark-cue:not(.loud) .outer,
-.bark-cue:not(.inhaling) .inhale,
-.bark-cue.inhaling .burst { display: none; }
+.bark-cue:not(.loud) .outer { display: none; }
 .bark-cue .echo { fill: #fff3a3; }
 .bark-cue.loud .burst { fill: #ffae38; }
 .bark-cue .inhale {
