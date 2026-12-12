@@ -106,6 +106,8 @@ export function createSheepManager(context, spawnList, spawnRandom = [], level) 
     sheep.contactStep.set(0, 0, 0);
     sheep.contactVelocity.set(0, 0, 0);
     sheep.state = 'penned';
+    sheep.behavior.glance = sheep.behavior.vigilance = sheep.behavior.signal = 0;
+    sheep.behavior.response = null;
     const slot = parkingSlots.get(crossed) ?? 0;
     parkingSlots.set(crossed, slot + 1);
     sheep.penRoute = crossed.routeInside?.(sheep.position, slot);
@@ -208,8 +210,10 @@ export function createSheepManager(context, spawnList, spawnRandom = [], level) 
 
     presentRemote(dt) {
       const grazing = context.terrain?.grazing;
+      const dogs = getDogs(context);
       for (const sheep of list) {
-        const bite = updateSheepAnimation(sheep, context.terrain, dt, null, null, true);
+        const ridden = dogs.some(dog => dog.ridingSheep === sheep);
+        const bite = updateSheepAnimation(sheep, context.terrain, dt, null, null, true, ridden);
         if (bite && grazing && context.flow.state === 'playing') {
           sheep.model.userData.mouth.getWorldPosition(mouthPosition);
           grazing.bite(mouthPosition.x, mouthPosition.z);
@@ -282,7 +286,8 @@ export function createSheepManager(context, spawnList, spawnRandom = [], level) 
               pen?.inGateTraffic?.(sheep.position)
             ? (oldYaw, nextYaw) => limitSheepTurn(context, sheep, oldYaw, nextYaw)
             : null;
-          const bite = updateSheepAnimation(sheep, terrain, stepTime, barriers, limitTurn);
+          const ridden = dogs.some(dog => dog.ridingSheep === sheep);
+          const bite = updateSheepAnimation(sheep, terrain, stepTime, barriers, limitTurn, false, ridden);
           if (bite && grazing && playing) {
             sheep.model.userData.mouth.getWorldPosition(mouthPosition);
             grazing.bite(mouthPosition.x, mouthPosition.z);

@@ -4,6 +4,7 @@ import { FIELD_BOUNDS } from '../world/field.js';
 import { triggerBarkJump } from './sheep-animation.js';
 import { bodyReach } from './animal-contact.js';
 import { companion, senseDogs, steerFromBark, steerStraggler, yieldPace } from './sheep-driving.js';
+import { reactionTime, updateResponse } from './sheep-response.js';
 import { barkProfile } from './bark.js';
 import { barrierPathAllows, groundBarrierFilter, worldBarriers } from '../world/barrier-contact.js';
 
@@ -33,6 +34,9 @@ export function createSheepBehavior(rng, personality) {
   const behavior = {
     rng,
     stress: 0,
+    signal: 0,
+    response: null,
+    vigilance: 0,
     bark: null,
     startle: 0,
     barkPush: 0,
@@ -311,7 +315,7 @@ function beginFlee(sheep, context) {
   sheep.fleeTimer = sheep.behavior.bark.flight;
   sheep.behavior.startle = sheep.behavior.barkPush = 0;
   sheep.behavior.stress = 1;
-  triggerBarkJump(sheep);
+  if (sheep.behavior.barkDelay <= 0) triggerBarkJump(sheep);
   context.events.emit('sheep:startled', { id: sheep.id, dogId: sheep.behavior.bark.dogId });
 }
 
@@ -327,13 +331,18 @@ export function initSheepBarkListener(context) {
       const behavior = sheep.behavior;
       const fromBack = ridingSheepId === sheep.id;
       behavior.bark = { position: pos.clone(), fromBack, dogId, age: 0, flight: 1.5 };
+      // Beyond the normal avoidance radius, let the sheep lift its head
+      // and brace before springing away. The hit still registers immediately.
+      if (!context.party && !fromBack && stage >= 2) {
+        behavior.barkDelay = reactionTime(sheep) * clamp((distance - 8) / 6, 0, 1);
+      }
       if (!context.party && !fromBack && stage === 2) behavior.bark.flight = .85;
       if (!context.party && !fromBack && stage < 2) {
         // Short cues guide the sheep. Repeated close calls can still spook it.
         behavior.bark.flight = .9;
         behavior.startle += (stage === 0 ? .32 : .5) + .24 * (1 - distance / range);
         const threshold = sheep.personality === 'timid' ? .72 : sheep.personality === 'foodie' ? 1.2 : 1;
-        if (behavior.startle < threshold) {
+        if (behavior.startle < threshold - .16 * behavior.stress) {
           behavior.barkPush = stage === 0 ? .26 : .46;
           continue;
         }
@@ -408,9 +417,22 @@ function steerDriven(sheep, desired, dt, queueTurn, closeYield) {
     return;
   }
 
-  const targetSpeed = closeYield ? desiredSpeed * Math.max(0, Math.cos(turn)) : desiredSpeed;
-  const step = DRIVEN_ACCELERATION * dt * sheep.build.agility;
-  const speed = currentSpeed + clamp(targetSpeed - currentSpeed, -step, step);
+  const facing = Math.cos(heading - sheep.model.rotation.y);
+  const starting = currentSpeed < 1 && !queueTurn && !closeYield;
+  // Turn the shoulders before accelerating. Leave a small initial weight
+  // transfer so a rail blocking the turn cannot pin a stationary animal.
+  const turnFactor = closeYield ? Math.max(0, Math.cos(turn)) :
+    starting ? clamp(.08 + (facing + .3) * 1.25, .08, 1) : 1;
+  const targetSpeed = desiredSpeed * turnFactor;
+  const braking = !queueTurn && !closeYield && currentSpeed > 1 && Math.abs(turn) > .9;
+  const startFactor = sheep.barkJump > 0 ? Math.max(.70, turnFactor) : turnFactor;
+  const step = DRIVEN_ACCELERATION * dt * sheep.build.agility * (starting ? startFactor : 1);
+  const speed = currentSpeed + clamp((braking ? targetSpeed * .48 : targetSpeed) - currentSpeed, -step, step);
+  if (starting && desiredSpeed > .1 && facing < .4) {
+    const yaw = sheep.model.rotation.y;
+    const delta = Math.atan2(Math.sin(heading - yaw), Math.cos(heading - yaw));
+    sheep.pivotHeading = yaw + clamp(delta, -turnStep, turnStep);
+  }
   velocity.set(Math.sin(heading) * speed, 0, Math.cos(heading) * speed);
 }
 
@@ -422,6 +444,7 @@ function steerWithFlock(sheep, neighbors, desired, speed) {
   let weightSum = 0;
   for (const { other, distanceSq } of neighbors) {
     if (distanceSq > 10 ** 2) break;
+    if (other.team !== sheep.team) continue;
     const dx = other.position.x - sheep.position.x;
     const dz = other.position.z - sheep.position.z;
     const adult = sheep.sizeClass === 'lamb' && other.sizeClass !== 'lamb';
@@ -438,9 +461,17 @@ function steerWithFlock(sheep, neighbors, desired, speed) {
       separation.z -= dz * push;
     }
   }
+  if (!weightSum) return;
   offset.divideScalar(weightSum);
-  const cohesion = (sheep.sizeClass === 'lamb' ? .13 : .07) * (0.45 + sheep.behavior.stress);
-  offset.multiplyScalar(cohesion).clampLength(0, speed * 0.20);
+  // Close gaps sideways under pressure, without pulling a front sheep
+  // backward into the dog. Separation always protects the last body width.
+  const stress = sheep.behavior.stress;
+  const side = offset.x * Math.cos(heading) - offset.z * Math.sin(heading);
+  const gather = (.26 + stress * .54) * (sheep.sizeClass === 'lamb' ? 1.22 : 1);
+  offset.multiplyScalar(.05 + stress * .06);
+  offset.x += Math.cos(heading) * side * gather;
+  offset.z -= Math.sin(heading) * side * gather;
+  offset.clampLength(0, speed * (.32 + .23 * stress));
   desired.add(offset).add(separation.clampLength(0, speed * 0.3))
     .addScaledVector(alignment, 0.08 / weightSum).clampLength(0, speed);
 }
@@ -451,17 +482,24 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
   const barkEnding = behavior.barkPush > 0 && behavior.barkPush <= dt;
   behavior.startle = Math.max(0, behavior.startle - dt * (context.party ? .15 : .42));
   behavior.barkPush = Math.max(0, behavior.barkPush - dt);
-  if (behavior.bark) behavior.bark.age += dt;
+  // A timid party sheep freezes in place while its original cue ages.
+  // In classic play the flight clock starts with the delayed spring.
+  if (behavior.bark && (context.party || behavior.barkDelay <= dt)) behavior.bark.age += dt;
   if (behavior.barkDelay > 0) {
-    behavior.barkDelay -= dt;
+    behavior.barkDelay = Math.max(0, behavior.barkDelay - dt);
     if (behavior.barkDelay > 0) {
-      velocity.set(0, 0, 0);
+      behavior.vigilance = 1;
+      behavior.signal = 0;
+      behavior.response = null;
+      velocity.setLength(context.party ? 0 : Math.max(0, velocity.length() - 18 * dt));
+      position.addScaledVector(velocity, dt);
       return;
     }
-    beginFlee(sheep, context);
+    if (sheep.state === 'flee') triggerBarkJump(sheep);
+    else beginFlee(sheep, context);
   }
   const sense = senseDogs(sheep, context);
-  const { away: desired, dog, distance: distToDog, radius: yieldDistance, pressure } = sense;
+  const { away: desired, dog, distance: distToDog, radius: yieldDistance } = sense;
   // When the dog holds just outside the pressure radius, look back briefly
   // before resuming activity instead of standing in the exit margin forever.
   behavior.standOff = sheep.state === 'yield' && !gatePressure && distToDog > yieldDistance
@@ -483,15 +521,20 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
     nearDog &&= behavior.mealAlert >= 0.5;
   } else behavior.mealAlert = 0;
   if (sheep.state !== 'flee' && (nearDog || gatePressure || behavior.barkPush > 0)) sheep.state = 'yield';
-  behavior.stress = sheep.state === 'flee' ? 1 : Math.max(pressure, behavior.stress - dt * 0.65);
+  const pen = context.pen?.forSheep?.(sheep) ?? context.pen;
+  const atGate = pen?.inGateTraffic?.(position);
+  const response = updateResponse(sheep, neighbors, context, sense, atGate || gatePressure, dt);
+  if (response) sheep.state = 'yield';
   if (behavior.alert) updateTimidAlert(sheep, dog, distToDog, dt);
   if (sheep.state !== 'graze') behavior.follow = null;
   if (sheep.state !== 'yield' && sheep.state !== 'flee') {
     behavior.drivenHeading = null;
     behavior.drivenTime = behavior.bend = 0;
   }
-  if (dog && (behavior.standOff > 0 || sheep.state === 'alert' || sheep.state === 'recover')) {
-    const angle = Math.atan2(dog.position.x - position.x, dog.position.z - position.z) - sheep.model.rotation.y;
+  const focus = behavior.response?.delay > 0 ? behavior.response.focus : dog?.position;
+  if (focus && !response && (behavior.standOff > 0 || sheep.state === 'alert' || sheep.state === 'recover' ||
+      (behavior.vigilance > .1 && sheep.state === 'graze'))) {
+    const angle = Math.atan2(focus.x - position.x, focus.z - position.z) - sheep.model.rotation.y;
     const turn = Math.atan2(Math.sin(angle), Math.cos(angle));
     // Keep looking over the same shoulder while the dog crosses directly behind.
     if (Math.abs(turn) < Math.PI - .2 || behavior.glance === 0) behavior.glance = clamp(turn, -.72, .72);
@@ -500,11 +543,13 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
   if (sheep.state === 'yield' || sheep.state === 'flee') {
     behavior.drivenTime += dt;
     behavior.lookBack = .24;
-    const pen = context.pen?.forSheep?.(sheep) ?? context.pen;
     const isolated = (neighbors[0]?.distanceSq ?? Infinity) > NEARBY_FLOCK_DISTANCE_SQ;
-    const speed = sheep.state === 'flee' ? FLEE_SPEED : YIELD_SPEED;
+    const speed = response ? Math.min(WALK_SPEED, 1 + response.strength * 4) :
+      sheep.state === 'flee' ? FLEE_SPEED : YIELD_SPEED;
     const reactingToBark = sheep.state === 'flee' || behavior.barkPush > 0;
-    if (reactingToBark) {
+    if (response) {
+      desired.copy(response.heading).multiplyScalar(speed);
+    } else if (reactingToBark) {
       if (behavior.bark) context.party?.pressure(sheep.id, behavior.bark.dogId);
       steerFromBark(sheep, sense, speed);
     } else if (gatePressure && distToDog > yieldDistance) {
@@ -519,7 +564,6 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
     }
     const gateTraffic = gatePressure || (pen?.inGateApproach?.(position) &&
       desired.x * pen.forward[0] + desired.z * pen.forward[1] > 0.3);
-    const atGate = pen?.inGateTraffic?.(position);
     const hasTurnRoom = (neighbors[0]?.distanceSq ?? Infinity) > YIELD_TURN_CLEARANCE_SQ;
     const closeYield = !reactingToBark && !gateTraffic && !atGate && distToDog <= CLOSE_DOG_DISTANCE && hasTurnRoom;
     if (waitAtGate) {
@@ -531,7 +575,7 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
     } else {
       if (!gateTraffic && desired.lengthSq() > 0 && !behavior.bark?.fromBack) {
         if (!isolated) steerWithFlock(sheep, neighbors, desired, speed);
-        else if (!atGate && !closeYield) steerStraggler(sheep, neighbors, desired, sense, dt);
+        else if (!response && !atGate && !closeYield) steerStraggler(sheep, neighbors, desired, sense, dt);
       }
       sheep.gateHeading = pen?.guideDriven?.(position, desired, sheep.model.userData.contactBody);
       steerAroundProps(sheep, context, desired, isolated && !gateTraffic && !atGate && dog?.onGround !== false);
@@ -539,7 +583,7 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
     steerDriven(sheep, desired, dt, waitAtGate || (gateTraffic && atGate), closeYield);
   } else if (sheep.state === 'recover') {
     recoverFromDog(sheep, context, dt);
-  } else if (sheep.state === 'alert') {
+  } else if (sheep.state === 'alert' || (behavior.vigilance > .1 && sheep.state === 'graze' && !behavior.follow)) {
     velocity.set(0, 0, 0);
   } else {
     if (context.party?.phase === 2 && sheep.personality === 'mischievous' && sheep.state === 'graze') {

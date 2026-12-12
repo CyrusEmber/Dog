@@ -411,7 +411,8 @@ export function connectSession({ url, name, onLoad, onStatus }) {
     for (const animal of sheep.list) {
       const { x, z } = animal.position;
       const pose = { id: animal.id, x, z, yaw: animal.model.rotation.y,
-        speed: Math.hypot(animal.velocity.x, animal.velocity.z), state: animal.state };
+        speed: Math.hypot(animal.velocity.x, animal.velocity.z),
+        state: animal.state === 'graze' && animal.behavior?.vigilance > .1 ? 'alert' : animal.state };
       const signature = [Math.round(x * 100), Math.round(z * 100), Math.round(pose.yaw * 40),
         Math.round(pose.speed * 20), pose.state].join(',');
       signatures.set(animal.id, signature);

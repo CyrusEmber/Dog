@@ -8,6 +8,7 @@ export function snapshotFlock(list) {
     personality: sheep.personality,
     sizeClass: sheep.sizeClass,
     team: sheep.team,
+    signal: sheep.behavior.signal,
     position: sheep.position.clone(),
     velocity: sheep.velocity.clone(),
     heading: sheep.model.rotation.y,
