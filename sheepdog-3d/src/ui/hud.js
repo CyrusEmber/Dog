@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { PARTY_PHASES } from '../game/party.js';
 import { barkProfile, barkStageForHold, BARK_CHARGE_TIME, BARK_INHALE_DELAY, BARK_MAX_STAGE } from '../entities/bark.js';
 import { createNavigation } from './hud-navigation.js';
+import { createTutorialHUD } from './tutorial-hud.js';
 
 const LIGHT_BARK_HOLD = 0.19;
 const LIGHT_BARK_FADE = 0.17;
@@ -198,7 +199,8 @@ export function createHUD(context) {
   }
   updateProgress();
   const updateCoopHUD = context.gamepad ? createCoopHUD(root, context) : null;
-  const updatePartyHUD = context.party ? createPartyHUD(root, context) : null;
+  const updatePartyHUD = context.party && !context.tutorial ? createPartyHUD(root, context) : null;
+  const updateLesson = context.tutorial && createTutorialHUD(root, context);
   let debug;
   if (context.network && new URLSearchParams(location.search).has('netdebug')) {
     debug = document.createElement('pre');
@@ -249,6 +251,7 @@ export function createHUD(context) {
       const { state, sheepInPen, timeLeft, totalSheep } = flow.getState();
       const hidden = state !== 'playing' || !!context.settings?.panel.open;
       if (root.hidden !== hidden) root.hidden = hidden;
+      updateLesson?.(hidden);
       if (hidden) {
         clearBarkCue();
         if (!bark.hidden) bark.hidden = true;
@@ -298,7 +301,7 @@ export function createHUD(context) {
       }
 
       const seconds = Math.ceil(timeLeft);
-      if (seconds !== shownSeconds) {
+      if (timeLeft !== null && seconds !== shownSeconds) {
         const minutes = String(Math.floor(seconds / 60)).padStart(2, '0');
         const remainder = String(seconds % 60).padStart(2, '0');
         time.textContent = `${minutes}:${remainder}`;

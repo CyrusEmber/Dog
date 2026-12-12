@@ -5,6 +5,20 @@ const flock = (x, z, count, personalities, team) => Array.from({ length: count }
   ...(team ? { team } : {})
 }));
 
+// Solo lessons lead into the existing five challenges. They use the same
+// pressure and bark rules, without a party countdown or scoring overlay.
+export const LESSONS = {
+  'tutorial-01': {
+    title: '初识牧场', seed: 123, party: true, timeLimit: null,
+    tutorial: { approachDistance: 10, followDistance: 5, grazingRadius: 2.3 },
+    sheepScale: 1.75, backdrop: 'hay-farm',
+    sheep: [{ pos: [0, 5], sizeClass: 'medium', personality: 'normal' }],
+    dogStart: [0, 20], pen: pen(0, -10, 8),
+    props: [[-16, -17], [-19, -15], [14, -20], [21, 4], [-25, 12]]
+      .map(pos => ({ type: 'tree', pos }))
+  }
+};
+
 export const CAMPAIGN = {
   'party-meadow': {
     title: '绿色牧场', objective: '用站位和吠叫把 15 只羊送回羊圈', seed: 631, party: true,
@@ -35,7 +49,8 @@ export const CAMPAIGN = {
 };
 
 export const campaignNames = Object.keys(CAMPAIGN);
+export const campaignPath = [...Object.keys(LESSONS), ...campaignNames];
 export function nextCampaignLevel(name) {
-  const index = campaignNames.indexOf(name);
-  return index < 0 ? undefined : campaignNames[index + 1];
+  const index = campaignPath.indexOf(name);
+  return index < 0 ? undefined : campaignPath[index + 1];
 }

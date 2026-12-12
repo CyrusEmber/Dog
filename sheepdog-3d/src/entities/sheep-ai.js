@@ -144,6 +144,7 @@ function chooseGrazePoint(sheep, context, nearest) {
     }
   }
   let bareTarget = null;
+  const patch = context.tutorial?.grazingPatch;
   for (let attempt = 0; attempt < 12; attempt++) {
     const canRejoin = attempt === 0 && nearest?.distanceSq > (sheep.sizeClass === 'lamb' ? 3.5 : 4.5) ** 2;
     const direction = canRejoin
@@ -156,6 +157,7 @@ function chooseGrazePoint(sheep, context, nearest) {
       startZ + Math.sin(direction) * distance
     );
     if (target.x < minX || target.x > maxX || target.z < minZ || target.z > maxZ) continue;
+    if (patch && Math.hypot(target.x - patch.x, target.z - patch.z) > patch.radius) continue;
     if (!canWalkTo(sheep, context, target)) continue;
     if (!context.terrain?.cover?.isCovered(target.x, target.z)) return target;
     bareTarget ??= target.clone();
@@ -331,6 +333,7 @@ export function initSheepBarkListener(context) {
       const behavior = sheep.behavior;
       const fromBack = ridingSheepId === sheep.id;
       behavior.bark = { position: pos.clone(), fromBack, dogId, age: 0, flight: 1.5 };
+      context.events.emit('sheep:heard-bark', { id: sheep.id, dogId, stage });
       // Beyond the normal avoidance radius, let the sheep lift its head
       // and brace before springing away. The hit still registers immediately.
       if (!context.party && !fromBack && stage >= 2) {

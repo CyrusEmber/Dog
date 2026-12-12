@@ -1,0 +1,138 @@
+/* The lesson sits between the two familiar key hints, below the dog. */
+#game-hud #hud-timer[hidden] { display: none; }
+#lesson-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: var(--ink);
+  width: clamp(30px, 4.7vh, 44px);
+  filter: drop-shadow(0 1px 1px #182b22cc) drop-shadow(0 0 5px #ffb62d88);
+}
+#lesson-marker svg { display: block; width: 100%; }
+#lesson-marker .pointer { margin-top: -3px; }
+#lesson-marker.gate > svg:first-child { display: none; }
+#lesson-marker.gate { width: clamp(34px, 5.6vh, 54px); }
+@media (prefers-reduced-motion: no-preference) {
+  #lesson-marker .pointer { animation: lesson-arrow .85s ease-in-out infinite alternate; }
+  @keyframes lesson-arrow { to { transform: translateY(3px); } }
+}
+#game-hud.learning #hud-move > span + span { display: none; }
+#game-hud.learning[data-cue="move"] #hud-move kbd,
+#game-hud.learning[data-cue="bark"] #hud-bark:not(.charging) kbd {
+  background: linear-gradient(#ffe895, #ffc34a);
+  box-shadow: 0 2px #bf8226, 0 0 9px #ffd35c7a;
+}
+#lesson-hint {
+  position: absolute;
+  left: 50%;
+  bottom: var(--hud-bottom);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: .85em;
+  width: max-content;
+  min-width: min(22em, 90vw);
+  max-width: min(31em, 92vw);
+  padding: .82em 1.25em .88em .85em;
+  border: 2px solid #ffedb7;
+  border-radius: 1.2em;
+  background: linear-gradient(112deg, #264f42fa, #16372ff7);
+  color: var(--paper);
+  box-shadow: var(--rim);
+  line-height: 1.36;
+}
+#lesson-hint svg { width: 2.72em; flex: none; color: var(--ink); }
+#lesson-hint > div { flex: 1; }
+.lesson-heading {
+  display: flex;
+  align-items: center;
+  gap: .72em;
+  font-size: .79em;
+  color: var(--gold);
+  margin-bottom: .28em;
+}
+.lesson-heading span { color: #d6ebcf; padding-left: .72em; border-left: 1px solid #fff4ca5c; }
+.lesson-heading i {
+  margin-left: auto;
+  margin-right: 2.8em;
+  width: 1.1em;
+  height: .33em;
+  border-radius: 1em;
+  background: var(--gold);
+  box-shadow: 1.4em 0 #ffffff3b, 2.8em 0 #ffffff3b;
+}
+#lesson-hint[data-step="bark"] i { box-shadow: 1.4em 0 var(--gold), 2.8em 0 #ffffff3b; }
+#lesson-hint[data-step="herd"] i { box-shadow: 1.4em 0 var(--gold), 2.8em 0 var(--gold); }
+@media (max-width: 780px) {
+  #lesson-hint { bottom: calc(var(--hud-bottom) + 5.1em); }
+}
+@media (max-height: 480px) {
+  #lesson-hint { font-size: 12px; padding: .42em .8em; min-width: 0; }
+  #lesson-hint svg, .lesson-heading { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #game-hud.learning[data-cue="move"] #hud-move,
+  #game-hud.learning[data-cue="bark"] #hud-bark {
+    animation: lesson-glow 1.7s ease-in-out infinite alternate;
+  }
+  @keyframes lesson-glow {
+    to { border-color: #ffdc86; box-shadow: 0 0 0 2px #ffdc8666, 0 0 18px #ffc64a55; }
+  }
+}
+
+#game-over.lesson-result {
+  background: #fff7d9;
+  color: #224537;
+  box-shadow: inset 0 0 0 3px #fffafa, 0 0 0 4px #254436, 0 12px 32px #14241e66;
+}
+#game-over.lesson-result::backdrop { background: #0f322757; }
+#game-over.lesson-result::before {
+  content: '✦  ★  ✦';
+  display: block;
+  color: #ffbf34;
+  font-size: 2.3rem;
+  text-shadow: 0 2px #ab6516;
+}
+#game-over.lesson-result h1 { margin: .36em 0 .18em; font-size: 1.8rem; }
+#game-over.lesson-result p { font-weight: 700; margin-bottom: .9em; }
+#game-over.lesson-result ul {
+  display: flex;
+  justify-content: center;
+  gap: .8em;
+  flex-wrap: wrap;
+  padding: .6em 0;
+  background: #edecd0;
+  border-radius: .9em;
+  font-weight: 700;
+  font-size: .92rem;
+  margin: 0 0 1.5em;
+}
+#game-over.lesson-result li::before { content: '✓ '; color: #357642; }
+#game-over.lesson-result button {
+  padding: .64em 1.55em;
+  background: #f1e4b8;
+  color: #27493d;
+  border: 2px solid #294838;
+  box-shadow: 0 3px #254436;
+  border-radius: 2em;
+  font-weight: 700;
+  margin: 4px;
+}
+#game-over.lesson-result #btn-next { background: #ffce57; }
+#game-over.lesson-result button:is(:focus-visible, :hover) { outline: 3px solid #468569; outline-offset: 3px; }
+#game-over.lesson-result #btn-return-levels {
+  display: block;
+  margin: 1em auto 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  padding: .3em;
+  font-size: .9rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #game-over.lesson-result[open]::before { animation: lesson-stars .55s ease-out; }
+  @keyframes lesson-stars {
+    0% { opacity: 0; transform: translateY(12px) scale(.65); }
+    70% { transform: scale(1.12); }
+  }
+}

@@ -19,7 +19,8 @@ import { keepSpawnInsideStoneWall } from './world/enclosure-layout.js';
 import { createGameFlow } from './game/flow.js';
 import { createMirrorFlow } from './net/session.js';
 import { createPartyRound } from './game/party.js';
-import { nextCampaignLevel } from './game/campaign.js';
+import { LESSONS, nextCampaignLevel } from './game/campaign.js';
+import { createTutorial } from './game/tutorial.js';
 import { createPartyTerrain } from './world/party-terrain.js';
 import { captureWorldSpawn, resetWorld } from './game/reset.js';
 import { createSimulationStep } from './game/simulation.js';
@@ -41,6 +42,7 @@ import { runTestsAndLog } from './test/deterministic.js';
 import { createSettings, readSettings } from './ui/settings.js';
 import { createTimeSystem } from './world/time-of-day.js';
 import './ui/hud.css';
+import './ui/tutorial.css';
 
 export async function bootGame(options = {}) {
 // --- FALLBACKS: noop stubs so single-system failures don't cascade ---
@@ -67,9 +69,10 @@ const timePreset = options.time ?? presetTime;
 Object.assign(params, settings, { time: timePreset || 'noon' });
 if (options.weather) params.weather = options.weather;
 const urlParams = new URLSearchParams(location.search);
-const localCoop = !network && urlParams.get('coop') === '1';
 const preview = urlParams.has('preview') ? loadPreviewLevel() : null;
 const levelData = options.level ?? preview ?? loadLevel(params.level);
+const isLesson = !network && !preview && !options.level && Object.hasOwn(LESSONS, params.level);
+const localCoop = !network && !isLesson && urlParams.get('coop') === '1';
 if (network) params.dt = undefined;
 params.seed = resolveLevelSeed(levelData, options.seed ?? Number.parseInt(urlParams.get('seed'), 10));
 console.log('Params:', params);
@@ -88,7 +91,7 @@ const fieldBounds = getFieldBounds(levelData);
 const context = { THREE, scene, camera, params, rng, events, time, fieldBounds, network, quality: chooseQuality(params.q) };
 context.backdropPreset = getBackdropPreset(levelData.backdrop);
 context.objective = levelData.objective;
-context.nextLevel = network ? undefined : nextCampaignLevel(params.level);
+context.nextLevel = network || preview ? undefined : nextCampaignLevel(params.level);
 if (localCoop || network || levelData.party) context.party = createPartyRound(context, levelData);
 window.__G = context;
 
@@ -185,14 +188,23 @@ return (async () => {
     for (const dog of context.dogs) dog.setCoatColor(coats[dog.id]);
   }
   clearObstacleSpawns(context);
+  if (isLesson) {
+    const p = context.sheep.list[0].position;
+    const d = context.dog.position;
+    context.dog.reset(d, Math.atan2(p.x - d.x, p.z - d.z));
+  }
   captureWorldSpawn(context);
   context.resetWorld = () => resetWorld(context);
   await initializeSystem('weather',     () => createWeatherSystem(context));
   await initializeSystem('timeOfDay',   () => createTimeSystem(context));
   await initializeSystem('grass',       () => createGrass(context));
   if (timePreset) context.render.setTimeOfDay(timePreset);
+  if (isLesson) {
+    context.tutorial = createTutorial(context, levelData.tutorial);
+    context.tutorial.title = levelData.title;
+  }
   await initializeSystem('flow',        () => network && !network.host
-    ? createMirrorFlow(context.sheep.list.length) : createGameFlow(context));
+    ? createMirrorFlow(context.sheep.list.length) : createGameFlow(context, isLesson ? levelData.timeLimit : undefined));
   await initializeSystem('dogCamera',   () => createDogCamera(context));
   await initializeSystem('perfMonitor', () => createPerfMonitor(context));
 

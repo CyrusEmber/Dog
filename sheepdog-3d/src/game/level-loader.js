@@ -2,7 +2,7 @@ import { getBackdropPreset } from '../world/backdrop-presets.js';
 import { defaultObstacleProps, largePastureProps, PROP_TYPES } from '../world/prop-layout.js';
 import { DEFAULT_PEN } from '../world/enclosure-layout.js';
 import { recommendedGateWidth, SHEEP_SIZE_LABELS } from '../world/sheep-size.js';
-import { CAMPAIGN } from './campaign.js';
+import { CAMPAIGN, LESSONS } from './campaign.js';
 
 const PASTURE_TEST_2 = 'pasture-test-2';
 const SHEEP_PERSONALITIES = 'sheep-personalities';
@@ -12,7 +12,7 @@ const PRESET_TITLES = new Map([
   ['pasture-c', 'C · 辽阔草场'],
   [PASTURE_TEST_2, '测试关卡2'],
   [SHEEP_PERSONALITIES, '羊性格试验场'],
-  ...Object.entries(CAMPAIGN).map(([name, level]) => [name, level.title])
+  ...Object.entries({ ...LESSONS, ...CAMPAIGN }).map(([name, level]) => [name, level.title])
 ]);
 const TEST_START = { pen: { pos: [35, 0, -25], width: 3.5, rotation: 45 }, dogStart: [-5, -5] };
 const DEFAULT_LEVEL = {
@@ -114,6 +114,7 @@ const LEVELS = {
       [[73, -65], [77, -63], [80, -66], [82, -60]]
     ].flat().map(pos => ({ pos, personality: 'normal' }))
   },
+  ...LESSONS,
   ...CAMPAIGN
 };
 
@@ -261,7 +262,9 @@ export function getLevelNames() {
     savedNames.delete(name);
     savedNames.add(alias);
   }
-  return [...new Set([...Object.keys(LEVELS), ...savedNames])];
+  // Lessons are launched by the solo campaign, not the shared editor/coop picker.
+  const presets = Object.keys(LEVELS).filter(name => !Object.hasOwn(LESSONS, name));
+  return [...new Set([...presets, ...savedNames])];
 }
 
 export function saveLevel(name, data) {
@@ -292,7 +295,7 @@ export function importLevelFile(filename, json) {
   const names = new Set(getLevelNames());
   const base = filename.replace(/\.json$/i, '').trim() || '自定义关卡';
   let name = base;
-  for (let copy = 2; names.has(name); copy++) name = `${base} (${copy})`;
+  for (let copy = 2; names.has(name) || isPreset(name); copy++) name = `${base} (${copy})`;
   saveLevel(name, level);
   return name;
 }

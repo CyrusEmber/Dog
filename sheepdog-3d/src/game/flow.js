@@ -1,8 +1,9 @@
-export function createGameFlow(context) {
+export function createGameFlow(context, timeLimit = 180) {
   const { events } = context;
 
   let gameState  = context.network ? 'waiting' : 'playing';
-  let timeLeft   = 180;
+  let timeLeft   = timeLimit;
+  let elapsed    = 0;
   let sheepInPen = 0;
   const totalSheep = context.sheep.list.length;
 
@@ -11,7 +12,7 @@ export function createGameFlow(context) {
     sheepInPen++;
     if (sheepInPen >= totalSheep) {
       gameState = 'victory';
-      events.emit('game:end', { result: 'victory', time: 180 - timeLeft });
+      events.emit('game:end', { result: 'victory', time: elapsed });
     }
   });
 
@@ -24,7 +25,9 @@ export function createGameFlow(context) {
 
     update(dt) {
       if (gameState !== 'playing') return;
-      timeLeft -= dt;
+      elapsed += dt;
+      if (timeLimit === null) return;
+      timeLeft = timeLimit - elapsed;
       if (timeLeft <= 0) {
         timeLeft  = 0;
         gameState = 'defeat';
@@ -34,7 +37,8 @@ export function createGameFlow(context) {
 
     reset() {
       gameState  = 'playing';
-      timeLeft   = 180;
+      elapsed    = 0;
+      timeLeft   = timeLimit;
       sheepInPen = 0;
     },
 

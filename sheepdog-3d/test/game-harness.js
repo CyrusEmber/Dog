@@ -62,7 +62,7 @@ export function createGame(spawnList, {
   initSheepBarkListener(context);
   if (level) context.pen = createPens(context, level);
   else if (pen) context.pen = createPen(context, pen);
-  context.flow = createGameFlow(context);
+  context.flow = createGameFlow(context, level?.timeLimit);
   context.step = createSimulationStep(context);
   return context;
 }

@@ -1,7 +1,7 @@
 import defaultCover from '../assets/menu/default.webp';
 import testCover from '../assets/menu/test.webp';
 import { createLevelPreview } from './level-preview.js';
-import { campaignNames } from '../game/campaign.js';
+import { campaignPath } from '../game/campaign.js';
 
 const PRESET_CARDS = new Map([
   ['default', { cover: defaultCover }],
@@ -137,7 +137,7 @@ export function createStartMenu({ onSelect, onSettings, onScreenChange, screen =
     url.searchParams.set('online', '1');
     location.assign(url);
   });
-  root.querySelector('#menu-campaign').addEventListener('click', () => onSelect(campaignNames[0]));
+  root.querySelector('#menu-campaign').addEventListener('click', () => onSelect(campaignPath[0]));
   back.addEventListener('click', goBack);
   close.addEventListener('click', goBack);
   settings.addEventListener('click', () => onSettings(settings));

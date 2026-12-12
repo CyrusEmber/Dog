@@ -72,6 +72,23 @@ export async function createBarkAudio(context, barkUrl, inhaleUrl) {
   }
   events.on('game:reset', stop);
   events.on('game:end', stop);
+  if (context.tutorial) events.on('game:end', ({ result }) => {
+    if (result !== 'victory' || !audible()) return;
+    for (const [index, frequency] of [523.25, 659.25, 783.99].entries()) {
+      const source = audio.createOscillator();
+      const gain = audio.createGain();
+      const start = audio.currentTime + index * .105;
+      source.frequency.value = frequency;
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(.072, start + .012);
+      gain.gain.exponentialRampToValueAtTime(.0001, start + .42);
+      source.connect(gain).connect(audio.destination);
+      source.onended = () => playing.delete(source);
+      playing.add(source);
+      source.start(start);
+      source.stop(start + .43);
+    }
+  });
   events.on('dog:inhale', ({ dogId, elapsed }) => {
     if (!audible()) return;
     const remaining = BARK_CHARGE_TIME - elapsed;

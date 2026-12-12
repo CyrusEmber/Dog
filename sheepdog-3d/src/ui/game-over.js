@@ -1,6 +1,7 @@
 import { menuUrl, levelUrl } from '../game/route.js';
 
 export function createGameOverUI(context) {
+  const { tutorial } = context;
   const overlay = document.createElement('dialog');
   overlay.setAttribute('aria-labelledby', 'game-over-title');
   overlay.style.cssText =
@@ -31,17 +32,43 @@ export function createGameOverUI(context) {
   const awards = overlay.querySelector('#game-over-awards');
   const restart = overlay.querySelector('#btn-restart');
   const next = overlay.querySelector('#btn-next');
+  const back = overlay.querySelector('#btn-return-levels');
+  if (tutorial) {
+    overlay.classList.add('lesson-result');
+    restart.autofocus = false;
+    next.autofocus = true;
+    back.textContent = '返回模式';
+  }
   restart.onclick = () => context.network ? context.network.restart() : context.resetWorld();
-  next.onclick = () => location.assign(levelUrl(location.href, context.nextLevel));
-  overlay.querySelector('#btn-return-levels').onclick = () => {
+  next.onclick = () => {
+    const url = levelUrl(location.href, context.nextLevel);
+    if (tutorial) url.searchParams.delete('coop');
+    location.assign(url);
+  };
+  back.onclick = () => {
     if (context.network) {
       context.network.close();
       location.replace('/?menu=mode');
-    } else location.replace(menuUrl(location.href, 'levels'));
+    } else location.replace(menuUrl(location.href, tutorial ? 'mode' : 'levels'));
   };
 
   context.events.on('game:end', (data) => {
-    if (data.result === 'victory') {
+    if (data.result === 'victory' && tutorial) {
+      title.textContent = '初次放牧成功！';
+      summary.textContent = `${context.flow.sheepInPen} / ${context.flow.totalSheep} 已归圈`;
+      restart.textContent = '再练一次';
+      const skills = [
+        tutorial.moved && '基础移动',
+        tutorial.barked && '有效吠叫',
+        '单羊入圈'
+      ];
+      awards.hidden = false;
+      awards.replaceChildren(...skills.filter(Boolean).map(skill => {
+        const item = document.createElement('li');
+        item.textContent = skill;
+        return item;
+      }));
+    } else if (data.result === 'victory') {
       title.textContent = '挑战成功';
       title.style.color = '#328336';
       summary.textContent = `用时 ${data.time.toFixed(1)} 秒`;
@@ -56,9 +83,11 @@ export function createGameOverUI(context) {
 
     context.input.setEnabled(false);
     next.hidden = data.result !== 'victory' || !context.nextLevel;
-    const scores = data.scores ?? context.party?.results(data.result, data.time);
-    awards.replaceChildren();
-    awards.hidden = !scores;
+    const scores = !tutorial && (data.scores ?? context.party?.results(data.result, data.time));
+    if (!tutorial) {
+      awards.replaceChildren();
+      awards.hidden = !scores;
+    }
     if (scores) {
       const results = scores.players.map(player => `${player.name} · 吠叫 ${player.barks} · 冲刺 ${player.sprint.toFixed(1)} 秒 · 受惊 ${player.startles} · 入圈 ${player.penned} · 相撞 ${player.collisions}`);
       for (const line of [...scores.team, ...scores.awards.map(winner => `${winner.name} · ${winner.title}`), ...results]) {
