@@ -1,8 +1,8 @@
 import { createEditor } from '/src/editor.js';
 import { SHEEP_PERSONALITY_LABELS } from '/src/entities/sheep-personalities.js';
 import { getLevelTitle, isPreset, parseLevel } from '/src/game/level-loader.js';
-import { clampGateWidth } from '/src/world/enclosure-layout.js';
 import { PROP_PRESETS } from '/src/world/prop-layout.js';
+import { DEFAULT_VARIATION } from '/src/world/sheep-size.js';
 
 const byId = id => document.getElementById(id);
 const status = byId('editor-status');
@@ -16,6 +16,9 @@ const sheepPersonality = byId('sheep-personality');
 const sheepTeam = byId('sheep-team');
 const sheepSelection = byId('sheep-selection');
 const editSheepPersonality = byId('edit-sheep-personality');
+const sizeInputs = { fieldScale: byId('field-scale'), sheepScale: byId('sheep-scale'), sizeVariation: byId('size-variation') };
+const scalePresets = document.querySelectorAll('[data-field-scale]');
+const teamLabels = { red: '红队', blue: '蓝队' };
 let selection;
 let editor;
 
@@ -36,14 +39,48 @@ function updatePresets() {
   return names;
 }
 
-function syncPen() {
-  const { pen, pens } = editor.getLevelData();
-  const width = byId('pen-width');
-  const rotation = byId('pen-rotation');
+function syncSizes() {
+  if (!editor) return;
+  const view = editor.getSizeView();
+  for (const [key, input] of Object.entries(sizeInputs)) input.value = Number((view[key] * 100).toFixed(10));
+  for (const button of scalePresets) button.setAttribute('aria-pressed', String(Number(button.dataset.fieldScale) === view.fieldScale));
+  const meters = value => Number(value.toFixed(2));
+  byId('field-dimensions').textContent = `墙内 ${meters(view.playableWidth)} × ${meters(view.playableDepth)} m · 面积 ×${meters(view.fieldScale ** 2)}`;
+  byId('reset-sheep-size').disabled = view.sheepScale === 1 && view.sizeVariation === DEFAULT_VARIATION;
+
+  const { gates, recommendedWidth } = view;
+  const hasTeams = gates.length > 1;
+  byId('single-pen').hidden = hasTeams;
+  byId('team-pens').hidden = !hasTeams;
+  for (const { team, width } of gates) byId(team ? 'pen-width-' + team : 'pen-width').value = width;
+  if (!hasTeams) byId('pen-rotation').value = gates[0].rotation;
+  const widths = gates.map(({ team, effectiveWidth }) =>
+    `${teamLabels[team] ?? ''}${meters(effectiveWidth)} m`).join('、');
+  byId('pen-width-info').textContent = `建议宽度 ${meters(recommendedWidth)} m，实际 ${widths}`;
+  const narrow = gates.filter(({ width }) => width < recommendedWidth);
+  byId('adapt-gates').disabled = narrow.length === 0;
+
+  const warnings = [];
+  if (narrow.length) warnings.push(`${narrow.map(({ team }) => (teamLabels[team] ?? '') + '圈门').join('、')}偏窄，羊并行通过时可能拥挤。`);
+  if (view.crowded) warnings.push('部分羊的出生位置过近，开局可能拥挤。');
+  const clipped = [
+    view.clippedSheep && `${view.clippedSheep} 只羊`,
+    view.clippedDog && '犬起点',
+    gates.some(({ shifted }) => shifted) && '圈门'
+  ].filter(Boolean);
+  if (clipped.length) warnings.push(`${clipped.join('、')}在当前草场会向墙内移位，原坐标保留。`);
+  if (view.clippedProps) warnings.push(`${view.clippedProps} 件道具的位置碰到墙边或超出草场。`);
+  if (view.clippedPaint) warnings.push('部分裸土笔画碰到墙边或超出草场。');
+  const warningList = byId('size-warnings');
+  warningList.hidden = warnings.length === 0;
+  warningList.replaceChildren(...warnings.map(message => {
+    const item = document.createElement('li');
+    item.textContent = message;
+    return item;
+  }));
+
   const move = document.querySelector('[data-mode="pen"]');
-  width.value = clampGateWidth(pen.width);
-  rotation.value = pen.rotation;
-  width.disabled = rotation.disabled = move.disabled = Boolean(pens);
+  move.disabled = hasTeams;
   if (move.disabled && move.classList.contains('active')) document.querySelector('[data-mode="sheep"]').click();
 }
 
@@ -119,6 +156,7 @@ sheepPersonality.replaceChildren(...personalityOptions());
 editor = createEditor(byId('editor-canvas'), byId('json-out'), () => {
   syncSelection();
   syncSheep();
+  syncSizes();
 });
 window.editor = editor;
 syncSheep();
@@ -128,12 +166,12 @@ for (const button of modes) {
     const mode = button.dataset.mode;
     sheepPlacement.hidden = mode !== 'sheep';
     sheepEditControls.hidden = mode !== 'sheep-edit';
-    editor.setMode(mode);
     for (const item of modes) {
       const active = item === button;
       item.classList.toggle('active', active);
       item.setAttribute('aria-pressed', String(active));
     }
+    editor.setMode(mode);
     syncPlacement(mode);
     byId('selection-controls').hidden = mode !== 'select';
     byId('brush-controls').hidden = mode !== 'soil';
@@ -163,9 +201,26 @@ byId('edit-copy').onclick = () => editor.editProps(props => props.duplicate());
 byId('edit-delete').onclick = () => editor.editProps(props => props.remove());
 byId('edit-split').onclick = () => editor.editProps(props => props.split());
 byId('brush-radius').oninput = event => editor.setBrushRadius(event.target.valueAsNumber);
-byId('pen-width').oninput = event => editor.setPenProp('width', event.target.valueAsNumber);
-byId('pen-width').onchange = syncPen;
-byId('pen-rotation').oninput = event => editor.setPenProp('rotation', event.target.valueAsNumber);
+for (const [key, input] of Object.entries(sizeInputs)) {
+  input.onchange = () => {
+    editor.setSizeProp(key, input.valueAsNumber / 100);
+    syncSizes();
+  };
+}
+for (const button of scalePresets) button.onclick = () => editor.setSizeProp('fieldScale', Number(button.dataset.fieldScale));
+byId('reset-sheep-size').onclick = () => editor.resetSheepSize();
+byId('adapt-gates').onclick = () => editor.adaptGateWidths();
+for (const team of [undefined, 'red', 'blue']) {
+  const input = byId(team ? 'pen-width-' + team : 'pen-width');
+  input.onchange = () => {
+    editor.setPenProp('width', input.valueAsNumber, team);
+    syncSizes();
+  };
+}
+byId('pen-rotation').onchange = event => {
+  editor.setPenProp('rotation', event.target.valueAsNumber);
+  syncSizes();
+};
 byId('clear-sheep').onclick = () => run(editor.clear, '已清空羊群');
 byId('clear-props').onclick = () => run(editor.clearProps, '已清空可编辑道具');
 byId('clear-paint').onclick = () => run(editor.clearPaint, '已清空手绘裸土');
@@ -190,13 +245,11 @@ function loadSelectedLevel() {
   const name = presets.value;
   editor.loadFrom(name);
   nameInput.value = isPreset(name) ? getLevelTitle(name) + '-copy' : name;
-  syncPen();
 }
 
 byId('load-level').onclick = () => run(loadSelectedLevel, '已载入关卡');
 byId('import-level').onclick = () => run(() => {
   editor.importFromJson(byId('json-in').value.trim());
-  syncPen();
 }, '已导入 JSON');
 
 const levelNames = updatePresets();
@@ -205,5 +258,5 @@ if (levelNames.includes(requestedLevel)) {
   presets.value = requestedLevel;
   run(loadSelectedLevel, '已载入关卡');
 } else {
-  syncPen();
+  syncSizes();
 }

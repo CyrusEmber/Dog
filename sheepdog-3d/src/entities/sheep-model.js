@@ -5,6 +5,7 @@ import { clamp, lerp } from '../core/math.js';
 import { createWoolNormalMap, addRimLightToMaterial, addSSSToMaterial } from '../render/material-enhancements.js';
 import { applySheepFur } from '../render/shell-fur.js';
 import { createFootstep } from './footstep.js';
+import { BODY_WIDTH_VARIATION, sampleSheepScale, sheepContactBody } from '../world/sheep-size.js';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -277,11 +278,7 @@ export function createSheepModel(variant) {
     back: -min.z * TORSO_LENGTH_SCALE * variant.scale,
     height: (outerShell.boundingBox.max.y * geos.woolHeightScale + geos.woolOffset) * variant.scale
   };
-  group.userData.contactBody = {
-    side: 0.59 * 1.04 * woolWidth * variant.scale,
-    front: 0.72 * 1.135 * variant.scale,
-    back: 0.72 * 1.135 * variant.scale
-  };
+  group.userData.contactBody = sheepContactBody(variant.scale, woolWidth);
   group.userData.back = {
     side: 0.35 * 1.04 * woolWidth * variant.scale,
     length: 0.57 * 1.135 * variant.scale,
@@ -300,13 +297,14 @@ export function createSheepModel(variant) {
   return group;
 }
 
-export function generateVariant(rng) {
+export function generateVariant(rng, level) {
   return {
-    scale:     rng.range(0.92, 1.08),
+    scale:     sampleSheepScale(rng, level),
     woolColor: new THREE.Color().setHSL(0.08, 0.12, rng.range(0.82, 0.96))
   };
 }
 
 export function generateBodyWidth(rng) {
-  return (rng.range(0.94, 1.06) + rng.range(0.94, 1.06)) / 2;
+  const sample = () => rng.range(1 - BODY_WIDTH_VARIATION, 1 + BODY_WIDTH_VARIATION);
+  return (sample() + sample()) / 2;
 }

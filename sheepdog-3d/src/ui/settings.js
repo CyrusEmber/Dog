@@ -1,4 +1,5 @@
 import { DAYLIGHT } from '../core/config.js';
+import { levelUrl } from '../game/route.js';
 import './settings.css';
 
 const STORAGE_KEY = 'sheepdog.settings';
@@ -43,13 +44,14 @@ function saveSetting(name, value) {
   }
 }
 
-export function createSettings(getSettings, { grass, onChange, onVisibilityChange } = {}) {
+export function createSettings(getSettings, { grass, onChange, onVisibilityChange, trial, pastureTrials } = {}) {
   const appearance = grass?.appearance;
   const panel = document.createElement('dialog');
   panel.className = 'game-settings';
   panel.setAttribute('aria-labelledby', 'settings-title');
   panel.innerHTML = `
     <h2 id="settings-title">设置</h2>
+    ${trial ? '<nav class="trial-links" aria-label="切换草场，重新开局"></nav>' : ''}
     <label><input type="checkbox" id="set-grain"> 后期特效</label>
     <label>
       <span>视野</span>
@@ -106,6 +108,17 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
   `;
 
   document.body.appendChild(panel);
+  if (trial) {
+    const nav = panel.querySelector('.trial-links');
+    nav.textContent = '切换草场会重新开局';
+    for (const { name, title, detail } of pastureTrials) {
+      const link = document.createElement(name === trial.name ? 'span' : 'a');
+      if (name === trial.name) link.setAttribute('aria-current', 'page');
+      else link.href = levelUrl(location.href, name).href;
+      link.textContent = `${title}　${detail}`;
+      nav.append(link);
+    }
+  }
   const post = panel.querySelector('#set-grain');
   const fov = panel.querySelector('#set-fov');
   const fovValue = panel.querySelector('#fov-val');

@@ -34,8 +34,9 @@ function freeFraction(canMove) {
 }
 
 export function sheepBackHeight(sheep) {
-  const { footprint, body } = sheep.model.userData;
-  return sheep.position.y + footprint.height + body.position.y;
+  const { position, model } = sheep;
+  const { footprint, body } = model.userData;
+  return position.y + footprint.height + body.position.y * model.scale.y;
 }
 
 export function findAimedSheepBack(context, position, directionX, directionZ, speed) {
@@ -69,8 +70,9 @@ export function isAboveSheepBack(sheep, x, z) {
 
 export function sheepBackSurface(sheep, x, z) {
   const local = localBackPosition(sheep, x, z);
-  const { back, body } = sheep.model.userData;
-  return sheep.position.y + body.position.y + back.sample(local.x, local.z);
+  const { position, model } = sheep;
+  const { back, body } = model.userData;
+  return position.y + body.position.y * model.scale.y + back.sample(local.x, local.z);
 }
 
 export function findSheepBack(context, position, previousFeet, nextFeet) {

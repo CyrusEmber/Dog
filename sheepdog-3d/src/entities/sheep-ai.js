@@ -514,7 +514,7 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
       if (!gateTraffic && desired.lengthSq() > 0 && neighbors.length) {
         steerWithFlock(sheep, neighbors, desired, speed);
       }
-      sheep.gateHeading = pen?.guideDriven?.(position, desired);
+      sheep.gateHeading = pen?.guideDriven?.(position, desired, sheep.model.userData.contactBody);
       steerAroundProps(sheep, context, desired);
     }
     steerDriven(sheep, desired, dt, waitAtGate || (gateTraffic && atGate), closeYield);

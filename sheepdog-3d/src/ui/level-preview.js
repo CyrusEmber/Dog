@@ -1,5 +1,6 @@
 import { clamp } from '../core/math.js';
-import { createLevelPenLayouts } from '../world/enclosure-layout.js';
+import { createLevelPenLayouts, keepSpawnInsideStoneWall } from '../world/enclosure-layout.js';
+import { sampleSheepScale, sheepSpawnRadius } from '../world/sheep-size.js';
 import { FIELD_WIDTH, getFieldBounds } from '../world/field.js';
 import { createLevelRandom, resolveLevelSeed } from '../world/level-random.js';
 import { resolveLevelProps } from '../world/prop-layout.js';
@@ -114,19 +115,24 @@ export function createLevelPreview(level) {
   paintField(ctx);
   const pens = createLevelPenLayouts(level, bounds);
   for (const pen of pens) paintPen(ctx, pen, project, symbolScale);
-  const { props: rng } = createLevelRandom(resolveLevelSeed(level), level.sheep.length);
+  const { props: rng, sheep } = createLevelRandom(resolveLevelSeed(level), level.sheep.length);
+  const radius = sheepSpawnRadius(level);
   const markers = [
-    ...mapMarkers(level.sheep, 150, 'sheep'),
+    ...mapMarkers(level.sheep.map((entry, i) => ({
+      pos: keepSpawnInsideStoneWall(entry.pos, bounds, radius),
+      team: entry.team, scale: sampleSheepScale(sheep[i], level)
+    })), 150, 'sheep'),
     ...mapMarkers(resolveLevelProps(level, bounds, pens[0].position, rng), 60, 'prop'),
-    { kind: 'dog', item: { pos: level.dogStart } }
+    { kind: 'dog', item: { pos: keepSpawnInsideStoneWall(level.dogStart, bounds, 0.7) } }
   ];
   markers.sort((a, b) => a.item.pos[1] - b.item.pos[1]);
   for (const { kind, item } of markers) {
     const [x, y, scale] = project(...item.pos);
     if (kind === 'prop') paintProp(ctx, x, y, scale, item);
     else {
-      paintAnimal(ctx, x, y, scale, kind === 'sheep');
-      if (item.team) ellipse(ctx, x, y - 5 * scale, 2 * scale, 1.4 * scale,
+      const size = scale * (item.scale ?? 1);
+      paintAnimal(ctx, x, y, size, kind === 'sheep');
+      if (item.team) ellipse(ctx, x, y - 5 * size, 2 * size, 1.4 * size,
         item.team === 'red' ? '#d3493f' : '#417ee2');
     }
   }

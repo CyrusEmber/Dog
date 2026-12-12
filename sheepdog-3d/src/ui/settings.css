@@ -18,6 +18,23 @@
   background: rgba(17, 29, 19, .65);
 }
 
+.trial-links {
+  display: grid;
+  gap: .35rem;
+  margin-bottom: 1rem;
+  font-size: .86rem;
+  color: #c1cbb0;
+}
+.trial-links > * {
+  padding: .42rem .6rem;
+  border-radius: .4rem;
+  background: #354934;
+  color: #fff3d1;
+  text-decoration: none;
+}
+.trial-links a:hover { background: #496047; }
+.trial-links [aria-current] { color: #ffcf7a; font-weight: 700; }
+
 .game-settings h2 {
   margin: 0 0 1.1rem;
   font-size: 1.4rem;

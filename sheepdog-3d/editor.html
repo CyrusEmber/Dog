@@ -123,15 +123,56 @@
     <input type="number" id="brush-radius" min="0.25" max="12" step="0.25" value="1.2">
   </div>
 
-  <div class="section-title">圈门属性</div>
-  <div>
-    <label for="pen-width">宽度（m）</label>
-    <input type="number" id="pen-width" value="4.6" step="0.1" min="1.8" max="12">
-  </div>
-  <div>
-    <label for="pen-rotation">旋转（°）</label>
-    <input type="number" id="pen-rotation" value="90" step="15">
-  </div>
+  <section class="editor-settings" aria-labelledby="size-title">
+    <h2 class="section-title" id="size-title">草场与羊体型</h2>
+    <label for="field-scale">草场长宽（%）</label>
+    <input type="number" id="field-scale" min="100" max="300" step="any" value="100" aria-describedby="field-dimensions">
+    <div class="scale-presets" role="group" aria-label="草场倍率预设">
+      <button type="button" data-field-scale="1" aria-pressed="true">100%</button>
+      <button type="button" data-field-scale="1.5" aria-pressed="false">150%</button>
+      <button type="button" data-field-scale="2" aria-pressed="false">200%</button>
+      <button type="button" data-field-scale="3" aria-pressed="false">300%</button>
+    </div>
+    <p id="field-dimensions" class="help-text"></p>
+    <div class="field-grid">
+      <div>
+        <label for="sheep-scale">羊体型（%）</label>
+        <input type="number" id="sheep-scale" min="80" max="130" step="any" value="100">
+      </div>
+      <div>
+        <label for="size-variation">个体浮动（±%）</label>
+        <input type="number" id="size-variation" min="0" max="15" step="any" value="8">
+      </div>
+    </div>
+    <button type="button" id="reset-sheep-size">恢复默认羊体型</button>
+    <ul id="size-warnings" class="setting-warnings" aria-live="polite" hidden></ul>
+  </section>
+
+  <section class="editor-settings" aria-labelledby="pen-title">
+    <h2 class="section-title" id="pen-title">圈门属性</h2>
+    <div id="single-pen" class="field-grid">
+      <div>
+        <label for="pen-width">宽度（m）</label>
+        <input type="number" id="pen-width" step="any" min="1.8" max="12">
+      </div>
+      <div>
+        <label for="pen-rotation">旋转（°）</label>
+        <input type="number" id="pen-rotation" step="15">
+      </div>
+    </div>
+    <div id="team-pens" class="field-grid" hidden>
+      <div>
+        <label for="pen-width-red">红队宽度（m）</label>
+        <input type="number" id="pen-width-red" step="any" min="1.8" max="12">
+      </div>
+      <div>
+        <label for="pen-width-blue">蓝队宽度（m）</label>
+        <input type="number" id="pen-width-blue" step="any" min="1.8" max="12">
+      </div>
+    </div>
+    <p id="pen-width-info" class="help-text" aria-live="polite"></p>
+    <button type="button" id="adapt-gates">按羊体型加宽圈门</button>
+  </section>
 
   <div class="section-title">关卡操作</div>
   <div>

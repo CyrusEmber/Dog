@@ -5,6 +5,9 @@ import { CAMPAIGN } from './campaign.js';
 const PASTURE_TEST_2 = 'pasture-test-2';
 const SHEEP_PERSONALITIES = 'sheep-personalities';
 const PRESET_TITLES = new Map([
+  ['default', 'A · 原版草场'],
+  ['pasture-b', 'B · 开阔草场'],
+  ['pasture-c', 'C · 辽阔草场'],
   [PASTURE_TEST_2, '测试关卡2'],
   [SHEEP_PERSONALITIES, '羊性格试验场'],
   ...Object.entries(CAMPAIGN).map(([name, level]) => [name, level.title])
@@ -18,6 +21,22 @@ const DEFAULT_LEVEL = {
   dogStart: [18, 22],
   props: defaultObstacleProps()
 };
+
+// Compare scale with the same starting formation, route and random streams.
+function openPasture(sheepScale, fieldScale) {
+  return {
+    sheepScale, fieldScale,
+    sheep: [7, 10, 13, 16].flatMap(z => [15.2, 18, 20.8].map(x => ({
+      pos: [x, z], personality: 'normal'
+    }))),
+    dogStart: [18, 28],
+    pen: { ...DEFAULT_PEN, pos: [26, 0, -9] },
+    props: defaultObstacleProps().map(prop => prop.type === 'tree'
+      ? { ...prop, pos: prop.pos.map(n => n * fieldScale) }
+      : prop)
+  };
+}
+
 const MIXED_PERSONALITIES = [
   'normal', 'timid', 'foodie',
   'foodie', 'normal', 'normal',
@@ -27,6 +46,8 @@ const MIXED_PERSONALITIES = [
 
 const LEVELS = {
   default: DEFAULT_LEVEL,
+  'pasture-b': openPasture(1.15, 1.5),
+  'pasture-c': openPasture(1.25, 2),
 
   test: {
     sheep: [
@@ -78,6 +99,14 @@ const STORAGE_PREFIX = 'sheepdog.level.';
 const PREVIEW_KEY = 'sheepdog.editor-preview';
 const memory = new Map();
 
+export const SIZE_BOUNDS = { fieldScale: [1, 3], sheepScale: [0.8, 1.3], sizeVariation: [0, 0.15] };
+const SIZE_LABELS = { fieldScale: '草场缩放倍率', sheepScale: '羊体型倍率', sizeVariation: '羊个体差异' };
+
+export const pastureTrials = ['default', 'pasture-b', 'pasture-c'].map(name => {
+  const { sheepScale = 1, fieldScale = 1 } = LEVELS[name];
+  return { name, title: PRESET_TITLES.get(name), detail: `羊 ${Math.round(sheepScale * 100)}% · 面积 ×${fieldScale ** 2}` };
+});
+
 function point(coordinates, length) {
   return Array.isArray(coordinates) && coordinates.length === length && coordinates.every(Number.isFinite);
 }
@@ -90,9 +119,11 @@ function shapeList(value, valid, label) {
 export function parseLevel(json) {
   const data = JSON.parse(json);
   if (!data || Array.isArray(data) || typeof data !== 'object') throw new Error('关卡应为 JSON 对象');
-  if (data.fieldScale !== undefined &&
-      (!Number.isFinite(data.fieldScale) || data.fieldScale < 1 || data.fieldScale > 3)) {
-    throw new Error('草场缩放倍率必须在 1 到 3 之间');
+  for (const [key, [min, max]] of Object.entries(SIZE_BOUNDS)) {
+    const value = data[key];
+    if (value !== undefined && (!Number.isFinite(value) || value < min || value > max)) {
+      throw new Error(`${SIZE_LABELS[key]}必须在 ${min} 到 ${max} 之间`);
+    }
   }
   const sheep = shapeList(data.sheep ?? [], sheep => sheep && point(sheep.pos, 2), '羊群');
   const pen = { ...structuredClone(LEVELS.default.pen), ...data.pen };

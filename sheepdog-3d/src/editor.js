@@ -1,11 +1,12 @@
-import { getLevelNames, getLevel, parseLevel, saveLevel, savePreviewLevel } from './game/level-loader.js';
+import { getLevelNames, getLevel, parseLevel, saveLevel, savePreviewLevel, SIZE_BOUNDS } from './game/level-loader.js';
 import { clamp } from './core/math.js';
 import { createPropEditor, snapped } from './editor-props.js';
 import { normalizeSheepPersonality, SHEEP_PERSONALITY_LABELS } from './entities/sheep-personalities.js';
-import { getFieldBounds } from './world/field.js';
+import { getFieldBounds, WALL_INSET, WALL_THICKNESS } from './world/field.js';
 import { clampGateWidth, createLevelPenLayouts, createStoneWallLayout, keepSpawnInsideStoneWall } from './world/enclosure-layout.js';
 import { createLevelRandom, resolveLevelSeed } from './world/level-random.js';
-import { resolveLevelProps } from './world/prop-layout.js';
+import { getPropPreviewFootprint, resolveLevelProps } from './world/prop-layout.js';
+import { recommendedGateWidth, sampleSheepScale, sheepSize, sheepSpawnRadius } from './world/sheep-size.js';
 import { createTerrainHeights } from './world/terrain-heights.js';
 
 const WIDTH = 768;
@@ -36,6 +37,8 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
   let pointer = null;
   let cachedLegacyKey = '';
   let cachedLegacyLayout;
+  let cachedSizeKey = '';
+  let cachedSheepRadii;
   let terrainHeight;
   const props = createPropEditor({
     ctx,
@@ -100,6 +103,25 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     ctx.stroke();
   }
 
+  function sheepPosition(sheep, spawnRadius = sheepSpawnRadius(level)) {
+    return keepSpawnInsideStoneWall(sheep.pos, bounds, spawnRadius);
+  }
+
+  function sheepRadii() {
+    const { sheepScale, sizeVariation } = sheepSize(level);
+    const key = JSON.stringify([level.seed, level.sheep.length, sheepScale, sizeVariation]);
+    if (key !== cachedSizeKey) {
+      const { sheep } = createLevelRandom(level.seed, level.sheep.length);
+      cachedSheepRadii = sheep.map(rng => 0.75 * sampleSheepScale(rng, level));
+      cachedSizeKey = key;
+    }
+    return cachedSheepRadii;
+  }
+
+  function sheepMarkerRadius(radius) {
+    return Math.max(1, radius * pixelsPerMeter);
+  }
+
   function draw() {
     ctx.fillStyle = '#547a44';
     ctx.fillRect(0, 0, WIDTH, canvas.height);
@@ -137,18 +159,21 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     }
     ctx.setLineDash([]);
     drawPoint(keepSpawnInsideStoneWall(level.dogStart, bounds, 0.7), '#60bafa', 6);
-    for (const sheep of level.sheep) {
-      const pos = keepSpawnInsideStoneWall(sheep.pos, bounds);
-      if (level.pens) drawPoint(pos, TEAM_COLORS[sheep.team], 6.5);
-      drawPoint(pos, SHEEP_COLORS[normalizeSheepPersonality(sheep.personality)], 4.5);
-    }
-    if (selectedSheep) {
-      const [x, y] = canvasPoint(keepSpawnInsideStoneWall(selectedSheep.pos, bounds));
-      ctx.strokeStyle = '#a2f3ff';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(x, y, 8, 0, Math.PI * 2);
-      ctx.stroke();
+    const spawnRadius = sheepSpawnRadius(level);
+    const radii = sheepRadii();
+    for (const [index, sheep] of level.sheep.entries()) {
+      const pos = sheepPosition(sheep, spawnRadius);
+      const markerRadius = sheepMarkerRadius(radii[index]);
+      if (level.pens) drawPoint(pos, TEAM_COLORS[sheep.team], markerRadius + 2);
+      drawPoint(pos, SHEEP_COLORS[normalizeSheepPersonality(sheep.personality)], markerRadius);
+      if (sheep === selectedSheep) {
+        const [x, y] = canvasPoint(pos);
+        ctx.strokeStyle = '#a2f3ff';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(x, y, markerRadius + 3.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
 
     if (pointer && mode === 'soil') {
@@ -171,8 +196,7 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     onChange();
   }
 
-  function restore(snapshot) {
-    level = { ...snapshot, seed: resolveLevelSeed(snapshot) };
+  function refreshField() {
     bounds = getFieldBounds(level);
     fieldWidth = bounds.maxX - bounds.minX;
     fieldDepth = bounds.maxZ - bounds.minZ;
@@ -181,16 +205,21 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     paintLayer.height = canvas.height = Math.round(fieldDepth * pixelsPerMeter);
     canvas.style.setProperty('--field-aspect', canvas.width / canvas.height);
     stoneWall = createStoneWallLayout(bounds);
-    sheepLimit = Math.max(level.fieldScale > 1 ? 50 : 12, level.sheep.length);
     terrainHeight = createTerrainHeights(createLevelRandom(level.seed, level.sheep.length).terrain, bounds).getHeightAt;
     props.reset();
-    selectedSheep = null;
     activeStroke = null;
     pointer = null;
     for (const stroke of level.bareGround) {
       for (const [i, p] of stroke.points.entries()) paintSegment(stroke.points[Math.max(0, i - 1)], p, stroke);
     }
     redraw();
+  }
+
+  function restore(snapshot) {
+    level = { ...snapshot, seed: resolveLevelSeed(snapshot) };
+    sheepLimit = Math.max(50, level.sheep.length);
+    selectedSheep = null;
+    refreshField();
   }
 
   function eventPoint(event) {
@@ -207,16 +236,50 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
 
   function nearestSheepIndex(pos) {
     let nearest = -1;
-    let gap = 1.5;
+    const spawnRadius = sheepSpawnRadius(level);
+    const radii = sheepRadii();
+    let gap = Infinity;
     for (const [i, sheep] of level.sheep.entries()) {
-      const [x, z] = keepSpawnInsideStoneWall(sheep.pos, bounds);
+      const [x, z] = sheepPosition(sheep, spawnRadius);
       const distance = Math.hypot(pos[0] - x, pos[1] - z);
-      if (distance < gap) {
+      if (distance <= (sheepMarkerRadius(radii[i]) + 3) / pixelsPerMeter && distance < gap) {
         nearest = i;
         gap = distance;
       }
     }
     return nearest;
+  }
+
+  function sizeView() {
+    const pens = createLevelPenLayouts(level, bounds);
+    const configurations = level.pens ?? [level.pen];
+    const spawnRadius = sheepSpawnRadius(level);
+    const sheepStarts = level.sheep.map(sheep => sheepPosition(sheep, spawnRadius));
+    const shifted = (a, b) => a.some((value, index) => Math.abs(value - b[index]) > 1e-6);
+    const outside = (pos, margin = 0) => shifted(pos, keepSpawnInsideStoneWall(pos, bounds, margin));
+    return {
+      fieldScale: level.fieldScale ?? 1,
+      ...sheepSize(level),
+      playableWidth: fieldWidth - 2 * WALL_INSET - WALL_THICKNESS,
+      playableDepth: fieldDepth - 2 * WALL_INSET - WALL_THICKNESS,
+      recommendedWidth: recommendedGateWidth(level),
+      gates: pens.map(({ team, position, width }, index) => ({
+        team, width: configurations[index].width, effectiveWidth: width, rotation: configurations[index].rotation,
+        shifted: shifted(position, configurations[index].pos)
+      })),
+      crowded: sheepStarts.some(([x, z], i) => {
+        for (let j = 0; j < i; j++) {
+          const [sx, sz] = sheepStarts[j];
+          if (Math.hypot(x - sx, z - sz) < spawnRadius * 2) return true;
+        }
+        return false;
+      }),
+      clippedSheep: level.sheep.filter(({ pos }, i) => shifted(pos, sheepStarts[i])).length,
+      clippedDog: outside(level.dogStart, 0.7),
+      clippedProps: visibleProps(pens[0].position).filter(prop =>
+        outside(prop.pos) || getPropPreviewFootprint(prop).some(point => outside(point))).length,
+      clippedPaint: level.bareGround.some(({ points, radius }) => points.some(pos => outside(pos, radius)))
+    };
   }
 
   canvas.addEventListener('contextmenu', event => event.preventDefault());
@@ -251,7 +314,7 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
         selectedSheep = level.sheep[nearestSheepIndex(pos)] ?? null;
       } else if (level.sheep.length < sheepLimit) {
         freezeProps();
-        const sheep = { pos: spot, personality: sheepPersonality };
+        const sheep = { pos: sheepPosition({ pos: spot }), personality: sheepPersonality };
         if (level.pens) sheep.team = sheepTeam;
         level.sheep.push(sheep);
       }
@@ -345,9 +408,45 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
     setPropYaw(degrees) { if (Number.isFinite(degrees)) { yaw = (degrees % 360) * Math.PI / 180; draw(); } },
     getPropView() { return mode === 'select' ? props.view() : null; },
     editProps(edit) { edit(props); redraw(); },
-    setPenProp(key, value) {
-      if (level.pens || !Number.isFinite(value) || (key === 'width' && value <= 0)) return;
-      level.pen[key] = key === 'width' ? clampGateWidth(value) : value;
+    getSizeView: sizeView,
+    setSizeProp(key, value) {
+      if (!Object.hasOwn(SIZE_BOUNDS, key) || !Number.isFinite(value)) return;
+      const next = clamp(value, ...SIZE_BOUNDS[key]);
+      if (key === 'fieldScale') {
+        if (next === (level.fieldScale ?? 1)) return;
+        freezeProps();
+        level.fieldScale = next;
+        refreshField();
+      } else {
+        if (next === sheepSize(level)[key]) return;
+        freezeProps();
+        level[key] = next;
+        redraw();
+      }
+    },
+    resetSheepSize() {
+      if (level.sheepScale === undefined && level.sizeVariation === undefined) return;
+      freezeProps();
+      delete level.sheepScale;
+      delete level.sizeVariation;
+      redraw();
+    },
+    adaptGateWidths() {
+      const width = recommendedGateWidth(level);
+      const pens = level.pens ?? [level.pen];
+      if (pens.every(pen => pen.width >= width)) return;
+      freezeProps();
+      for (const pen of pens) pen.width = Math.max(width, pen.width);
+      redraw();
+    },
+    setPenProp(key, value, team) {
+      if (!Number.isFinite(value) || !['width', 'rotation'].includes(key) || (key === 'width' && value <= 0)) return;
+      const pen = level.pens ? level.pens.find(pen => pen.team === team) : level.pen;
+      if (!pen) return;
+      const next = key === 'width' ? clampGateWidth(value) : value;
+      if (next === pen[key]) return;
+      freezeProps();
+      pen[key] = next;
       redraw();
     },
     clear() {

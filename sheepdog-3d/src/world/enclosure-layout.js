@@ -1,7 +1,11 @@
 import { FIELD_BOUNDS, WALL_INSET, WALL_THICKNESS } from './field.js';
 import { clamp, lerp } from '../core/math.js';
+import { minimumGateWidth, sheepSpawnRadius } from './sheep-size.js';
 
 export const MIN_GATE_WIDTH = 1.8;
+export const WING_DEPTH = 3.4;
+export const WING_FLARE = 1.75;
+export const RAIL_THICKNESS = 0.24;
 export const DEFAULT_PEN = { pos: [18, 0, -6], width: 4.6, rotation: 180 };
 
 export function clampGateWidth(width) {
@@ -10,7 +14,7 @@ export function clampGateWidth(width) {
 
 export function createLevelPenLayouts(level, bounds) {
   return (level.pens ?? [level.pen]).map(config => ({
-    ...createPenLayout(config, bounds, level.sheep?.length), team: config?.team
+    ...createPenLayout(config, bounds, level.sheep?.length, level), team: config?.team
   }));
 }
 
@@ -33,8 +37,9 @@ export function keepSpawnInsideStoneWall([x, z], bounds = FIELD_BOUNDS, radius =
   return [clamp(x, bounds.minX + margin, bounds.maxX - margin), clamp(z, bounds.minZ + margin, bounds.maxZ - margin)];
 }
 
-export function createPenLayout(config = {}, bounds = FIELD_BOUNDS, sheepCount = 12) {
-  const width = clampGateWidth(config.width ?? DEFAULT_PEN.width);
+export function createPenLayout(config = {}, bounds = FIELD_BOUNDS, sheepCount = 12, level) {
+  const width = Math.max(minimumGateWidth(level), clampGateWidth(config.width ?? DEFAULT_PEN.width));
+  const spacing = Math.max(1, sheepSpawnRadius(level));
   const [x, y, z] = config.pos ?? DEFAULT_PEN.pos;
   const rotation = config.rotation ?? DEFAULT_PEN.rotation;
   const yaw = rotation * Math.PI / 180;
@@ -44,14 +49,14 @@ export function createPenLayout(config = {}, bounds = FIELD_BOUNDS, sheepCount =
   const columns = Math.max(5, Math.ceil(Math.sqrt(sheepCount * 0.95)));
   const rows = Math.max(3, Math.ceil(sheepCount / columns));
   const baseWidth = Math.max(8, gap + 2.5);
-  const extraWidth = Math.max(0, (columns - 5) * 1.375);
-  const extraDepth = (rows - 3) * 2.9;
+  const extraWidth = (columns - 1) * 1.375 * spacing - 5.5;
+  const extraDepth = (rows - 1) * 2.9 * spacing - 5.8;
   const margin = WALL_INSET + 0.8;
   const spanX = bounds.maxX - bounds.minX - 2 * margin;
   const spanZ = bounds.maxZ - bounds.minZ - 2 * margin;
   const scaleToFit = (span, along, across) => {
     const extra = 2 * extraWidth * along + extraDepth * across;
-    return extra > 0 ? (span - 2 * baseWidth * along - 17.4 * across) / extra : 1;
+    return extra > 0 ? (span - 2 * baseWidth * along - (14 + WING_DEPTH) * across) / extra : 1;
   };
   const fitX = scaleToFit(spanX, Math.abs(c), Math.abs(s));
   const fitZ = scaleToFit(spanZ, Math.abs(s), Math.abs(c));
@@ -65,8 +70,8 @@ export function createPenLayout(config = {}, bounds = FIELD_BOUNDS, sheepCount =
     [-r, 0, -r, depth, 'wood'],
     [r, 0, r, depth, 'wood'],
     [-r, depth, r, depth, 'wood'],
-    [-gap, 0, -gap - 1.75, -3.4, 'wing'],
-    [gap, 0, gap + 1.75, -3.4, 'wing']
+    [-gap, 0, -gap - WING_FLARE, -WING_DEPTH, 'wing'],
+    [gap, 0, gap + WING_FLARE, -WING_DEPTH, 'wing']
   ];
   const rotate = (lx, lz) => [lx * c + lz * s, -lx * s + lz * c];
   const corners = lines.flatMap(([x1, z1, x2, z2]) => [rotate(x1, z1), rotate(x2, z2)]);
@@ -104,8 +109,8 @@ export function createPenLayout(config = {}, bounds = FIELD_BOUNDS, sheepCount =
       const [x, z] = toWorld(lx, lz);
       posts.set(`${lx.toFixed(4)},${lz.toFixed(4)}`, { x, z, gate, height: gate ? 1.85 : 1.28 });
     }
-    return { x1, z1, x2, z2, thickness: 0.24, height: 1.24, kind, spans: count };
+    return { x1, z1, x2, z2, thickness: RAIL_THICKNESS, height: 1.24, kind, spans: count };
   });
-  return { position: [px, y, pz], width, depth, halfWidth, rotation, yaw, segments,
+  return { position: [px, y, pz], width, depth, halfWidth, spacing, rotation, yaw, segments,
     posts: [...posts.values()], toWorld, toLocal, parking };
 }

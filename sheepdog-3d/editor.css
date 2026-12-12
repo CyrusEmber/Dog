@@ -21,6 +21,7 @@ button {
 }
 button:hover { background: #1a5090; color: #fff; }
 button.active { background: #e94560; border-color: #e94560; color: #fff; }
+button:disabled { opacity: 0.55; cursor: default; }
 
 input[type=text], input[type=number] {
   background: #0a1628; border: 1px solid #0f3460; color: #ccc;
@@ -69,3 +70,12 @@ select {
 #edit-support-preview { color: #81ecf4; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .help-text { margin-top: 5px; color: #a9b6c9; font-size: 11px; line-height: 1.45; }
+.editor-settings {
+  display: grid; gap: 7px;
+  background: #111b33; border: 1px solid #234065; border-radius: 4px; padding: 8px;
+}
+.editor-settings > :is(label, .section-title, .help-text) { margin: 0; }
+.scale-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.scale-presets button { padding-inline: 2px; text-align: center; }
+.scale-presets [aria-pressed="true"] { background: #1a5090; border-color: #79b9ff; color: #fff; }
+.setting-warnings { padding-left: 16px; color: #ffd68e; font-size: 11px; line-height: 1.5; }

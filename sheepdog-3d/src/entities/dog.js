@@ -5,6 +5,7 @@ import { createWeatherMaterial } from '../render/base-material.js';
 import { registerMaterial } from '../weather/weather.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { createFootstep, updateFootstep } from './footstep.js';
+import { DEFAULT_VARIATION } from '../world/sheep-size.js';
 import {
   deflectDogFromSheep, dogObstacleCeiling, dogObstacleSupport, findAimedSheepBack, findSheepBack, isAboveSheepBack, keepRiderClearOfBarrier,
   moveDogNearSheep, overlapsSheepBody,
@@ -28,6 +29,8 @@ const MOVE = {
 };
 
 const JUMP_SPEED = Math.sqrt(2 * MOVE.gravity * MOVE.jumpApex);
+const ORIGINAL_MIN_SHEEP_SCALE = 1 - DEFAULT_VARIATION;
+const ORIGINAL_MAX_SHEEP_SCALE = 1 + DEFAULT_VARIATION;
 export const HIP_HEIGHT = 0.7;
 const LEG_LENGTH = 0.5;
 const MAX_LEG_REACH = LEG_LENGTH * 2;
@@ -574,8 +577,12 @@ export function createDogFromModel(context, model) {
           ? findAimedSheepBack(context, p, wantX / desiredSpeed, wantZ / desiredSpeed, planarSpeed)
           : null;
         // 只在按移动方向跳向近处的背部时增加净空，保留离场普通跳跃的手感。
-        const aimedApex = jumpTarget ? Math.min(sheepBackHeight(jumpTarget) - (p.y - HIP_HEIGHT) + 0.55, 2.45) : 0;
-        if (aimedApex <= MOVE.jumpApex) jumpTarget = null;
+        const sheepScale = jumpTarget?.model.scale.y ?? 1;
+        const jumpScale = Math.max(1, sheepScale / ORIGINAL_MAX_SHEEP_SCALE);
+        const aimedApex = jumpTarget ? Math.min(sheepBackHeight(jumpTarget) - (p.y - HIP_HEIGHT) + 0.55 * jumpScale,
+          2.45 * jumpScale) : 0;
+        // 小羊即使用普通跳高也要收住前冲，才能落在较短的背上。
+        if (aimedApex <= MOVE.jumpApex && sheepScale >= ORIGINAL_MIN_SHEEP_SCALE) jumpTarget = null;
         velocity.y = aimedApex > MOVE.jumpApex
           ? Math.sqrt(2 * MOVE.gravity * aimedApex) : JUMP_SPEED;
         bufferLeft = 0;

@@ -6,6 +6,7 @@ import { createInput } from './input/input.js';
 import { createGamepadInput } from './input/gamepad.js';
 import { createTerrain } from './world/terrain.js';
 import { getFieldBounds } from './world/field.js';
+import { sheepSpawnRadius } from './world/sheep-size.js';
 import { createDog } from './entities/dog.js';
 import { clearObstacleSpawns } from './entities/animal-contact.js';
 import { createSheepManager } from './entities/sheep.js';
@@ -30,7 +31,7 @@ import { createWeatherSystem } from './weather/weather.js';
 import { createGrass } from './world/grass.js';
 import { createProps } from './world/props.js';
 import { createPerfMonitor } from './app/performance.js';
-import { loadLevel, loadPreviewLevel } from './game/level-loader.js';
+import { loadLevel, loadPreviewLevel, pastureTrials } from './game/level-loader.js';
 import { runTestsAndLog } from './test/deterministic.js';
 import { createSettings, readSettings } from './ui/settings.js';
 import { createTimeSystem } from './world/time-of-day.js';
@@ -145,10 +146,11 @@ return (async () => {
   }
 
   await initializeSystem('sheep', () => {
+    const radius = sheepSpawnRadius(levelData);
     const spawnList = levelData.sheep.map(sheep => ({
-      ...sheep, pos: keepSpawnInsideStoneWall(sheep.pos, context.terrain.bounds)
+      ...sheep, pos: keepSpawnInsideStoneWall(sheep.pos, context.terrain.bounds, radius)
     }));
-    const mgr = createSheepManager(context, spawnList, random.sheep);
+    const mgr = createSheepManager(context, spawnList, random.sheep, levelData);
     initSheepBarkListener(context);
     return mgr;
   }, !!network);
@@ -196,6 +198,8 @@ return (async () => {
     ...params,
     time: context.timeOfDay.preset ?? ''
   }), {
+    trial: !network && !preview && pastureTrials.find(t => t.name === params.level),
+    pastureTrials,
     grass: context.grass,
     onChange(name, value) {
       if (name === 'time') {

@@ -48,7 +48,10 @@ export function createDogCamera(context) {
 
   const largeField = context.terrain?.width > FIELD_WIDTH;
   let openingSheep = sheep.list;
-  if (largeField && openingSheep.length) {
+  // Keep a single group and its nearby destination together on the opening shot.
+  const compact = largeField && openingSheep.length > 0 &&
+    openingSheep.every(s => s.position.distanceToSquared(openingSheep[0].position) <= 12 ** 2);
+  if (largeField && !compact && openingSheep.length) {
     // Frame a flock the player can reach from the starting position.
     let nearest = openingSheep[0];
     for (const s of openingSheep) {
@@ -88,7 +91,9 @@ export function createDogCamera(context) {
     box.makeEmpty().expandByPoint(dog.position);
     if (partner) box.expandByPoint(partner.position);
     for (const s of openingSheep) box.expandByPoint(s.position);
-    if (pen && !largeField) box.expandByPoint(pen.position);
+    if (pen && (!largeField || (compact && pen.position.distanceToSquared(dog.position) <= 45 ** 2))) {
+      box.expandByPoint(pen.position);
+    }
     box.getBoundingSphere(sphere);
 
     const vHalf = THREE.MathUtils.degToRad(camera.fov) / 2;

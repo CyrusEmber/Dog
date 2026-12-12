@@ -4,11 +4,11 @@ import { createLevelPreview } from './level-preview.js';
 import { campaignNames } from '../game/campaign.js';
 
 const PRESET_CARDS = new Map([
-  ['default', { title: '默认草场', cover: defaultCover }],
+  ['default', { cover: defaultCover }],
   ['test', { title: '测试草场', cover: testCover }]
 ]);
 
-function createLevelCard(name, label, level, onSelect) {
+function createLevelCard(name, label, level, onSelect, trial) {
   const preset = PRESET_CARDS.get(name);
   const cover = preset ? document.createElement('img') : createLevelPreview(level);
   cover.className = 'menu-level-cover';
@@ -24,6 +24,12 @@ function createLevelCard(name, label, level, onSelect) {
   const caption = document.createElement('span');
   caption.className = 'menu-level-caption';
   caption.append(title, count);
+  if (trial) {
+    const detail = document.createElement('small');
+    detail.textContent = trial.detail;
+    caption.classList.add('pasture-trial');
+    caption.append(detail);
+  }
 
   const card = document.createElement('button');
   card.type = 'button';
@@ -58,7 +64,7 @@ export function createStartMenu({ onSelect, onSettings, onScreenChange, screen =
     const request = ++levelRequest;
     if (!grid.childElementCount) total.textContent = '正在读取关卡…';
     try {
-      const { getLevelNames, getLevel, getLevelTitle } = await import('../game/level-loader.js');
+      const { getLevelNames, getLevel, getLevelTitle, pastureTrials } = await import('../game/level-loader.js');
       if (request !== levelRequest || activeScreen !== 'levels' || root.hidden) return;
       const focusedName = grid.contains(document.activeElement) ? document.activeElement.dataset.levelName : undefined;
       const scrollTop = grid.scrollTop;
@@ -68,7 +74,7 @@ export function createStartMenu({ onSelect, onSettings, onScreenChange, screen =
         if (typeof name !== 'string' || !name.trim()) continue;
         const level = getLevel(name);
         if (!level) continue;
-        const card = createLevelCard(name, getLevelTitle(name), level, onSelect);
+        const card = createLevelCard(name, getLevelTitle(name), level, onSelect, pastureTrials.find(t => t.name === name));
         cards.append(card);
         if (name === focusedName) nextFocus = card;
       }

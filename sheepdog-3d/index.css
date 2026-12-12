@@ -311,6 +311,16 @@ canvas { display: block; }
   font-size: clamp(10px, .88vw, 14px);
   font-weight: 580;
 }
+.menu-level-caption.pasture-trial {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding-block: 8px;
+  gap: 3px 5px;
+}
+.pasture-trial small:last-child {
+  grid-column: 1 / -1;
+  color: #4c603d;
+}
 
 @media (max-width: 899px) {
   .menu-level-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 9px; }

@@ -1,8 +1,10 @@
 import { Vector3 } from 'three';
 import { clamp, lerp } from '../core/math.js';
-import { createLevelPenLayouts, createPenLayout, createStoneWallLayout } from './enclosure-layout.js';
+import { createLevelPenLayouts, createPenLayout, createStoneWallLayout,
+  RAIL_THICKNESS, WING_DEPTH, WING_FLARE } from './enclosure-layout.js';
 import { renderPen } from './enclosure-visuals.js';
 import { sheepYieldDistance } from '../entities/sheep-personalities.js';
+import { GATE_POST_WIDTH } from './sheep-size.js';
 
 const GATE_CLEARANCE = 0.00001;
 
@@ -16,9 +18,11 @@ function buildPen(context, layout, team) {
   const bounds = context.terrain?.bounds;
   const stone = createStoneWallLayout(bounds);
   const gatePosts = layout.posts.filter(post => post.gate).map(({ x, z }) =>
-    ({ x1: x, x2: x, z1: z, z2: z, thickness: 0.31 }));
+    ({ x1: x, x2: x, z1: z, z2: z, thickness: GATE_POST_WIDTH }));
   const barriers = [...layout.segments, ...gatePosts, ...stone.segments];
   const gap = layout.width / 2;
+  const { spacing } = layout;
+  const singleFile = layout.width < 3 * spacing;
   if (context.scene && context.terrain) renderPen(context, layout, team);
   const [insideX, insideZ] = layout.toWorld(0, 1);
 
@@ -101,13 +105,15 @@ function buildPen(context, layout, team) {
         if (!pressed.has(entry.sheep)) continue;
         for (let j = index + 1; j < order.length; j++) {
           const next = order[j];
-          if (next.z - entry.z > 2.2) break;
-          if (Math.abs(next.x - entry.x) < 1.25) pressed.add(next.sheep);
+          if (next.z - entry.z > 2.2 * spacing) break;
+          if (Math.abs(next.x - entry.x) < 1.25 * spacing) pressed.add(next.sheep);
         }
       }
       const waiting = new Set();
-      if (layout.width < 3) {
-        const throat = order.filter(entry => entry.z > -3.5 && Math.abs(entry.x) < gap + 1.2);
+      if (singleFile) {
+        // Only queue inside the fixed 3.4 m wings. Outside, a sheep beside
+        // a wing can be ahead of the centre lane but still need to move back.
+        const throat = order.filter(entry => entry.z > -WING_DEPTH - 0.1 && Math.abs(entry.x) < gap + 1.2);
         if (throat.some(({ sheep }) => pressed.has(sheep))) {
           const leader = throat.pop().sheep;
           pressed.add(leader);
@@ -119,15 +125,16 @@ function buildPen(context, layout, team) {
       return { pressed, waiting };
     },
 
-    guideDriven(position, velocity) {
+    guideDriven(position, velocity, body) {
       const [x, z] = layout.toLocal(position.x, position.z);
       if (!inGateApproach(x, z)) return;
       const [, forward] = layout.toLocal(position.x + velocity.x, position.z + velocity.z);
       if (forward - z <= 0.30) return;
       const lateral = Math.abs(x);
       const speed = Math.hypot(velocity.x, velocity.z);
-      if (z > -1.8 && lateral < gap) {
-        const clear = Math.max(0.1, gap - 0.78);
+      if (z > -1.8 * spacing && lateral < gap) {
+        const clearance = spacing > 1 ? body.side + GATE_POST_WIDTH / 2 : 0.78;
+        const clear = Math.max(0, gap - clearance);
         const sideSpeed = clamp(-x * 4, -speed, speed);
         const forwardSpeed = lateral > clear ? speed * 0.58 : speed;
         const [vx, vz] = layout.toWorld(x + sideSpeed, z + forwardSpeed);
@@ -135,11 +142,17 @@ function buildPen(context, layout, team) {
         return layout.yaw;
       }
       // 窄门入口先绕过翼栏末端，再沿漏斗朝前走。
-      const alignAtWingTip = layout.width < 3 && z > -6.2 && z < -3.4 && lateral > gap + 0.7;
+      const alignAtWingTip = singleFile && z > -6.2 && z < -WING_DEPTH && lateral > gap + 0.7;
+      if (alignAtWingTip && spacing > 1 && lateral > gap + WING_FLARE &&
+          z > -WING_DEPTH - body.front - RAIL_THICKNESS / 2) {
+        // The inside turn would push a broad torso into the rail end.
+        velocity.set(-this.forward[0] * speed, 0, -this.forward[1] * speed);
+        return;
+      }
       const outsideWing = !alignAtWingTip && z > -4.5 && lateral > gap + Math.max(0, -z) * 0.48 - 0.25;
       const alignOutside = alignAtWingTip || (z > -6.2 && lateral > gap + 1.25);
       const [tx, tz] = outsideWing
-        ? layout.toWorld(Math.sign(x) * (gap + 2.65), -5.2)
+        ? layout.toWorld(Math.sign(x) * (gap + WING_FLARE + 0.9), -5.2)
         : alignOutside ? layout.toWorld(0, -5.3) : layout.toWorld(0, 1.7);
       const dx = tx - position.x;
       const dz = tz - position.z;

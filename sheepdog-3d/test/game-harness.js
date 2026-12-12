@@ -9,7 +9,7 @@ import { createSimulationStep } from '../src/game/simulation.js';
 import { FIELD_BOUNDS } from '../src/world/field.js';
 import { createGrazingMap } from '../src/world/meadow.js';
 import { createMeadowCover } from '../src/world/meadow-cover.js';
-import { createPen } from '../src/world/pen.js';
+import { createPen, createPens } from '../src/world/pen.js';
 import { createTerrain } from '../src/world/terrain.js';
 
 export const DT = 1 / 60;
@@ -30,7 +30,7 @@ export function removeDocument() {
 }
 
 export function createGame(spawnList, {
-  pen, dogStart, seed = 12345, getHeightAt = () => 0, useTerrain = false, fieldBounds = FIELD_BOUNDS
+  pen, dogStart, seed = 12345, getHeightAt = () => 0, useTerrain = false, fieldBounds = FIELD_BOUNDS, level
 } = {}) {
   const context = {
     scene: new Scene(),
@@ -56,9 +56,10 @@ export function createGame(spawnList, {
   }
   context.dog.id = 0;
   context.dogs = [context.dog];
-  context.sheep = createSheepManager(context, spawnList);
+  context.sheep = createSheepManager(context, spawnList, [], level);
   initSheepBarkListener(context);
-  if (pen) context.pen = createPen(context, pen);
+  if (level) context.pen = createPens(context, level);
+  else if (pen) context.pen = createPen(context, pen);
   context.flow = createGameFlow(context);
   context.step = createSimulationStep(context);
   return context;

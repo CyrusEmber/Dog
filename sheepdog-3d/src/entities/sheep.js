@@ -27,7 +27,7 @@ const DEFAULT_SPAWN = [
   { pos: [30, 15], personality: 'normal' }
 ];
 
-export function createSheepManager(context, spawnList, spawnRandom = []) {
+export function createSheepManager(context, spawnList, spawnRandom = [], level) {
   const { scene } = context;
   const list = [];
   const mouthPosition = new THREE.Vector3();
@@ -38,7 +38,7 @@ export function createSheepManager(context, spawnList, spawnRandom = []) {
   function spawn(pos, personality, team) {
     personality = normalizeSheepPersonality(personality);
     const rng     = spawnRandom[list.length] ?? context.rng.fork();
-    const variant = generateVariant(rng);
+    const variant = generateVariant(rng, level);
     // 先保留旧的行为和动画分流，再抽取新增的体型变化。
     const behaviorRng = rng.fork();
     const animationRng = rng.fork();
@@ -57,7 +57,7 @@ export function createSheepManager(context, spawnList, spawnRandom = []) {
       }
       const marker = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.065, 8, 16), teamMarkers.get(team));
       marker.rotation.x = Math.PI / 2;
-      marker.position.y = model.userData.footprint.height + 0.1;
+      marker.position.y = model.userData.footprint.height / variant.scale + 0.1;
       model.add(marker);
     }
     

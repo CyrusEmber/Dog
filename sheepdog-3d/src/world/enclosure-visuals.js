@@ -5,6 +5,7 @@ import { createWeatherMaterial } from '../render/base-material.js';
 import { getTextureSet } from '../render/textures.js';
 import { registerMaterial } from '../weather/weather.js';
 import { placeGeometry } from './prop-layout.js';
+import { GATE_POST_WIDTH } from './sheep-size.js';
 
 function bevelBlock(points, bevel, depth) {
   const shape = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
@@ -101,7 +102,7 @@ export function renderPen({ scene, terrain, renderer }, { width, yaw, segments, 
   const sign = [];
   const [signPostX, signPostZ] = toWorld(-width / 2, 0);
   for (const { x, z, height, gate } of posts) {
-    const size = gate ? 0.31 : 0.23;
+    const size = gate ? GATE_POST_WIDTH : 0.23;
     const base = terrain.getHeightAt(x, z);
     const post = timberPiece([x, base + height / 2 - 0.06, z], [size, height + 0.12, size], [0, yaw, 0], rng, true);
     wood.push(post);

@@ -49,7 +49,9 @@ export function worldHash(context) {
   let hash = 2166136261;
   const { bounds, getHeightAt } = context.terrain;
   const pens = context.pen.layouts ?? [context.pen.layout];
-  const parts = [pens.map(({ position, rotation, width, team }) => [position, rotation, width, team]),
+  const parts = [bounds.minX, bounds.minZ, bounds.maxX, bounds.maxZ,
+    context.sheep.list.map(({ model }) => model.userData.contactBody),
+    pens.map(({ position, rotation, width, depth, halfWidth, team }) => [position, rotation, width, depth, halfWidth, team]),
     ...context.props.colliders.map(prop => [prop.x, prop.z, prop.bottom, prop.top, prop.radiusX, prop.radiusZ])];
   for (let z = 0; z <= 16; z++) for (let x = 0; x <= 16; x++) {
     parts.push(Math.round(getHeightAt(bounds.minX + (bounds.maxX - bounds.minX) * x / 16,
