@@ -72,6 +72,7 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   hud.update(0);
   assert.equal(root.hidden, false);
   assert.equal(count.textContent, '0');
+  assert.equal(elements.get('hud-progress-fill').style.width, '0%');
   assert.equal(elements.get('hud-total').textContent, '5');
   assert.equal(time.textContent, '01:58');
   assert.equal(gain.hidden, true);
@@ -87,6 +88,7 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   context.flow.update(107.7);
   hud.update(0.05);
   assert.equal(count.textContent, '1');
+  assert.equal(elements.get('hud-progress-fill').style.width, '20%');
   assert.equal(gain.textContent, '+1');
   assert.equal(gain.hidden, false);
   assert.equal(time.textContent, '00:11');
@@ -137,6 +139,13 @@ test('HUD follows live flow and bark cooldown, freezes while hidden, and only mu
   events.emit('sheep:penned', {});
   hud.update(0.05);
   assert.equal(root.hidden, true);
+  context.flow.reset();
+  events.emit('game:reset');
+  hud.update(0);
+  assert.equal(elements.get('hud-progress-fill').style.width, '0%');
+  assert.equal(time.textContent, '03:00');
+  assert.equal(time.classList.contains('is-urgent'), false);
+  assert.equal(gain.hidden, true);
 });
 
 test('HUD can render a degraded flow that exposes its values only in a snapshot', t => {

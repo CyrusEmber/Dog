@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import { PARTY_PHASES } from '../game/party.js';
 import { barkProfile, BARK_MAX_STAGE } from '../entities/bark.js';
+import { createNavigation } from './hud-navigation.js';
 
 function createPartyHUD(root, context) {
   const phase = document.createElement('div');
@@ -96,23 +97,55 @@ export function createHUD(context) {
   root.hidden = true;
   root.innerHTML = `
     <div class="hud-score-group">
-      <div id="hud-score" class="hud-surface hud-info">
-        <span class="hud-label">已归圈</span>
-        <span class="hud-count hud-value">
-          <span id="hud-count"></span><span class="hud-total">/ <span id="hud-total"></span></span>
-        </span>
+      <div id="hud-score" class="hud-plaque">
+        <svg class="hud-sheep" viewBox="0 0 72 72" aria-hidden="true">
+          <g stroke="#233c33" stroke-width="2.4" stroke-linejoin="round">
+            <circle cx="36" cy="36" r="34" fill="#ffcc60"/>
+            <circle cx="36" cy="36" r="31" stroke="#fff2b2" fill="none"/>
+            <path fill="#e6dfbe" d="M14 38C5 33 9 20 17 20Q18 10 29 12C33 5 46 7 48 14Q58 12 59 22C67 25 67 35 61 39Q64 49 54 51C52 60 42 61 37 58Q28 63 22 55Q10 54 14 38Z"/>
+            <path fill="#fffbed" stroke="none" d="M16 37C8 31 12 21 19 22Q20 12 30 14C34 7 44 9 47 16Q57 14 57 24C65 27 63 35 59 37Q58 47 49 47L21 49Q13 46 16 37Z"/>
+            <path fill="#544842" d="M26 29Q14 24 7 33Q8 44 23 39M46 29Q58 24 65 33Q64 44 49 39"/>
+            <path fill="#4b403c" d="M21 35C21 18 51 18 51 35L49 44C45 57 27 57 23 44Z"/>
+            <path fill="#fffdf0" d="M20 31Q16 24 24 21Q24 14 33 16Q40 10 45 18Q55 18 53 28Q50 35 43 30Q39 35 34 30Q28 35 26 30Q22 34 20 31Z"/>
+          </g>
+          <g fill="#fff9da"><ellipse cx="29" cy="37" rx="1.8" ry="2.6"/><ellipse cx="43" cy="37" rx="1.8" ry="2.6"/></g>
+          <path d="M33 42Q36 39 39 42L36 45Z" fill="#ffb4a1"/>
+          <path d="M36 44V46M32 46Q34 49 36 46Q38 49 40 46" fill="none" stroke="#fff4d7" stroke-linecap="round" stroke-width="1.4"/>
+        </svg>
+        <div class="hud-progress">
+          <div class="hud-tally">
+            <span class="hud-label">已归圈</span>
+            <span class="hud-count hud-value"><span id="hud-count"></span><span class="hud-total"> / <span id="hud-total"></span></span></span>
+          </div>
+          <div class="hud-track" aria-hidden="true"><div id="hud-progress-fill"></div></div>
+        </div>
       </div>
       <div id="hud-gain" class="hud-surface hud-value" aria-hidden="true" hidden></div>
     </div>
-    <div id="hud-timer" class="hud-surface hud-info">
-      <span class="hud-label">剩余时间</span>
-      <span id="hud-time" class="hud-value"></span>
+    <div id="hud-compass" role="img" aria-label="镜头方向罗盘，菱形指向羊圈入口">
+      <canvas id="hud-bearings"></canvas>
     </div>
-    <div id="hud-move">
-      <div class="hud-wasd"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div>
-      <span class="hud-surface hud-move-label">移动</span>
+    <div class="hud-navigation">
+      <div id="hud-map" role="img" aria-label="牧场地图，北朝上。箭头为自己，青色为队友，圆点为未归圈的羊，菱形为羊圈">
+        <canvas id="hud-field"></canvas>
+        <canvas id="hud-markers"></canvas>
+        <span class="hud-north" aria-hidden="true">N</span>
+      </div>
+      <div id="hud-timer" class="hud-plaque" role="timer" aria-label="剩余时间">
+        <svg viewBox="0 0 28 30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
+          <path d="M11 2h6m-3 0v4m8 3 2-2"/>
+          <circle cx="14" cy="17" r="10.5" fill="#fff6d6"/>
+          <path d="M14 10v7l4 2" stroke="#2b483e"/>
+        </svg>
+        <span id="hud-time" class="hud-value"></span>
+      </div>
     </div>
-    <div id="hud-bark" class="hud-surface hud-action">
+    <div id="hud-move" class="hud-controls">
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span>
+      <span><kbd>Shift</kbd> 冲刺</span>
+      <span><kbd>空格</kbd> 跳跃</span>
+    </div>
+    <div id="hud-bark" class="hud-controls">
       <kbd>E</kbd>
       <div class="hud-bark-info">
         <span id="hud-bark-label">吠叫</span>
@@ -134,6 +167,8 @@ export function createHUD(context) {
 
   const count = root.querySelector('#hud-count');
   const total = root.querySelector('#hud-total');
+  const progress = root.querySelector('#hud-progress-fill');
+  const updateNavigation = createNavigation(root, context);
   const gain = root.querySelector('#hud-gain');
   const time = root.querySelector('#hud-time');
   const cooldown = root.querySelector('#hud-cooldown');
@@ -152,6 +187,10 @@ export function createHUD(context) {
   let gainOpacity = 1;
   count.textContent = shownCount;
   total.textContent = shownTotal;
+  function updateProgress() {
+    progress.style.width = shownTotal ? `${100 * shownCount / shownTotal}%` : '0%';
+  }
+  updateProgress();
   const updateCoopHUD = context.gamepad ? createCoopHUD(root, context) : null;
   const updatePartyHUD = context.party ? createPartyHUD(root, context) : null;
   let debug;
@@ -180,7 +219,7 @@ export function createHUD(context) {
       bark.classList.toggle('loud', stage === BARK_MAX_STAGE);
     }
   });
-  events?.on('game:reset', () => { barkTime = 0; });
+  events?.on('game:reset', () => { barkTime = gainLeft = 0; });
 
   return {
     update(dt) {
@@ -190,6 +229,7 @@ export function createHUD(context) {
       if (barkTime > 0) barkTime = hidden ? 0 : Math.max(0, barkTime - dt);
       if (barkTime === 0 && !bark.hidden) bark.hidden = true;
       if (hidden) return;
+      updateNavigation?.();
       updateCoopHUD?.();
       updatePartyHUD?.(sheepInPen, totalSheep);
       if (debug) {
@@ -203,6 +243,7 @@ export function createHUD(context) {
         }
       }
 
+      const progressChanged = totalSheep !== shownTotal || sheepInPen !== shownCount;
       if (totalSheep !== shownTotal) {
         shownTotal = totalSheep;
         total.textContent = totalSheep;
@@ -219,6 +260,7 @@ export function createHUD(context) {
       } else if (gainLeft > 0) {
         gainLeft -= dt;
       }
+      if (progressChanged) updateProgress();
       const hideGain = gainLeft <= 0;
       if (gain.hidden !== hideGain) gain.hidden = hideGain;
       if (!hideGain) {

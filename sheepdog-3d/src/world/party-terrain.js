@@ -31,7 +31,7 @@ export function createPartyTerrain(context, level) {
     pen.barriers = [...pen.barriers, ...banks];
   }
   const points = [...(level.food ?? []), ...(level.chaosFood ?? [])];
-  if (!points.length) return { update() {} };
+  if (!points.length) return { river: level.river, update() {} };
   const shape = new THREE.CylinderGeometry(.13, .2, .18, 8);
   const material = createWeatherMaterial('grass', { baseColor: 0xe7a932 });
   registerMaterial(material);
@@ -47,6 +47,7 @@ export function createPartyTerrain(context, level) {
     return [patch, index < (level.food?.length ?? 0)];
   });
   return {
+    river: level.river,
     update() {
       for (const [patch, permanent] of markers) patch.visible = permanent || context.party.phase >= 2;
     }
