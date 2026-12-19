@@ -615,6 +615,16 @@ test('an award is skipped when the overall winner already has a title', () => {
   assert.deepEqual(awards, [{ title: '最佳捣蛋狗', name: '1P' }]);
 });
 
+test('duplicate online names still identify the right award winners', () => {
+  const events = createEventBus();
+  const round = createPartyRound({ events, network: { name: () => '小黑' } }, {});
+  events.emit('dog:bark', { dogId: 2 });
+  events.emit('sheep:startled', { dogId: 0 });
+  const { players, awards } = round.results('victory', 90);
+  assert.deepEqual(players.map(player => player.name), ['3P · 小黑', '1P · 小黑']);
+  assert.deepEqual(awards, [{ title: '最佳捣蛋狗', name: '3P · 小黑' }, { title: '羊群灾难制造者', name: '1P · 小黑' }]);
+});
+
 test('the rescue award requires a sustained separation followed by penning', () => {
   const events = createEventBus();
   const sheep = [0, 1].map(id => ({ id, state: 'yield', position: new Vector3(id * 2, 0, 0) }));

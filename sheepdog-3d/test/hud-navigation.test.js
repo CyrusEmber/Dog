@@ -3,6 +3,7 @@ import test from 'node:test';
 import { CAMPAIGN } from '../src/game/campaign.js';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { createDogCamera } from '../src/camera/camera.js';
+import { createEventBus } from '../src/core/events.js';
 import { bearing, createMapProjection, createNavigation } from '../src/ui/hud-navigation.js';
 import { createLevelPenLayouts } from '../src/world/enclosure-layout.js';
 import { getFieldBounds } from '../src/world/field.js';
@@ -124,6 +125,27 @@ test('map paints the bridge once, tracks active dogs and loose sheep, and shares
   assert.deepEqual(markers.ctx.dots.map(([x, y]) => [x, y]), [[map.x(0), map.y(24)]]);
   near(markers.ctx.angle, Math.PI / 2);
   near(bearings.ctx.labels.find(([label]) => label === 'E')[1], 180);
+});
+
+test('victory gently frames the last visible gate without turning around or carrying over on restart', () => {
+  const camera = new PerspectiveCamera(75, 16 / 9, .1, 1000);
+  const events = createEventBus();
+  const context = { camera, dog: { position: new Vector3() }, sheep: { list: [] }, events, celebrating: true };
+  const control = createDogCamera(context);
+  const start = camera.position.clone();
+  const entry = pos => events.emit('pasture:entry', { final: true, pos });
+  entry(new Vector3(0, 0, 30));
+  control.update(.5);
+  assert.deepEqual(camera.position, start);
+  entry(new Vector3(1, 0, -7));
+  control.update(.42);
+  near(camera.position.y, start.y + 1.35 / 2);
+  control.update(.7);
+  near(camera.position.y, start.y + 1.35);
+  assert.ok(camera.getWorldDirection(new Vector3()).x > 0);
+  control.restartIntro();
+  control.update(.5);
+  assert.deepEqual(camera.position, start);
 });
 
 test('the orbit camera turns the map pointer while the dog stands still, then its pivot follows movement', () => {

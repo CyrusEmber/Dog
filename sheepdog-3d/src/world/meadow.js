@@ -47,6 +47,7 @@ export function createGrazingMap({ minX, maxX, minZ, maxZ }) {
     texture,
     rect: new THREE.Vector4(minX, minZ, maxX - minX, maxZ - minZ),
     bite(x, z) {
+      let eaten = false;
       const ix0 = Math.max(0, Math.floor((x - BITE_RADIUS - minX) / dx));
       const ix1 = Math.min(width - 1, Math.floor((x + BITE_RADIUS - minX) / dx));
       const iz0 = Math.max(0, Math.floor((z - BITE_RADIUS - minZ) / dz));
@@ -59,9 +60,10 @@ export function createGrazingMap({ minX, maxX, minZ, maxZ }) {
           const remaining = Math.max(0, data[i] - amount);
           if (remaining === data[i]) continue;
           data[i] = remaining;
-          dirty = true;
+          dirty = eaten = true;
         }
       }
+      return eaten;
     },
     flush() {
       if (!dirty) return;

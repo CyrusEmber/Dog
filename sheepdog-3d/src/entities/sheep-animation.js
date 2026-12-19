@@ -78,7 +78,7 @@ export function resetSheepAnimation(sheep) {
   sheep.motionHeading = null;
   sheep.pivotHeading = null;
   sheep.gateHeading = null;
-  head.rotation.y = 0;
+  head.rotation.y = head.rotation.z = 0;
   torso.position.y = 0;
   body.position.y = 0;
   body.rotation.set(0, 0, 0);
@@ -140,8 +140,13 @@ export function updateSheepAnimation(sheep, terrain, dt, barriers, limitTurn, re
   const previousGrazeTime = sheep.grazeTime ?? 0;
   sheep.grazeTime = grazing ? previousGrazeTime + dt : 0;
   const cycle = sheep.grazeTime / GRAZE_PERIOD;
+  // A short sideways tug after the bite, then two smaller chewing motions.
+  // Leave the mouth at its original contact height at the bottom of the dip.
+  const pull = grazing ? Math.max(0, Math.sin((cycle - .5) * Math.PI * 2)) : 0;
+  const chew = pull * Math.sin(cycle * Math.PI * 8 + (sheep.id ?? 0));
+  head.rotation.z = damp(head.rotation.z, (sheep.id % 2 ? .075 : -.075) * pull + .04 * chew, 17, dt);
   const nod = Math.sin((sheep.gaitPhase ?? 0) * Math.PI * 4) * .06 * saturate(speed / 4);
-  const headPitch = watching ? -.12 - .16 * vigilance : grazing ? grazeHeadPitch(cycle) : nod;
+  const headPitch = watching ? -.12 - .16 * vigilance : grazing ? grazeHeadPitch(cycle) - .072 * pull + .035 * chew : nod;
   head.rotation.x = damp(head.rotation.x, headPitch, 8, dt);
   poseGrazingHead(sheep, terrain, grazing, headPitch, 1 - Math.exp(-8 * dt), watching ? .055 * vigilance : 0);
 

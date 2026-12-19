@@ -84,8 +84,21 @@ export function createDogCamera(context) {
   let dipV = 0;
   let fovOffset = 0;
   const startYaw = yaw;
+  let finish;
 
   if (events) {
+    events.on('pasture:entry', ({ final, pos }) => {
+      if (!final || !context.celebrating || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+      // Gently lift over the dog toward the winning gate. Never whip around
+      // when another player finishes behind the current camera.
+      const target = pos.clone();
+      target.y += 1;
+      const forward = camera.getWorldDirection(new THREE.Vector3());
+      const toGate = target.clone().sub(camera.position);
+      if (toGate.length() < 3 || forward.angleTo(toGate) > Math.PI / 3) return;
+      const from = forward.multiplyScalar(toGate.length()).add(camera.position);
+      finish = { height: camera.position.y, from, to: from.clone().lerp(target, .58), elapsed: 0 };
+    });
     events.on('dog:land', (e) => {
       if (e?.dogId !== undefined && e.dogId !== dog.id) return;
       dipV -= Math.min((e && e.speed ? e.speed : 0) * ARM.landDip, 3.2);
@@ -137,6 +150,7 @@ export function createDogCamera(context) {
     get introDone() { return introLeft <= 0; },
 
     restartIntro() {
+      finish = null;
       introLeft = INTRO_TIME;
       blend = 1;
       dip = 0;
@@ -156,6 +170,14 @@ export function createDogCamera(context) {
     },
 
     update(dt) {
+      if (context.celebrating) {
+        if (!finish) return;
+        finish.elapsed += dt;
+        const t = THREE.MathUtils.smoothstep(finish.elapsed, 0, .84);
+        camera.position.y = finish.height + 1.35 * t;
+        camera.lookAt(look.lerpVectors(finish.from, finish.to, t));
+        return;
+      }
       const input = context.input;
       introLeft -= dt;
 

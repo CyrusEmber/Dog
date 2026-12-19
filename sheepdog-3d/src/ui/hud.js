@@ -3,6 +3,8 @@ import { PARTY_PHASES } from '../game/party.js';
 import { barkProfile, barkStageForHold, BARK_CHARGE_TIME, BARK_INHALE_DELAY, BARK_MAX_STAGE } from '../entities/bark.js';
 import { createNavigation } from './hud-navigation.js';
 import { createTutorialHUD } from './tutorial-hud.js';
+import { createPastureEffects } from './pasture-effects.js';
+import { ENTRY_WINDOW } from '../game/pasture-feedback.js';
 
 const LIGHT_BARK_HOLD = 0.19;
 const LIGHT_BARK_FADE = 0.17;
@@ -191,6 +193,7 @@ export function createHUD(context) {
   let shownMode = 'idle';
   let shownPower = 0;
   let gainLeft = 0;
+  let streak = 0;
   let gainOpacity = 1;
   count.textContent = shownCount;
   total.textContent = shownTotal;
@@ -201,6 +204,10 @@ export function createHUD(context) {
   const updateCoopHUD = context.gamepad ? createCoopHUD(root, context) : null;
   const updatePartyHUD = context.party && !context.tutorial ? createPartyHUD(root, context) : null;
   const updateLesson = context.tutorial && createTutorialHUD(root, context);
+  const updateEffects = context.pastureFeedback && createPastureEffects(root, context);
+  const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const plaque = root.querySelector('#hud-score');
+  let pop;
   let debug;
   if (context.network && new URLSearchParams(location.search).has('netdebug')) {
     debug = document.createElement('pre');
@@ -249,18 +256,22 @@ export function createHUD(context) {
   return {
     update(dt) {
       const { state, sheepInPen, timeLeft, totalSheep } = flow.getState();
-      const hidden = state !== 'playing' || !!context.settings?.panel.open;
+      const celebrating = !!context.celebrating;
+      const hidden = (state !== 'playing' && !celebrating) || !!context.settings?.panel.open;
       if (root.hidden !== hidden) root.hidden = hidden;
-      updateLesson?.(hidden);
+      updateLesson?.(hidden || celebrating);
+      updateEffects?.(dt, hidden);
       if (hidden) {
         clearBarkCue();
         if (!bark.hidden) bark.hidden = true;
         return;
       }
       barkTime = Math.max(0, barkTime - dt);
-      updateNavigation?.();
-      updateCoopHUD?.();
-      updatePartyHUD?.(sheepInPen, totalSheep);
+      if (!celebrating) {
+        updateNavigation?.();
+        updateCoopHUD?.();
+        updatePartyHUD?.(sheepInPen, totalSheep);
+      }
       if (debug) {
         debugElapsed += dt;
         if (debugElapsed >= .5) {
@@ -280,9 +291,15 @@ export function createHUD(context) {
       if (sheepInPen !== shownCount) {
         const added = sheepInPen - shownCount;
         if (added > 0) {
-          const feedback = `+${added}`;
+          streak = gainLeft - dt > 1 - ENTRY_WINDOW ? streak + added : added;
+          const feedback = `+${streak}`;
           if (gain.textContent !== feedback) gain.textContent = feedback;
           gainLeft = 1;
+          if (!reduced?.matches) {
+            pop?.cancel();
+            pop = plaque.animate?.([{ transform: 'scale(1)' }, { transform: 'scale(1.095)', offset: .35 },
+              { transform: 'scale(1)' }], { duration: 300, easing: 'ease-out' });
+          }
         }
         shownCount = sheepInPen;
         count.textContent = sheepInPen;
@@ -310,6 +327,7 @@ export function createHUD(context) {
         }
         shownSeconds = seconds;
       }
+      if (celebrating) return;
 
       const charge = dog.barkCharge ?? 0;
       const held = charge * BARK_CHARGE_TIME;

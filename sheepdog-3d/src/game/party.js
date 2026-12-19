@@ -14,7 +14,7 @@ const awards = [
   ['救场英雄', p => Number(p.rescue)], ['意外导航员', p => p.wrong], ['最勤奋的狗', p => p.distance]
 ];
 
-export function createPartyRound(context, level) {
+export function createPartyRound(context, level, trackStrays = true) {
   const { events } = context;
   const stats = new Map();
   const pressures = new Map();
@@ -83,7 +83,7 @@ export function createPartyRound(context, level) {
         if (dog.sprinting && dog.speed > 0.1) result.sprint += dt;
       }
       const flock = context.sheep.list;
-      if (flock.length < 2) return;
+      if (flock.length < 2 || !trackStrays) return;
       for (const sheep of flock) {
         if (sheep.state === 'penned' || strays.has(sheep.id)) continue;
         const together = flock.some(other => other !== sheep &&
@@ -104,15 +104,17 @@ export function createPartyRound(context, level) {
       if (players.reduce((sum, dog) => sum + dog.startles, 0) < 3) team.push('温柔牧羊');
       const awarded = new Set();
       const winners = [];
-      const displayName = id => context.network?.name(id) ?? `${id + 1}P`;
+      const names = players.map(p => context.network?.name(p.id) ?? `${p.id + 1}P`);
+      const duplicate = new Set(names).size !== names.length;
+      const labels = new Map(players.map(({ id }, i) => [id, duplicate ? `${id + 1}P · ${names[i]}` : names[i]]));
       for (const [title, score] of awards) {
         const candidate = [...players].sort((a, b) => score(b) - score(a) || a.id - b.id)[0];
         if (!candidate || awarded.has(candidate.id) || !(score(candidate) > 0 || title === '最勤奋的狗')) continue;
-        winners.push({ title, name: displayName(candidate.id) });
+        winners.push({ title, name: labels.get(candidate.id) });
         awarded.add(candidate.id);
       }
       return { team, awards: winners, players: players.map(({ id, position, ...player }) =>
-        ({ ...player, name: displayName(id) })) };
+        ({ ...player, name: labels.get(id) })) };
     }
   };
 }

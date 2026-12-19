@@ -36,6 +36,13 @@ export function createSheepManager(context, spawnList, spawnRandom = [], level) 
   const parkingSlots = new Map();
   const teamMarkers = new Map();
 
+  function biteGrass(sheep, grazing) {
+    sheep.model.userData.mouth.getWorldPosition(mouthPosition);
+    if (grazing.bite(mouthPosition.x, mouthPosition.z)) {
+      context.events.emit('pasture:bite', { id: sheep.id, pos: mouthPosition.clone() });
+    }
+  }
+
   function spawn(entry) {
     const { pos, team } = entry;
     const personality = normalizeSheepPersonality(entry.personality);
@@ -214,10 +221,7 @@ export function createSheepManager(context, spawnList, spawnRandom = [], level) 
       for (const sheep of list) {
         const ridden = dogs.some(dog => dog.ridingSheep === sheep);
         const bite = updateSheepAnimation(sheep, context.terrain, dt, null, null, true, ridden);
-        if (bite && grazing && context.flow.state === 'playing') {
-          sheep.model.userData.mouth.getWorldPosition(mouthPosition);
-          grazing.bite(mouthPosition.x, mouthPosition.z);
-        }
+        if (bite && grazing && context.flow.state === 'playing') biteGrass(sheep, grazing);
       }
       grazing?.flush();
     },
@@ -288,10 +292,7 @@ export function createSheepManager(context, spawnList, spawnRandom = [], level) 
             : null;
           const ridden = dogs.some(dog => dog.ridingSheep === sheep);
           const bite = updateSheepAnimation(sheep, terrain, stepTime, barriers, limitTurn, false, ridden);
-          if (bite && grazing && playing) {
-            sheep.model.userData.mouth.getWorldPosition(mouthPosition);
-            grazing.bite(mouthPosition.x, mouthPosition.z);
-          }
+          if (bite && grazing && playing) biteGrass(sheep, grazing);
         }
       }
       grazing?.flush();

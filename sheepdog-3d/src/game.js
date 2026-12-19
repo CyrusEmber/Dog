@@ -9,6 +9,12 @@ import { getFieldBounds } from './world/field.js';
 import { sheepSpawnRadius } from './world/sheep-size.js';
 import { createDog } from './entities/dog.js';
 import { createBarkAudio } from './entities/bark-audio.js';
+import { createPastureAudio } from './entities/pasture-audio.js';
+import bleat from './assets/pasture/sheep-bleat.mp3?inline';
+import alarm from './assets/pasture/sheep-alarmed.mp3?inline';
+import graze1 from './assets/pasture/sheep-graze-1.mp3?inline';
+import graze2 from './assets/pasture/sheep-graze-2.mp3?inline';
+import graze3 from './assets/pasture/sheep-graze-3.mp3?inline';
 import barkUrl from './assets/bark.mp3?inline';
 import inhaleUrl from './assets/inhale.mp3?inline';
 import { clearObstacleSpawns } from './entities/animal-contact.js';
@@ -18,6 +24,7 @@ import { initSheepBarkListener } from './entities/sheep-ai.js';
 import { createPens } from './world/pen.js';
 import { keepSpawnInsideStoneWall } from './world/enclosure-layout.js';
 import { createGameFlow } from './game/flow.js';
+import { createPastureFeedback } from './game/pasture-feedback.js';
 import { createMirrorFlow } from './net/session.js';
 import { createPartyRound } from './game/party.js';
 import { CAMPAIGN, LESSONS, nextCampaignLevel } from './game/campaign.js';
@@ -38,12 +45,14 @@ import { createProps } from './world/props.js';
 import { getBackdropPreset } from './world/backdrop-presets.js';
 import { createBackdrop } from './world/backdrop.js';
 import { createPerfMonitor } from './app/performance.js';
-import { loadLevel, loadPreviewLevel, pastureTrials } from './game/level-loader.js';
+import { getLevelTitle, loadLevel, loadPreviewLevel, pastureTrials } from './game/level-loader.js';
 import { runTestsAndLog } from './test/deterministic.js';
 import { createSettings, readSettings } from './ui/settings.js';
 import { createTimeSystem } from './world/time-of-day.js';
 import './ui/hud.css';
 import './ui/tutorial.css';
+import './ui/game-over.css';
+import './ui/pasture-effects.css';
 
 export async function bootGame(options = {}) {
 // --- FALLBACKS: noop stubs so single-system failures don't cascade ---
@@ -92,12 +101,16 @@ const fieldBounds = getFieldBounds(levelData);
 const context = { THREE, scene, camera, params, rng, events, time, fieldBounds, network, quality: chooseQuality(params.q) };
 context.backdropPreset = getBackdropPreset(levelData.backdrop);
 context.objective = levelData.objective;
+context.levelTitle = levelData.title || (!network && !preview && !options.level ? getLevelTitle(params.level) : '');
 context.nextLevel = network || preview ? undefined : nextCampaignLevel(params.level);
 if (isLesson || (!network && !preview && !options.level && !localCoop &&
     urlParams.get('campaign') === '1' && Object.hasOwn(CAMPAIGN, params.level))) {
   context.campaignStage = params.level;
 }
-if (localCoop || network || levelData.party) context.party = createPartyRound(context, levelData);
+// Solo custom maps collect the same statistics without opting into party AI.
+const partyMode = !!(localCoop || network || levelData.party);
+context.roundStats = createPartyRound(context, levelData, partyMode);
+if (partyMode) context.party = context.roundStats;
 window.__G = context;
 
 // --- initializeSystem: try factory, fall back to stub on failure ---
@@ -214,9 +227,13 @@ return (async () => {
   await initializeSystem('dogCamera',   () => createDogCamera(context));
   await initializeSystem('perfMonitor', () => createPerfMonitor(context));
 
+  await initializeSystem('pastureFeedback', () => createPastureFeedback(context));
   try { createGameOverUI(context); } catch (err) { console.error('[boot] gameOverUI:', err); }
   await initializeSystem('hud',         () => createHUD(context));
   await initializeSystem('barkAudio',   () => createBarkAudio(context, barkUrl, inhaleUrl));
+  if (context.barkAudio) {
+    await initializeSystem('pastureAudio', () => createPastureAudio(context, { bleat, alarm, bites: [graze1, graze2, graze3] }));
+  }
   await initializeSystem('visualizers', () => createDebugVisualizers(context));
   network?.attach(context);
 
@@ -241,6 +258,7 @@ return (async () => {
       params[name] = value;
     },
     onVisibilityChange(open) {
+      if (open) context.pastureAudio?.stop();
       context.input.setEnabled(!open && (network ? network.playing : context.flow.state === 'playing'));
     }
   }));
@@ -299,20 +317,18 @@ function startGameLoop() {
 
     const playing = context.flow.state === 'playing';
     const advanced = stepSimulation(dt);
-    if (network) {
-      if (!['victory', 'defeat'].includes(network.phase)) updateSystem('dogCamera', dt);
-      if (playing) updateSystem('grass', dt);
-    } else if (advanced && playing) {
-      updateSystem('dogCamera', dt);
-      updateSystem('grass', dt);
-    }
+    const following = network ? !['victory', 'defeat'].includes(network.phase) : advanced && playing;
+    if (context.celebrating || following) updateSystem('dogCamera', dt);
+    if (playing && (network || advanced)) updateSystem('grass', dt);
     updateSystem('weather', dt);
-    if (context.party && context.flow.state === 'victory') {
-      for (const dog of context.dogs) dog.celebrate(dt);
+    if (context.flow.state === 'victory') {
+      for (const dog of context.dogs) dog.celebrate?.(dt);
     }
     updateSystem('partyTerrain', dt);
     updateSystem('perfMonitor', dt);
     updateSystem('visualizers', dt);
+    updateSystem('pastureFeedback', dt);
+    updateSystem('pastureAudio', dt);
     updateSystem('hud', dt);
 
     try {

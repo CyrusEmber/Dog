@@ -44,7 +44,7 @@ export function senseDogs(sheep, context) {
     }
     if (range >= radius) continue;
     const weight = (1 - range / radius) ** 2;
-    context.party?.pressure(sheep.id, candidate.id);
+    (context.roundStats ?? context.party)?.pressure(sheep.id, candidate.id);
     pressure = Math.max(pressure, weight);
     if (planar > 0) {
       away.x += dx / planar * weight;

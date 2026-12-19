@@ -31,7 +31,7 @@ export function createGameFlow(context, timeLimit = 180) {
       if (timeLeft <= 0) {
         timeLeft  = 0;
         gameState = 'defeat';
-        events.emit('game:end', { result: 'defeat', reason: 'timeout' });
+        events.emit('game:end', { result: 'defeat', reason: 'timeout', time: timeLimit });
       }
     },
 

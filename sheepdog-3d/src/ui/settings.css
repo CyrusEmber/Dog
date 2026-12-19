@@ -60,6 +60,9 @@
 .game-settings input {
   accent-color: #f0ba59;
 }
+.game-settings .sound-credits { margin-top: 1em; color: #d8e0c3; font-size: .8rem; line-height: 1.5; }
+.sound-credits summary { cursor: pointer; }
+.sound-credits a { color: #ffda84; }
 
 .game-settings select {
   padding: .25rem .45rem;

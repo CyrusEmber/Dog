@@ -45,7 +45,7 @@ test('the first ending is final and freezes the clock and count', () => {
     const events = createEventBus();
     const flow = createGameFlow({ events, sheep: { list: [{}] } });
     const endings = [];
-    events.on('game:end', ending => endings.push(ending.result));
+    events.on('game:end', ending => endings.push([ending.result, ending.time]));
 
     if (result === 'victory') events.emit('sheep:penned', {});
     else flow.update(180);
@@ -53,7 +53,7 @@ test('the first ending is final and freezes the clock and count', () => {
 
     flow.update(1);
     events.emit('sheep:penned', {});
-    assert.deepEqual(endings, [result]);
+    assert.deepEqual(endings, [[result, result === 'victory' ? 0 : 180]]);
     assert.deepEqual(flow.getState(), state);
   }
 });

@@ -560,7 +560,7 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
     if (response) {
       desired.copy(response.heading).multiplyScalar(speed);
     } else if (reactingToBark) {
-      if (behavior.bark) context.party?.pressure(sheep.id, behavior.bark.dogId);
+      if (behavior.bark) (context.roundStats ?? context.party)?.pressure(sheep.id, behavior.bark.dogId);
       steerFromBark(sheep, sense, speed);
     } else if (gatePressure && distToDog > yieldDistance) {
       const [x, z] = pen.forward;

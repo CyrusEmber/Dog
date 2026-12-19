@@ -17,6 +17,7 @@ export function readSettings(params, search = location.search) {
   const query = new URLSearchParams(search);
   const saved = savedSettings();
   const pick = (name) => query.has(name) ? params[name] : saved[name] ?? params[name];
+  const volume = (value, initial) => Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : initial;
   let fov = Number(pick('fov'));
   if (!Number.isFinite(fov) || fov <= 0 || fov >= 180) fov = 75;
   else if (!query.has('fov')) fov = Math.max(50, Math.min(90, fov));
@@ -24,6 +25,8 @@ export function readSettings(params, search = location.search) {
   const time = query.has('time') ? query.get('time') : saved.time;
   return {
     barkSound: saved.barkSound !== false,
+    animalVolume: volume(saved.animalVolume, 85),
+    cueVolume: volume(saved.cueVolume, 75),
     post: pick('post') === '0' ? '0' : '1',
     fov,
     weather: WEATHER.includes(weather) ? weather : 'clear',
@@ -55,6 +58,14 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
     ${trial ? '<nav class="trial-links" aria-label="切换草场，重新开局"></nav>' : ''}
     <label><input type="checkbox" id="set-grain"> 后期特效</label>
     <label><input type="checkbox" id="set-bark-sound"> 吠叫音效</label>
+    <label><span>羊群声音</span>
+      <input type="range" id="animalVolume" min="0" max="100">
+      <output for="animalVolume"></output>
+    </label>
+    <label><span>归圈提示</span>
+      <input type="range" id="cueVolume" min="0" max="100">
+      <output for="cueVolume"></output>
+    </label>
     <label>
       <span>视野</span>
       <input type="range" id="set-fov" min="50" max="90" step="any">
@@ -106,6 +117,11 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
         </label>
       </fieldset>
     ` : ''}
+    <details class="sound-credits">
+      <summary>录音来源</summary>
+      <p>采食声取自 klankbeeld 的 <a href="https://freesound.org/people/klankbeeld/sounds/625479/" target="_blank" rel="noopener noreferrer">sheep eating close MONO 004.mp3</a>，按 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> 授权。</p>
+      <p>羊叫声取自 Sheyvan 的 <a href="https://freesound.org/people/Sheyvan/sounds/471162/" target="_blank" rel="noopener noreferrer">Sheep Bleating</a>（CC0）。录音均经剪辑、滤波与音量调整。</p>
+    </details>
     <form method="dialog"><button id="btn-settings-close" autofocus>关闭</button></form>
   `;
 
@@ -135,6 +151,19 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
 
   post.onchange = () => change('post', post.checked ? '1' : '0');
   barkSound.onchange = () => change('barkSound', barkSound.checked);
+  const volumes = ['animalVolume', 'cueVolume'].map(name => {
+    const input = panel.querySelector('#' + name);
+    const output = input.nextElementSibling;
+    input.oninput = () => {
+      output.value = input.value + '%';
+      onChange?.(name, input.valueAsNumber);
+    };
+    input.onchange = () => saveSetting(name, input.valueAsNumber);
+    return settings => {
+      input.value = settings[name];
+      output.value = input.value + '%';
+    };
+  });
   weather.onchange = () => change('weather', weather.value);
   time.onchange = () => change('time', time.value);
   fov.oninput = () => {
@@ -202,6 +231,7 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
       const settings = getSettings();
       post.checked = settings.post !== '0';
       barkSound.checked = settings.barkSound !== false;
+      for (const refresh of volumes) refresh(settings);
       fov.min = Math.min(50, settings.fov);
       fov.max = Math.max(90, settings.fov);
       fov.value = settings.fov;

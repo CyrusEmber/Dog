@@ -133,6 +133,12 @@ test('HUD follows live flow and the player bark, freezes while hidden, and only 
   assert.equal(gain.textContent, '+2');
   assert.equal(gain.hidden, false);
   events.emit('sheep:penned', {});
+  context.celebrating = true;
+  hud.update(0.05);
+  assert.equal(root.hidden, false);
+  assert.equal(count.textContent, '5');
+  assert.equal(gain.textContent, '+3');
+  context.celebrating = false;
   hud.update(0.05);
   assert.equal(root.hidden, true);
   context.flow.reset();

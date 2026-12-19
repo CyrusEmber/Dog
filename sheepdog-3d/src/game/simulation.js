@@ -27,7 +27,7 @@ export function createSimulationStep(game, update = (_name, dt, system, intent) 
     afterDogs?.();
 
     if (!network || (network.host && ['playing', 'victory', 'defeat'].includes(network.phase))) {
-      if (playing) update('party', dt, game.party);
+      if (playing) update('party', dt, game.roundStats ?? game.party);
       if (playing && game.tutorial) update('tutorial', dt, game.tutorial);
       update('sheep', dt, game.sheep);
       if (playing) update('flow', dt, game.flow);
