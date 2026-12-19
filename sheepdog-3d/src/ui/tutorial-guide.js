@@ -1,6 +1,7 @@
 import { Group, Mesh, RingGeometry, Vector3, DynamicDrawUsage } from 'three';
 import { createWeatherMaterial } from '../render/base-material.js';
 import { registerMaterial } from '../weather/weather.js';
+import { createTutorialMarkers } from './tutorial-markers.js';
 
 function groundRing(inner, outer, color, opacity) {
   const material = createWeatherMaterial('fabric', {
@@ -24,13 +25,16 @@ export function createTutorialGuide(context, marker) {
   const { scene, terrain, camera } = context;
   const radius = context.tutorial.stanceRadius;
   const point = new Vector3();
+  const sheepTop = new Vector3();
   const ring = new Group();
   ring.name = 'Tutorial guide';
   ring.add(groundRing(0, radius - .11, 0xffae22, .32), groundRing(radius - .11, radius, 0xffcd42, .94));
   ring.visible = false;
   scene.add(ring);
+  const updateMarkers = createTutorialMarkers(context);
 
   return function update(hidden) {
+    updateMarkers(hidden);
     const target = context.tutorial.target;
     const gate = target?.kind === 'gate';
     ring.visible = !hidden && !!target && !gate;
@@ -44,6 +48,14 @@ export function createTutorialGuide(context, marker) {
     camera.updateMatrixWorld();
     point.set(x, ground + (gate ? 2.45 : .42), z).project(camera);
     const offscreen = Math.abs(point.z) > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1;
+    // The gate and sheep overlap when the player drives straight ahead.
+    if (gate && !offscreen) {
+      sheepTop.copy(context.sheep.list[0].position);
+      sheepTop.y += 2.6;
+      sheepTop.project(camera);
+      const overlap = Math.min(1, Math.max(0, 2 - Math.abs(sheepTop.x - point.x) / .1));
+      if (Math.abs(sheepTop.z) <= 1) point.y += overlap * Math.max(0, Math.min(.72, sheepTop.y + .035) - point.y);
+    }
     if (marker.hidden !== offscreen) marker.hidden = offscreen;
     if (!marker.hidden) {
       marker.classList.toggle('gate', gate);

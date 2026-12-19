@@ -6,14 +6,15 @@ import { getLevel } from '../src/game/level-loader.js';
 import { createPartyRound } from '../src/game/party.js';
 import { captureWorldSpawn, resetWorld } from '../src/game/reset.js';
 import { createTutorial } from '../src/game/tutorial.js';
+import { tutorialResult } from '../src/game/tutorial-result.js';
 import { getFieldBounds } from '../src/world/field.js';
 import { createGame, DT, installDocument, removeDocument, tick } from './game-harness.js';
 
 before(installDocument);
 after(removeDocument);
 
-function startTutorial() {
-  const level = getLevel('tutorial-01');
+function startTutorial(name = 'tutorial-01') {
+  const level = getLevel(name);
   const game = createGame(level.sheep, {
     level, seed: level.seed, useTerrain: true, fieldBounds: getFieldBounds(level), dogStart: level.dogStart
   });
@@ -65,7 +66,7 @@ function winWithForwardOnly(game, dt) {
   assert.equal(game.tutorial.moved, true);
 }
 
-test('the first tutorial has one sheep and leads to the meadow campaign level', () => {
+test('the first tutorial has one sheep and leads to the next lesson', () => {
   const level = getLevel('tutorial-01');
   assert.equal(level.party, true);
   assert.equal(level.timeLimit, null);
@@ -75,7 +76,187 @@ test('the first tutorial has one sheep and leads to the meadow campaign level', 
   assert.deepEqual(level.sheep.map(sheep => sheep.pos), [[0, 5]]);
   assert.deepEqual(level.pen.pos, [0, 0, -6]);
   assert.equal(level.pen.width, 8);
-  assert.equal(nextCampaignLevel('tutorial-01'), 'party-meadow');
+  assert.equal(nextCampaignLevel('tutorial-01'), 'tutorial-02');
+});
+
+test('the new lessons have matching opening layouts and lead into the meadow', () => {
+  const path = ['tutorial-02', 'tutorial-02-mirror', 'tutorial-03', 'party-meadow'];
+  for (const [i, x] of [12, -12, 0].entries()) {
+    const name = path[i];
+    const level = getLevel(name);
+    assert.equal(level.party, true);
+    assert.equal(level.timeLimit, null);
+    assert.ok(level.tutorial);
+    assert.deepEqual(level.dogStart, [0, 20]);
+    assert.deepEqual(level.sheep.map(sheep => sheep.pos), [[0, 5]]);
+    assert.deepEqual(level.pen.pos, [x, 0, -6]);
+    assert.equal(level.pen.width, 8);
+    assert.equal(nextCampaignLevel(name), path[i + 1]);
+  }
+});
+
+test('the directional lesson introduces the correct stance and withholds it in the mirror practice', () => {
+  const introduction = startTutorial('tutorial-02').tutorial;
+  assert.equal(introduction.direction, true);
+  assert.equal(introduction.target.kind, 'approach');
+  assert.ok(introduction.target.x < 0);
+
+  const game = startTutorial('tutorial-02-mirror');
+  const { tutorial } = game;
+  const dt = .05;
+  const openingHint = tutorial.hint;
+  assert.equal(tutorial.target.kind, 'gate');
+  assert.equal(tutorial.direction, false);
+  assert.equal(tutorial.canRetry, false);
+  game.settings = { panel: { open: true } };
+  advance(game, 22, dt);
+  assert.equal(tutorial.hint, openingHint);
+  assert.equal(tutorial.target.kind, 'gate');
+  assert.equal(tutorial.direction, false);
+  assert.equal(tutorial.canRetry, false);
+  game.settings.panel.open = false;
+
+  advance(game, 4.8, dt);
+  assert.equal(tutorial.hint, openingHint);
+  advance(game, .4, dt);
+  assert.notEqual(tutorial.hint, openingHint);
+  const reminder = tutorial.hint;
+  assert.equal(tutorial.direction, false);
+  assert.equal(tutorial.target.kind, 'gate');
+  advance(game, 4.6, dt);
+  assert.equal(tutorial.hint, reminder);
+  assert.equal(tutorial.direction, false);
+  advance(game, .4, dt);
+  assert.equal(tutorial.direction, true);
+  assert.equal(tutorial.target.kind, 'gate');
+  advance(game, 4.6, dt);
+  assert.equal(tutorial.target.kind, 'gate');
+  advance(game, .4, dt);
+  assert.ok(['approach', 'behind'].includes(tutorial.target.kind));
+  assert.ok(tutorial.target.x > 0);
+  advance(game, 4.6, dt);
+  assert.equal(tutorial.canRetry, false);
+  advance(game, .4, dt);
+  assert.equal(tutorial.canRetry, true);
+  assert.equal(tutorial.assisted, true);
+  game.input.move.x = game.input.move.y = Math.SQRT1_2;
+  advance(game, .6, dt);
+  assert.equal(tutorial.target.kind, 'approach', 'the suggested stance stays visible while approaching it');
+  game.input.move.x = game.input.move.y = 0;
+
+  resetWorld(game);
+  assert.equal(tutorial.hint, openingHint);
+  assert.equal(tutorial.direction, false);
+  assert.equal(tutorial.target.kind, 'gate');
+  assert.equal(tutorial.canRetry, false);
+  assert.equal(tutorial.turned, false);
+  assert.equal(tutorial.assisted, false);
+});
+
+test('a successful turn after a hint still earns steering but not independent placement', () => {
+  const game = startTutorial('tutorial-02-mirror');
+  advance(game, 11);
+  assert.equal(game.tutorial.assisted, true);
+  game.input.move.x = game.input.move.y = Math.SQRT1_2;
+  advance(game, 2.1);
+  game.input.move.x = -Math.SQRT1_2;
+  advance(game, 6);
+  assert.equal(game.flow.state, 'victory');
+  assert.deepEqual(tutorialResult(game.tutorial).skills, ['向左驱赶']);
+});
+
+for (const [name, dir] of [['tutorial-02', 1], ['tutorial-02-mirror', -1]]) {
+  test(`${name} needs a lateral drive toward the actual gate, and can be won silently`, () => {
+    const game = startTutorial(name);
+    const { tutorial, input } = game;
+    const sheep = game.sheep.list[0];
+    input.move.y = 1;
+    advance(game, 10);
+    assert.equal(game.flow.state, 'playing');
+    assert.equal(tutorial.turned, false);
+
+    input.move.y = 0;
+    resetWorld(game);
+    const start = sheep.position.clone();
+    input.move.x = -dir * Math.SQRT1_2;
+    input.move.y = Math.SQRT1_2;
+    advance(game, 1.5);
+    assert.equal(tutorial.turned, false, 'circling alone does not establish a successful turn');
+    input.move.x = 0;
+    input.move.y = 1;
+    advance(game, .75);
+    input.move.x = dir * Math.SQRT1_2;
+    input.move.y = Math.SQRT1_2;
+    advance(game, 6);
+    assert.ok((sheep.position.x - start.x) * dir > 1, 'the sheep actually moves toward the side gate');
+    assert.equal(tutorial.turned, true);
+    assert.equal(game.flow.state, 'victory');
+    assert.equal(game.flow.sheepInPen, 1);
+    assert.equal(tutorial.barked, false);
+    assert.deepEqual(tutorialResult(tutorial).skills, dir === 1 ? ['向右驱赶'] : ['向左驱赶', '独立判断站位']);
+
+    input.move.x = input.move.y = 0;
+    resetWorld(game);
+    assert.equal(tutorial.turned, false);
+  });
+}
+
+test('the bark lesson distinguishes an unheard tap, a long-range bark and a gentle follow-through', () => {
+  const game = startTutorial('tutorial-03');
+  const { tutorial, input } = game;
+  const sheep = game.sheep.list[0];
+  const heard = [];
+  game.events.on('sheep:heard-bark', ({ id }) => heard.push(id));
+  input.down = action => action === 'bark';
+  tick(game);
+  input.down = () => false;
+  tick(game);
+  assert.equal(tutorial.range, 4);
+  assert.equal(tutorial.rangeHit, false);
+  assert.deepEqual(heard, []);
+  assert.equal(tutorial.farBark, false);
+  assert.equal(tutorial.gentle, false);
+
+  const start = sheep.position.clone();
+  input.down = action => action === 'bark';
+  advance(game, 1.3);
+  input.down = () => false;
+  assert.equal(tutorial.range, 17);
+  assert.equal(tutorial.rangeHit, true);
+  assert.deepEqual(heard, [sheep.id]);
+  advance(game, 1.5);
+  assert.ok(start.z - sheep.position.z > .1, 'the long-range bark actually drives the sheep forward');
+  assert.equal(tutorial.farBark, true);
+  assert.equal(tutorial.gentle, false);
+
+  input.move.y = 1;
+  advance(game, 10);
+  assert.equal(game.flow.state, 'victory');
+  assert.equal(tutorial.gentle, true);
+  assert.deepEqual(tutorialResult(tutorial).skills, ['远距离吠叫', '温和跟进']);
+  assert.equal(game.flow.sheepInPen, 1);
+  assert.deepEqual(heard, [sheep.id]);
+
+  input.move.y = 0;
+  resetWorld(game);
+  assert.equal(tutorial.farBark, false);
+  assert.equal(tutorial.gentle, false);
+  input.move.y = 1;
+  advance(game, 10);
+  assert.equal(game.flow.state, 'victory');
+  assert.equal(tutorial.farBark, false);
+  assert.deepEqual(tutorialResult(tutorial).skills, ['温和跟进']);
+});
+
+test('the dog must actually follow a yielding sheep to earn gentle driving', () => {
+  const game = startTutorial('tutorial-03');
+  const sheep = game.sheep.list[0];
+  const start = sheep.position.z;
+  game.dog.position.z = start + 5;
+  advance(game, 2);
+  assert.ok(start - sheep.position.z > 1.2);
+  assert.equal(game.tutorial.gentle, false);
+  assert.deepEqual(tutorialResult(game.tutorial).skills, []);
 });
 
 for (const dt of [DT, 1 / 30, .05]) {

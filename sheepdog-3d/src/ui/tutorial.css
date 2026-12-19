@@ -43,6 +43,20 @@
 }
 #lesson-hint svg { width: 2.72em; flex: none; color: var(--ink); }
 #lesson-hint > div { flex: 1; }
+#lesson-hint button {
+  position: absolute;
+  bottom: calc(100% + .55em);
+  right: 0;
+  padding: .45em .92em;
+  border-radius: 2em;
+  font: inherit;
+  font-size: .82em;
+  color: #224537;
+  background: #ffda77;
+  border: 2px solid #224537;
+  cursor: pointer;
+  pointer-events: auto;
+}
 .lesson-heading {
   display: flex;
   align-items: center;
@@ -61,7 +75,7 @@
   background: var(--gold);
   box-shadow: 1.4em 0 #ffffff3b, 2.8em 0 #ffffff3b;
 }
-#lesson-hint[data-step="bark"] i { box-shadow: 1.4em 0 var(--gold), 2.8em 0 #ffffff3b; }
+#lesson-hint:is([data-step="bark"], [data-step="steer"]) i { box-shadow: 1.4em 0 var(--gold), 2.8em 0 #ffffff3b; }
 #lesson-hint[data-step="herd"] i { box-shadow: 1.4em 0 var(--gold), 2.8em 0 var(--gold); }
 @media (max-width: 780px) {
   #lesson-hint { bottom: calc(var(--hud-bottom) + 5.1em); }
@@ -94,8 +108,8 @@
   text-shadow: 0 2px #ab6516;
 }
 #game-over.lesson-result h1 { margin: .36em 0 .18em; font-size: 1.8rem; }
-#game-over.lesson-result p { font-weight: 700; margin-bottom: .9em; }
-#game-over.lesson-result ul {
+#game-over.lesson-result p { font-size: 1.06rem; font-weight: 700; line-height: 1.55; margin-bottom: .9em; }
+#game-over.lesson-result ul:not([hidden]) {
   display: flex;
   justify-content: center;
   gap: .8em;
@@ -118,7 +132,7 @@
   font-weight: 700;
   margin: 4px;
 }
-#game-over.lesson-result #btn-next { background: #ffce57; }
+#game-over.lesson-result #btn-next { padding-inline: 1.1em; background: #ffce57; }
 #game-over.lesson-result button:is(:focus-visible, :hover) { outline: 3px solid #468569; outline-offset: 3px; }
 #game-over.lesson-result #btn-return-levels {
   display: block;

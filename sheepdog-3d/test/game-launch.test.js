@@ -9,10 +9,11 @@ const ROOT = 'http://localhost:5173/';
 test('the title, mode and level picker routes keep the simulation asleep', () => {
   assert.equal(shouldStartGame(new URLSearchParams(), false), false);
   for (const screen of ['title', 'mode', 'levels']) {
-    const url = menuUrl(ROOT + '?level=default&debug=1&preview=1&weather=rain', screen);
+    const url = menuUrl(ROOT + '?level=default&debug=1&preview=1&weather=rain&campaign=1', screen);
     assert.equal(getMenuScreen(url.searchParams), screen);
     assert.equal(shouldStartGame(url.searchParams, false), false);
     assert.equal(url.searchParams.has('level'), false);
+    assert.equal(url.searchParams.has('campaign'), false);
     assert.equal(url.searchParams.has('preview'), false);
     assert.equal(url.searchParams.get('weather'), 'rain');
   }

@@ -1,5 +1,6 @@
 import { barkProfile } from '../entities/bark.js';
 import { keepSpawnInsideStoneWall } from '../world/enclosure-layout.js';
+import { createPractice } from './tutorial-practice.js';
 
 const SETTLE_TIME = .4;
 const OBSERVE_TIME = 1.5;
@@ -8,16 +9,18 @@ const REMIND_AFTER = 5;
 
 // Only the pen crossing wins. The player can drive the sheep past the
 // practice spot, or even bark successfully before reaching it.
-export function createTutorial(context, { approachDistance, stanceRadius, followDistance, grazingRadius }) {
-  const { dog, events, pen, input, fieldBounds } = context;
+export function createTutorial(context, config) {
+  const { kind = 'intro', approachDistance, stanceRadius, grazingRadius } = config;
+  const { events, pen, fieldBounds } = context;
   const sheep = context.sheep.list[0];
-  const start = dog.position.clone();
   const gate = pen.position;
   const gateTarget = { kind: 'gate', x: gate.x, z: gate.z };
   const patch = { x: sheep.position.x, z: sheep.position.z, radius: grazingRadius };
-  const lesson = { update, grazingPatch: patch, stanceRadius };
+  const lesson = { kind, update, grazingPatch: patch, stanceRadius };
   const firstSpot = stance(patch, approachDistance, 'approach');
-  let feedback, feedbackLeft, idle, settled, wrongSide, correcting, catchingUp, hintAge;
+  const layout = { firstSpot, gateTarget, stance };
+  const exercise = kind === 'intro' ? createIntro(context, config, lesson, layout)
+    : createPractice(context, config, lesson, layout);
 
   function stance(p, gap, kind) {
     const dx = p.x - gate.x, dz = p.z - gate.z;
@@ -31,10 +34,36 @@ export function createTutorial(context, { approachDistance, stanceRadius, follow
   function reset() {
     patch.x = sheep.position.x;
     patch.z = sheep.position.z;
+    exercise.reset();
+    update(0);
+  }
+
+  function update(dt) {
+    const driven = sheep.state === 'yield' || sheep.state === 'flee' || sheep.state === 'recover';
+    if (driven) {
+      // After a drive the sheep grazes where it stopped, never back at spawn.
+      patch.x = sheep.position.x;
+      patch.z = sheep.position.z;
+    }
+    exercise.update(dt, driven);
+  }
+
+  events.on('game:reset', reset);
+  reset();
+  return lesson;
+}
+
+function createIntro(context, { stanceRadius, followDistance }, lesson, { firstSpot, gateTarget, stance }) {
+  const { dog, events, pen, input } = context;
+  const sheep = context.sheep.list[0];
+  const start = dog.position.clone();
+  const gate = pen.position;
+  let feedback, feedbackLeft, idle, settled, wrongSide, correcting, catchingUp, hintAge;
+
+  function reset() {
     lesson.step = 'approach';
     lesson.moved = lesson.barked = correcting = catchingUp = false;
     feedbackLeft = idle = settled = wrongSide = hintAge = 0;
-    update(0);
   }
 
   function show(hint, key, target = null, passive = false) {
@@ -47,7 +76,6 @@ export function createTutorial(context, { approachDistance, stanceRadius, follow
     lesson.target = target;
   }
 
-  events.on('game:reset', reset);
   events.on('sheep:heard-bark', ({ id, dogId }) => {
     if (dogId !== dog.id || id !== sheep.id || lesson.barked) return;
     lesson.barked = true;
@@ -62,7 +90,7 @@ export function createTutorial(context, { approachDistance, stanceRadius, follow
     feedbackLeft = READ_TIME;
   });
 
-  function update(dt) {
+  function update(dt, driven) {
     const p = sheep.position, d = dog.position;
     const distance = d.distanceTo(p);
     const moving = !!(input.move.x || input.move.y);
@@ -70,18 +98,12 @@ export function createTutorial(context, { approachDistance, stanceRadius, follow
     if (moving && Math.hypot(d.x - start.x, d.z - start.z) > .7) lesson.moved = true;
     hintAge += dt;
     idle = moving || charging ? 0 : idle + dt;
+    lesson.canRetry = idle >= 20;
 
     // The first ring stays on the ground while the sheep grazes. Walking
     // through it must not flash the bark prompt or interrupt a silent drive.
     const inSpot = firstSpot && Math.hypot(d.x - firstSpot.x, d.z - firstSpot.z) <= stanceRadius;
     settled = inSpot && !moving && dog.speed < .5 && dog.onGround ? settled + dt : 0;
-    const driven = sheep.state === 'yield' || sheep.state === 'flee' || sheep.state === 'recover';
-    if (driven) {
-      // Once pressure ends, graze around the new stopping point. Never
-      // steer the sheep back to its spawn or let idle walks accumulate.
-      patch.x = p.x;
-      patch.z = p.z;
-    }
     const previous = lesson.step;
     if (previous !== 'herd') {
       if (lesson.barked || (lesson.moved && (driven || pen.inGateTraffic(p)))) lesson.step = 'herd';
@@ -147,6 +169,5 @@ export function createTutorial(context, { approachDistance, stanceRadius, follow
     show('跟在小羊身后，把它赶进金色标记的圈门。', 'move', gateTarget);
   }
 
-  reset();
-  return lesson;
+  return { reset, update };
 }

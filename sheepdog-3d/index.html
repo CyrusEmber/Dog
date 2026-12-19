@@ -40,7 +40,7 @@
           <span class="menu-mode-copy"><b>联机合作</b><small>加入房主的牧场</small></span>
           <svg class="menu-mode-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
         </button>
-        <button type="button" id="menu-campaign" class="menu-mode menu-primary">
+        <button type="button" id="menu-campaign" class="menu-mode menu-primary" aria-haspopup="dialog">
           <span class="menu-mode-icon">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="2.1"/><path d="M8.2 18H15a3 3 0 0 0 0-6h-5a3 3 0 0 1 0-6h2M15 10V3l6 2.5L15 8"/></svg>
           </span>
@@ -74,6 +74,23 @@
       </header>
       <div id="menu-level-grid" class="menu-level-grid"></div>
     </aside>
+
+    <dialog id="menu-campaign-dialog" class="menu-campaign-dialog" aria-labelledby="menu-campaign-title">
+      <header class="menu-campaign-header">
+        <h2 id="menu-campaign-title">闯关模式</h2>
+        <form method="dialog">
+          <button type="submit" class="menu-levels-close" aria-label="关闭闯关菜单">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg>
+          </button>
+        </form>
+      </header>
+      <button type="button" id="menu-campaign-continue" class="menu-campaign-choice menu-primary" autofocus>
+        <b>继续闯关</b><small></small>
+      </button>
+      <p id="menu-campaign-complete" hidden>全部关卡已通关！</p>
+      <h3>已解锁关卡</h3>
+      <div id="menu-campaign-replay" class="menu-campaign-replay"></div>
+    </dialog>
 
     <button type="button" id="menu-settings" class="menu-gear" aria-label="设置" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.7 3.1-.5 2-1.4.8-2-.5-2 3.4 1.5 1.5v1.9l-1.5 1.5 2 3.5 2-.5 1.4.8.5 2.1h4.2l.6-2.1 1.4-.8 2 .5 2-3.5-1.5-1.5v-1.9l1.5-1.5-2-3.4-2 .5-1.4-.8-.6-2z"/><circle cx="11.8" cy="11.25" r="2.9"/></svg>

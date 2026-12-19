@@ -20,10 +20,21 @@ export function createTutorialHUD(root, context) {
     <div>
       <div class="lesson-heading"><b></b><span></span><i aria-hidden="true"></i></div>
       <div role="status" aria-live="polite"></div>
-    </div>`;
+    </div>
+    <button type="button" hidden>R　重练这一段</button>`;
   card.querySelector('b').textContent = tutorial.title;
   const label = card.querySelector('span');
   const line = card.querySelector('[role="status"]');
+  const retry = card.querySelector('button');
+  function restart() {
+    if (!tutorial.canRetry || context.flow.state !== 'playing' || context.settings?.panel.open) return;
+    context.input.setEnabled(false);
+    context.resetWorld();
+  }
+  retry.onclick = restart;
+  window.addEventListener('keydown', event => {
+    if (event.code === 'KeyR' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) restart();
+  });
   const marker = document.createElement('div');
   marker.id = 'lesson-marker';
   marker.setAttribute('aria-hidden', 'true');
@@ -39,10 +50,10 @@ export function createTutorialHUD(root, context) {
   return hidden => {
     updateGuide(hidden);
     if (hidden) return;
-    if (card.dataset.step !== tutorial.step) {
-      card.dataset.step = tutorial.step;
-      label.textContent = STEP_LABELS[tutorial.step];
-    }
+    if (card.dataset.step !== tutorial.step) card.dataset.step = tutorial.step;
+    const text = tutorial.label ?? STEP_LABELS[tutorial.step];
+    if (label.textContent !== text) label.textContent = text;
+    if (retry.hidden !== !tutorial.canRetry) retry.hidden = !tutorial.canRetry;
     if (root.dataset.cue !== tutorial.key) root.dataset.cue = tutorial.key;
     if (line.textContent !== tutorial.hint) line.textContent = tutorial.hint;
   };

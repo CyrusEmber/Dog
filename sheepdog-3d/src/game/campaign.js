@@ -5,18 +5,25 @@ const flock = (x, z, count, personalities, team) => Array.from({ length: count }
   ...(team ? { team } : {})
 }));
 
-// Solo lessons lead into the existing five challenges. They use the same
-// pressure and bark rules, without a party countdown or scoring overlay.
-export const LESSONS = {
-  'tutorial-01': {
-    title: '初识牧场', seed: 123, party: true, timeLimit: null,
-    tutorial: { approachDistance: 10, stanceRadius: 1.5, followDistance: 5, grazingRadius: .5 },
+// All three solo lessons use the same pressure, bark and pen rules. Each
+// half of the turning exercise has its own checkpoint and retry position.
+function lesson(title, kind, gateX = 0) {
+  return {
+    title, seed: 123, party: true, timeLimit: null,
+    tutorial: { kind, approachDistance: 10, stanceRadius: 1.5, followDistance: 5, grazingRadius: .5 },
     sheepScale: 1.75, backdrop: 'hay-farm',
     sheep: [{ pos: [0, 5], sizeClass: 'medium', personality: 'normal' }],
-    dogStart: [0, 20], pen: pen(0, -6, 8),
-    props: [[-16, -17], [-19, -15], [14, -20], [21, 4], [-25, 12]]
-      .map(pos => ({ type: 'tree', pos }))
-  }
+    dogStart: [0, 20], pen: pen(gateX, -6, 8),
+    props: (gateX ? [[-24, -17], [24, -17], [0, -21], [24, 9], [-24, 9]]
+      : [[-16, -17], [-19, -15], [14, -20], [21, 4], [-25, 12]]).map(pos => ({ type: 'tree', pos }))
+  };
+}
+
+export const LESSONS = {
+  'tutorial-01': lesson('初识牧场', 'intro'),
+  'tutorial-02': lesson('换个方向', 'turn', 12),
+  'tutorial-02-mirror': lesson('换个方向', 'mirror', -12),
+  'tutorial-03': lesson('恰到好处', 'distance')
 };
 
 export const CAMPAIGN = {

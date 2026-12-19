@@ -1,4 +1,6 @@
 import { menuUrl, levelUrl } from '../game/route.js';
+import { completeCampaignStage } from '../game/campaign-progress.js';
+import { tutorialResult } from '../game/tutorial-result.js';
 
 export function createGameOverUI(context) {
   const { tutorial } = context;
@@ -37,33 +39,34 @@ export function createGameOverUI(context) {
     overlay.classList.add('lesson-result');
     restart.autofocus = false;
     next.autofocus = true;
-    back.textContent = '返回模式';
   }
+  if (context.campaignStage) back.textContent = '返回模式';
   restart.onclick = () => context.network ? context.network.restart() : context.resetWorld();
   next.onclick = () => {
     const url = levelUrl(location.href, context.nextLevel);
     if (tutorial) url.searchParams.delete('coop');
+    if (context.campaignStage) url.searchParams.set('campaign', '1');
     location.assign(url);
   };
   back.onclick = () => {
     if (context.network) {
       context.network.close();
       location.replace('/?menu=mode');
-    } else location.replace(menuUrl(location.href, tutorial ? 'mode' : 'levels'));
+    } else location.replace(menuUrl(location.href, context.campaignStage ? 'mode' : 'levels'));
   };
 
   context.events.on('game:end', (data) => {
-    if (data.result === 'victory' && tutorial) {
-      title.textContent = '初次放牧成功！';
-      summary.textContent = `${context.flow.sheepInPen} / ${context.flow.totalSheep} 已归圈`;
+    const lessonResult = data.result === 'victory' && tutorial && tutorialResult(tutorial);
+    if (data.result === 'victory' && context.campaignStage) {
+      completeCampaignStage(context.campaignStage, lessonResult?.skills);
+    }
+    if (lessonResult) {
+      title.textContent = lessonResult.title;
+      summary.textContent = lessonResult.summary;
       restart.textContent = '再练一次';
-      const skills = [
-        tutorial.moved && '基础移动',
-        tutorial.barked && '有效吠叫',
-        '单羊入圈'
-      ];
-      awards.hidden = false;
-      awards.replaceChildren(...skills.filter(Boolean).map(skill => {
+      next.textContent = lessonResult.next;
+      awards.hidden = !lessonResult.skills.length;
+      awards.replaceChildren(...lessonResult.skills.map(skill => {
         const item = document.createElement('li');
         item.textContent = skill;
         return item;

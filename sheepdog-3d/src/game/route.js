@@ -17,6 +17,7 @@ export function menuUrl(href, screen) {
   const url = new URL(href);
   const params = url.searchParams;
   params.delete('level');
+  params.delete('campaign');
   params.delete('preview');
   if (screen === 'title' && !isDebugLaunch(params)) params.delete('menu');
   else params.set('menu', screen);

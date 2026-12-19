@@ -20,7 +20,7 @@ import { keepSpawnInsideStoneWall } from './world/enclosure-layout.js';
 import { createGameFlow } from './game/flow.js';
 import { createMirrorFlow } from './net/session.js';
 import { createPartyRound } from './game/party.js';
-import { LESSONS, nextCampaignLevel } from './game/campaign.js';
+import { CAMPAIGN, LESSONS, nextCampaignLevel } from './game/campaign.js';
 import { createTutorial } from './game/tutorial.js';
 import { createPartyTerrain } from './world/party-terrain.js';
 import { captureWorldSpawn, resetWorld } from './game/reset.js';
@@ -93,6 +93,10 @@ const context = { THREE, scene, camera, params, rng, events, time, fieldBounds, 
 context.backdropPreset = getBackdropPreset(levelData.backdrop);
 context.objective = levelData.objective;
 context.nextLevel = network || preview ? undefined : nextCampaignLevel(params.level);
+if (isLesson || (!network && !preview && !options.level && !localCoop &&
+    urlParams.get('campaign') === '1' && Object.hasOwn(CAMPAIGN, params.level))) {
+  context.campaignStage = params.level;
+}
 if (localCoop || network || levelData.party) context.party = createPartyRound(context, levelData);
 window.__G = context;
 
