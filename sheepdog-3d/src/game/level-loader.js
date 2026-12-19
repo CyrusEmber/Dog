@@ -166,6 +166,7 @@ export function parseLevel(json) {
   const bareGround = shapeList(data.bareGround ?? [], stroke =>
     stroke && Number.isFinite(stroke.radius) && stroke.radius >= 0.25 && stroke.radius <= 12 &&
     Array.isArray(stroke.points) && stroke.points.length && stroke.points.every(pos => point(pos, 2)) &&
+    (stroke.worn === undefined || typeof stroke.worn === 'boolean') &&
     (stroke.erase === undefined || typeof stroke.erase === 'boolean'), '裸土笔画');
   const level = { ...data, sheep, pen, dogStart, bareGround, obstacles: data.obstacles ?? [] };
   if (data.pens !== undefined) {

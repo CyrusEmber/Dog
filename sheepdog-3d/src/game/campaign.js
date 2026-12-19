@@ -39,7 +39,17 @@ export const LESSONS = {
 export const CAMPAIGN = {
   'party-meadow': {
     title: '绿色牧场', objective: '送 15 只羊归圈', seed: 631, party: true, ...flockSizeProfile,
-    sheep: flock(0, -1, 15, ['normal']), pen: pen(0, -10), dogStart: [0, 17], props: []
+    sheep: flock(0, -1, 15, ['normal']), pen: { ...pen(2, -10.5), rotation: 168 },
+    dogStart: [0, 17], props: [], backdrop: 'meadow-farm',
+    // Worn ground at the mouth widens into the pen. The second track
+    // skirts the west fence and leads to the closed farm gate.
+    bareGround: [
+      { points: [[1.3, -7.3], [1.9, -10.3], [2.6, -13.6]], radius: 1.45 },
+      { points: [[0.4, -5.4], [1, -7.4], [2.8, -11.8], [4.9, -15.8]], radius: 0.71 },
+      { points: [[2.3, -12.4], [0.3, -15.7], [0.5, -17.4]], radius: 0.86 },
+      { points: [[0.6, -6.7], [-1.9, -6.5], [-4.8, -7.7], [-7, -10.4], [-8.5, -14.3],
+        [-8.1, -19.3], [-8.8, -24.2], [-9, -28.29]], radius: 0.78 }
+    ].map(stroke => ({ ...stroke, worn: true }))
   },
   'party-narrow': {
     title: '狭窄入口', objective: '依次通过窄门', seed: 738, party: true, ...flockSizeProfile,

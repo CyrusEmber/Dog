@@ -4,6 +4,8 @@ import { createRandom } from '../core/random.js';
 import { createWeatherMaterial } from '../render/base-material.js';
 import { registerMaterial } from '../weather/weather.js';
 import { createBarnGeometry } from './barn.js';
+import { createCottageGeometry } from './cottage.js';
+import { createFarmyardGeometry } from './farmyard.js';
 import { SHELF_END } from './backdrop-presets.js';
 import { colorGeometry } from './enclosure-visuals.js';
 import { placeGeometry } from './prop-layout.js';
@@ -36,7 +38,7 @@ function sceneryMesh(name, geometry, surface) {
 
 // Only visual meshes leave this function. No world props, collision hulls or grazing stamps.
 export function createBackdrop({ scene, fieldBounds: bounds, backdropPreset: preset, rng: worldRng }) {
-  const { barn, groves, shelfHeight: y } = preset;
+  const { barn, cottage, groves, shelfHeight: y } = preset;
   const rng = createRandom(worldRng.seed ^ 0x638a0db1);
   const meshes = [];
   const parts = [];
@@ -58,20 +60,45 @@ export function createBackdrop({ scene, fieldBounds: bounds, backdropPreset: pre
     piece(shrub, rng.pick(greens), x, r * .25, z, r, r * .86, r);
   }
 
-  if (barn) {
-    const { edge, at, offset, yaw } = barn;
+  function building(name, geometry, { edge, at, offset, yaw }) {
     const [x, z] = anchor(bounds, edge, at, offset);
-    const building = sceneryMesh('Pasture barn', createBarnGeometry(), 'wood');
-    building.position.set(x, y, z);
-    building.rotation.y = yaw;
-    building.castShadow = building.receiveShadow = true;
-    meshes.push(building);
+    const mesh = sceneryMesh(name, geometry, 'wood');
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = yaw;
+    mesh.castShadow = mesh.receiveShadow = true;
+    meshes.push(mesh);
+    return mesh;
+  }
+
+  const cottageX = cottage && anchor(bounds, cottage.edge, cottage.at, cottage.offset)[0];
+  if (barn) {
+    const { edge, at, offset } = barn;
+    const store = building('Pasture barn', createBarnGeometry(), barn);
     // A tall pair and a smaller tree frame the roof without hiding the doors.
     tree(anchor(bounds, edge, at, offset + 1, -15), 10);
     tree(anchor(bounds, edge, at, offset - 3, -20), 6.5);
     tree(anchor(bounds, edge, at, offset + 6, 13), 7);
-    for (const shift of [-18, -15, -13, -10, 9, 11, 14]) {
+    const hedges = cottage ? [-20, -18, -16, 9, 11, 14] : [-18, -15, -13, -10, 9, 11, 14];
+    for (const shift of hedges) {
       bush(anchor(bounds, edge, at, offset - 8, shift), rng.range(1.4, 2.4));
+    }
+    if (cottage) {
+      const house = building('Farm cottage', createCottageGeometry(), cottage);
+      const yard = sceneryMesh('Farmyard', createFarmyardGeometry(store, house, preset.farmGateX, bounds.minZ), 'wood');
+      yard.castShadow = yard.receiveShadow = true;
+      meshes.push(yard);
+      // Uneven, slender poplars mark the lane between the two roofs.
+      const x = cottageX;
+      tree([x + 13, bounds.minZ - 31], 13);
+      tree([x + 9, bounds.minZ - 30], 8);
+      for (const [dx, height] of [[-12, 13], [-9, 10], [11, 11]]) {
+        const z = bounds.minZ - rng.range(33, 38);
+        piece(trunk, 0x685439, x + dx, height * .24, z, .32, height * .52, .32);
+        piece(crown, rng.pick(greens), x + dx, height * .61, z, 1.65, height * .43, 1.55);
+      }
+      for (const dx of [-7, -6, -4, 5, 7, 8]) {
+        bush([x + dx, house.position.z + 5 + dx * .25], rng.range(.95, 1.5));
+      }
     }
   }
 
@@ -86,13 +113,30 @@ export function createBackdrop({ scene, fieldBounds: bounds, backdropPreset: pre
           const along = edge === 'north' || edge === 'south' ? 0 : 1;
           const center = anchor(bounds, edge, barn.at, barn.offset);
           if (Math.abs(point[along] - center[along]) < 14) continue;
+          if (cottage && Math.abs(point[along] - cottageX) < 10) continue;
         }
-        tree(point, rng.range(4.6, 9));
+        tree(point, rng.range(4.6, cottage ? 12 : 9));
       }
       const span = rng.int(4, 8);
       for (let i = 0; i < span; i++) {
         const point = anchor(bounds, edge, at, rng.range(10.5, 12.5), (i - span / 2) * 2.2);
+        if (cottage && edge === 'north' && (Math.abs(point[0] - preset.farmGateX) < 4 ||
+            Math.abs(point[0] - cottageX) < 6)) continue;
         bush(point, rng.range(1.1, 2.1));
+      }
+    }
+  }
+  // Smaller groups continue beyond the field corners. Vary their depth
+  // and keep breaks in the treeline so the receding ridges remain visible.
+  if (cottage) {
+    for (const side of [-1, 1]) {
+      for (const end of [-1, 1]) {
+        for (let i = 0; i < 9; i++) {
+          const x = side * (bounds.maxX + i * 3.2);
+          const z = end * (bounds.maxZ + rng.range(31, 44));
+          tree([x, z], rng.range(4, 9));
+          bush([x, z - end * 4], rng.range(1.4, 2.8));
+        }
       }
     }
   }

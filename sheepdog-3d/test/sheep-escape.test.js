@@ -31,15 +31,15 @@ function startLastSheep(id, side) {
   let slot = 0;
   for (const sheep of game.sheep.list) {
     if (sheep.id === id) {
-      place(sheep, side * 4.95, -6.6);
-      sheep.model.rotation.y = Math.PI;
+      place(sheep, ...game.pen.layout.toWorld(-side * 4.95, -3.4));
+      sheep.model.rotation.y = game.pen.layout.yaw;
     } else {
       place(sheep, ...game.pen.layout.parking(slot++));
       sheep.state = 'penned';
       game.events.emit('sheep:penned', { id: sheep.id });
     }
   }
-  place(game.dog, side * 5, -3, dogHeight);
+  place(game.dog, ...game.pen.layout.toWorld(-side * 5, -7), dogHeight);
   return game;
 }
 
@@ -188,6 +188,12 @@ test('a playable meadow with rock clusters can be completed and retried on the s
   // back from the far side to collect the sheep that took the outside line.
   driveMeadow(game, [[19, 14, true], [17, 3, true], [10, 5], [5, 4], [1, -3]]);
   driveMeadow(game, [[6, 4, true], [21, 4, true], [21, -8, true], [16, -8], [10, -7], [5, -5], [0, -3]]);
+  // The angled mouth sends the left flank wide. Circle behind that group
+  // before pressing from the west and collecting the last straggler.
+  driveMeadow(game, [[-15, -5, true], [-17, 7, true], [-16, 15, true], [-12, 18], [-5, 16], [-3, 12],
+    [-3, 7], [-1, 2], [0, -3]]);
+  driveMeadow(game, [[0, 14, true], [-16, 14, true], [-15, 6, true], [-12, 5], [-9, 5], [-6, 4], [-3, 1], [0, -3]]);
+  driveMeadow(game, [[7, 3, true], [7, 15, true], [-3, 15, true], [-3, 11], [-3, 7], [-2, 3], [0, -3]]);
   assert.equal(flow.state, 'victory');
   assert.equal(flow.sheepInPen, 15);
   resetWorld(game);

@@ -9,7 +9,9 @@ import { SHELF_START, SHELF_END } from './backdrop-presets.js';
 
 function landscapeBands(preset) {
   if (!preset) return [0, 12, 36, 95, 210, 420, 800].map(distance => ({ distance, height: -1.6 }));
-  const bands = [0, SHELF_START, SHELF_END].map(distance => ({ distance, height: preset.shelfHeight }));
+  const terrace = preset.farmGateX != null
+    ? [0, SHELF_START, 11, 13, 15, 17, 19, 22, 25, 28, SHELF_END] : [0, SHELF_START, SHELF_END];
+  const bands = terrace.map(distance => ({ distance, height: preset.shelfHeight }));
   for (const ridge of preset.ridges) {
     const color = new THREE.Color(ridge.color);
     const radius = ridge.distance * 0.16;
@@ -39,11 +41,20 @@ function createSurroundingLandscape(position, segmentsX, segmentsZ, width, depth
   const bands = landscapeBands(preset);
   const centerX = position.getX(0) + width / 2;
   const centerZ = position.getZ(0) + depth / 2;
+  const soil = new THREE.Color(preset?.soilColor);
+  const gate = preset?.farmGateX;
   for (const [band, { distance, height, color: tint, relief, phase }] of bands.entries()) {
     for (const [i, vertex] of edge.entries()) {
-      const x = position.getX(vertex) + (position.getX(vertex) - centerX) * 2 * distance / width;
-      const z = position.getZ(vertex) + (position.getZ(vertex) - centerZ) * 2 * distance / depth;
+      let x = position.getX(vertex) + (position.getX(vertex) - centerX) * 2 * distance / width;
+      let z = position.getZ(vertex) + (position.getZ(vertex) - centerZ) * 2 * distance / depth;
       let y = band === 0 ? position.getY(vertex) : height;
+      // Round off the outer rings to keep the rectangular field corners
+      // from forming a straight crease all the way up the mountainside.
+      if (tint && preset.roundRidges) {
+        const scale = Math.hypot(width / 2 + distance, depth / 2 + distance) / Math.hypot(x - centerX, z - centerZ);
+        x = centerX + (x - centerX) * scale;
+        z = centerZ + (z - centerZ) * scale;
+      }
       if (relief) {
         // Use the same angle for the crest and both shoulders, including the corner seams.
         const a = Math.atan2(position.getZ(vertex) - centerZ, position.getX(vertex) - centerX);
@@ -51,6 +62,15 @@ function createSurroundingLandscape(position, segmentsX, segmentsZ, width, depth
       }
       vertices.push(x, y, z);
       const surface = tint ?? sampleMeadowColor(x, z, color);
+      if (gate != null && i < segmentsX && distance < preset.barn.offset - 6) {
+        // Paint the yard into the terrain itself, including the rising bank.
+        const entrance = centerX + (preset.barn.at - .5) * width + Math.sin(preset.barn.yaw) * 8;
+        const porch = centerX + (preset.cottage.at - .5) * width;
+        const lane = THREE.MathUtils.lerp(gate, entrance, Math.min(1, distance / 20));
+        const spur = Math.hypot(x - THREE.MathUtils.clamp(x, lane, porch), distance - 15 - Math.sin(x * .25));
+        const track = Math.min(Math.abs(x - lane), spur, Math.hypot(x - porch, distance - 17));
+        surface.lerp(soil, 1 - THREE.MathUtils.smoothstep(track, .48, 2.15));
+      }
       colors.push(surface.r, surface.g, surface.b);
       if (band === 0) continue;
       const next = (i + 1) % edge.length;
@@ -113,7 +133,7 @@ export function createTerrain(context, rng = context.rng.fork()) {
     shader.uniforms.uGrazing = { value: grazing.texture };
     shader.uniforms.uStaticCover = { value: cover.texture };
     shader.uniforms.uMeadowRect = { value: grazing.rect };
-    shader.uniforms.uSoilColor = { value: new THREE.Color('#644c35') };
+    shader.uniforms.uSoilColor = { value: new THREE.Color(context.backdropPreset?.soilColor ?? 0x644c35) };
     shader.uniforms.uMeadowOutlineMask = context.render?.outlineMask ?? { value: 0 };
     shader.vertexShader = `varying vec2 vMeadowPosition;\n${shader.vertexShader}`.replace(
       '#include <begin_vertex>',

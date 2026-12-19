@@ -78,13 +78,14 @@ export function createMeadowCover({ minX, maxX, minZ, maxZ }) {
       if (!strokes.length) return;
       // 擦除只作用于手绘层，物件投影仍由原始覆盖保留。
       const painted = new Uint8Array(data.length);
-      for (const { points, radius, erase } of strokes) {
+      for (const { points, radius, erase, worn } of strokes) {
+        const feather = worn === true ? .62 : EDGE;
         for (const [i, [x, z]] of points.entries()) {
           const [lastX, lastZ] = points[Math.max(0, i - 1)];
           const vx = x - lastX;
           const vz = z - lastZ;
           const squaredLength = vx * vx + vz * vz;
-          const reach = radius + EDGE;
+          const reach = radius + feather;
           const col0 = Math.max(0, Math.floor((Math.min(x, lastX) - reach - minX) / dx));
           const col1 = Math.min(width - 1, Math.floor((Math.max(x, lastX) + reach - minX) / dx));
           const row0 = Math.max(0, Math.floor((Math.min(z, lastZ) - reach - minZ) / dz));
@@ -95,7 +96,11 @@ export function createMeadowCover({ minX, maxX, minZ, maxZ }) {
               const px = minX + (col + 0.5) * dx - lastX;
               const t = squaredLength ? clamp((px * vx + pz * vz) / squaredLength, 0, 1) : 0;
               const distance = Math.hypot(px - vx * t, pz - vz * t);
-              const opacity = Math.round(255 * (1 - smoothstep(radius - EDGE / 2, radius + EDGE / 2, distance)));
+              // Worn tracks have soft, broken verges. Keep the editor brush
+              // and all other strokes at their original edge by default.
+              const wear = feather === EDGE ? 0 : feather * (.22 * Math.sin(col * .64 + row * .27)
+                + .14 * Math.sin(row * .93 - col * .31) + .09 * Math.cos(row * 2.2 + col * 1.8));
+              const opacity = Math.round(255 * (1 - smoothstep(radius - feather / 2, radius + feather / 2, distance + wear)));
               const cell = row * width + col;
               painted[cell] = erase ? Math.min(painted[cell], 255 - opacity) : Math.max(painted[cell], opacity);
             }

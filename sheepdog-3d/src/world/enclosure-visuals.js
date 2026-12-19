@@ -160,13 +160,54 @@ function followGround(geometry, terrain) {
   return geometry;
 }
 
-export function renderStoneWall({ scene, terrain }, { segments }) {
+function closedFarmGate(scene, terrain, x, z, width) {
+  const pieces = [];
+  function plank(dx, y, dz, w, h, d, tint, tilt = 0) {
+    const board = placeGeometry(box, [x + dx, y, z + dz], [w, h, d], [0, 0, tilt]);
+    pieces.push(colorGeometry(followGround(board, terrain), tint));
+  }
+  for (const side of [-1, 1]) {
+    plank(side * width / 2, .8, 0, .42, 2, .72, 0x795235);
+    plank(side * width / 2, 1.81, 0, .49, .13, .79, 0xbf996a);
+    plank(side * .12, .79, .08, .17, 1.48, .16, 0x865338);
+    const span = width / 2 - .32;
+    plank(side * (width / 4 - .04), .8, .19, Math.hypot(span, 1.18), .17, .12, 0xc69a63,
+      side * Math.atan2(1.18, span));
+  }
+  for (const y of [.2, .59, 1, 1.41]) plank(0, y, -.07, width, .22, .21, 0xac7445);
+  const wood = createWeatherMaterial('wood', { roughness: .92 });
+  wood.vertexColors = true;
+  registerMaterial(wood);
+  return addBatch(scene, 'Closed farm gate', pieces, wood);
+}
+
+export function renderStoneWall({ scene, terrain, backdropPreset }, { segments }) {
   const rng = createRandom(78631);
   const material = createWeatherMaterial('stone', { roughness: 0.94, snowAccumulation: 0.7 });
   material.vertexColors = true;
   registerMaterial(material);
 
-  return segments.map((segment, side) => {
+  if (terrain.cover) {
+    for (const segment of segments) {
+      const { length, yaw, at } = segmentAxes(segment);
+      const { thickness } = segment;
+      const [x, z] = at(length / 2);
+      const footprint = placeGeometry(box, [x, 0, z], [length + thickness, 1, thickness], [0, yaw, 0]);
+      terrain.cover.stamp(footprint);
+      footprint.dispose();
+    }
+  }
+  const gateX = backdropPreset?.farmGateX;
+  const gateWidth = 4.8;
+  // Replace only the north wall's visible masonry. The continuous stone
+  // collision segment still bounds the pasture, including the closed gate.
+  let runs = segments;
+  if (gateX != null) {
+    const [north, ...rest] = segments;
+    runs = [{ ...north, x2: gateX - gateWidth / 2, endsAtGate: true }, ...rest,
+      { ...north, x1: gateX + gateWidth / 2, startsAtGate: true }];
+  }
+  const walls = runs.map((segment, side) => {
     const { height, thickness } = segment;
     const { length, yaw, at } = segmentAxes(segment);
     const pieces = [];
@@ -185,8 +226,8 @@ export function renderStoneWall({ scene, terrain }, { segments }) {
     for (let row = 0; row < courseHeights.length - 1; row++) {
       const cap = row === courseHeights.length - 2;
       const corner = thickness * ((side + row) % 2 ? -0.41 : 0.50);
-      const start = -corner;
-      const end = length + corner;
+      const start = segment.startsAtGate ? 0 : -corner;
+      const end = length + (segment.endsAtGate ? 0 : corner);
       const count = Math.ceil((end - start) / [1.12, 0.83, 1.03, 0.71][row]);
       const rise = (courseHeights[row + 1] - courseHeights[row]) * height;
       const middle = (courseHeights[row + 1] + courseHeights[row]) * height / 2;
@@ -203,12 +244,8 @@ export function renderStoneWall({ scene, terrain }, { segments }) {
       }
     }
 
-    if (terrain.cover) {
-      const [x, z] = at(length / 2);
-      const footprint = placeGeometry(box, [x, 0, z], [length + thickness, 1, thickness], [0, yaw, 0]);
-      terrain.cover.stamp(footprint);
-      footprint.dispose();
-    }
     return addBatch(scene, `Field stone wall ${side + 1}`, pieces, material);
   });
+  if (gateX != null) walls.push(closedFarmGate(scene, terrain, gateX, segments[0].z1, gateWidth));
+  return walls;
 }

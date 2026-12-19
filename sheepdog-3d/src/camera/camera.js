@@ -69,11 +69,13 @@ export function createDogCamera(context) {
   }
   const overviewDirection = largeField
     ? new THREE.Vector3(14 * Math.sin(yaw), 13, 14 * Math.cos(yaw)).normalize()
-    : OVERVIEW_DIR;
+    : OVERVIEW_DIR.clone();
   // Keep the landmark in the opening shot without changing aim or the follow camera.
-  if (largeField && context.backdropPreset?.overviewPitch != null) {
-    const angle = THREE.MathUtils.degToRad(context.backdropPreset.overviewPitch);
-    overviewDirection.set(Math.sin(yaw), Math.tan(angle), Math.cos(yaw)).normalize();
+  const openingPitch = largeField ? context.backdropPreset?.overviewPitch : context.backdropPreset?.fieldPitch;
+  if (openingPitch != null) {
+    const angle = THREE.MathUtils.degToRad(openingPitch);
+    const bearing = largeField ? yaw : 0;
+    overviewDirection.set(Math.sin(bearing), Math.tan(angle), Math.cos(bearing)).normalize();
   }
   const startPitch = partner ? 0.72 : ARM.pitch;
   let pitch = startPitch;
