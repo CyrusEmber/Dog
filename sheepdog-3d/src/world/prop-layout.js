@@ -152,7 +152,7 @@ export function getPropCollider(prop, groundY = 0) {
   const slices = new Map();
   const heightRangeAt = (x, z) => heightRange(triangles, x, z);
   return {
-    ...extents, triangles, footprint, heightRangeAt,
+    ...extents, type: prop.type, triangles, footprint, heightRangeAt,
     footprintBetween(feet, head) {
       // 保守外扩到厘米，避免坡地移动时每次接触都重新裁切网格。
       const minY = Math.max(extents.bottom, Math.floor(feet * 100) / 100);

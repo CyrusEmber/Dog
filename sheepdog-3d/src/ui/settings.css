@@ -128,3 +128,38 @@
 .layout-options [data-retry] { background: #354934; color: #fff3d1; border-color: #809676; }
 .layout-options button:hover { filter: brightness(1.12); }
 .layout-options svg { width: 1.1em; height: 1.1em; }
+
+.terrain-options {
+  margin: 0 0 1.3rem;
+}
+.terrain-options h3 {
+  margin: 0 0 .5rem;
+  font-size: .9rem;
+}
+.terrain-tiers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .3rem;
+}
+.terrain-tiers button {
+  display: grid;
+  gap: .15rem;
+  justify-items: center;
+  padding: .5rem .15rem;
+  background: #354934;
+  border-color: #809676;
+  color: #fff3d1;
+  font-size: .85rem;
+}
+.terrain-tiers button[aria-pressed="true"] {
+  background: linear-gradient(150deg, #ffe2a0, #f0ba59);
+  border-color: #ffda92;
+  color: #422f16;
+}
+.terrain-tiers button:hover { filter: brightness(1.12); }
+.terrain-tiers small { font-size: .7rem; font-weight: 400; }
+.terrain-options p {
+  margin: .5rem 0 0;
+  color: #d8e0c3;
+  font-size: .78rem;
+}

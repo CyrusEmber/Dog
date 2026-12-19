@@ -3,7 +3,7 @@ import { getLevel, getLevelNames, getLevelTitle, importLevelFile } from '../game
 import { parseParams } from '../core/config.js';
 import { resolveLevelSeed } from '../world/level-random.js';
 import { createChallengeLayout } from '../game/challenge-layout.js';
-import { challengeSeed } from '../game/route.js';
+import { challengeSeed, challengeTerrain } from '../game/route.js';
 import { readSettings } from './settings.js';
 
 export async function showLobby() {
@@ -123,7 +123,7 @@ export async function showLobby() {
     if (!level) return;
     try {
       // Send the finished layout once. Reconnecting clients must not roll again.
-      const match = createChallengeLayout(select.value, level, challengeSeed(select.value, params));
+      const match = createChallengeLayout(select.value, level, challengeSeed(select.value, params), challengeTerrain(params));
       session.load(match, resolveLevelSeed(level), readSettings(parseParams()));
     } catch (error) {
       importStatus.textContent = error.message;

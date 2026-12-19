@@ -25,6 +25,11 @@ export function challengeSeed(name, params) {
   return crypto.getRandomValues(new Uint32Array(1))[0];
 }
 
+export function challengeTerrain(params) {
+  const tier = params.get('terrain');
+  return tier === 'a' || tier === 'c' ? tier : 'b';
+}
+
 export function menuUrl(href, screen) {
   const url = new URL(href);
   const params = url.searchParams;
@@ -37,12 +42,13 @@ export function menuUrl(href, screen) {
   return url;
 }
 
-export function levelUrl(href, name, layoutSeed) {
+export function levelUrl(href, name, layoutSeed, terrain) {
   const url = new URL(href);
   url.searchParams.delete('menu');
   url.searchParams.delete('preview');
   url.searchParams.set('level', name);
   if (layoutSeed === undefined) url.searchParams.delete('layout');
   else url.searchParams.set('layout', layoutSeed);
+  if (terrain !== undefined) url.searchParams.set('terrain', terrain);
   return url;
 }

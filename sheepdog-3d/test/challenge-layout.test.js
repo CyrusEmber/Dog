@@ -6,13 +6,14 @@ import { getLevel, parseLevel } from '../src/game/level-loader.js';
 import { sheepYieldDistance } from '../src/entities/sheep-personalities.js';
 import { createLevelPenLayouts, createStoneWallLayout, keepSpawnInsideStoneWall } from '../src/world/enclosure-layout.js';
 import { getFieldBounds } from '../src/world/field.js';
-import { getPropPreviewFootprint } from '../src/world/prop-layout.js';
+import { getPropCollider, getPropPreviewFootprint } from '../src/world/prop-layout.js';
 import { BODY_WIDTH_VARIATION, GATE_POST_WIDTH, sheepContactBody } from '../src/world/sheep-size.js';
 
 const distance = ([x, z], [otherX, otherZ]) => Math.hypot(x - otherX, z - otherZ);
 const body = sheepContactBody(1.15, 1 + BODY_WIDTH_VARIATION);
 const reach = Math.max(body.side, body.front);
 const rockRadius = prop => Math.max(...getPropPreviewFootprint(prop).map(vertex => distance(vertex, prop.pos)));
+const terrainGroups = ['shortcut', 'split', 'detour', 'channel', 'bend', 'flank'];
 
 function segmentDistance([x, z], { x1, z1, x2, z2 }) {
   const dx = x2 - x1;
@@ -35,7 +36,7 @@ function groupsOf(sheep) {
 test('only the five formal challenges receive repeatable, varied layouts', () => {
   for (const name of [...Object.keys(LESSONS), 'default', 'pasture-c', 'test', 'local:party-meadow']) {
     const level = getLevel(name) ?? { sheep: [] };
-    assert.equal(createChallengeLayout(name, level, 12), level);
+    for (const tier of ['a', 'b', 'c']) assert.equal(createChallengeLayout(name, level, 12, tier), level);
   }
   for (const name of campaignNames) {
     const level = getLevel(name);
@@ -44,14 +45,23 @@ test('only the five formal challenges receive repeatable, varied layouts', () =>
     const props = new Set();
     const seeds = [...Array.from({ length: 128 }, (_, seed) => seed), 0xffffffff, -1, 2 ** 31];
     for (const seed of seeds) {
-      const layout = createChallengeLayout(name, level, seed);
+      const layout = createChallengeLayout(name, level, seed, 'c');
       assert.notEqual(layout, level);
-      assert.deepEqual(layout, createChallengeLayout(name, level, seed));
+      assert.deepEqual(layout, createChallengeLayout(name, level, seed, 'c'));
       assert.deepEqual(parseLevel(JSON.stringify(layout)), layout);
       assert.deepEqual({ ...layout, sheep: original.sheep, props: original.props }, original);
       assert.deepEqual(layout.sheep.map(({ pos, ...entry }) => entry), original.sheep.map(({ pos, ...entry }) => entry));
       signatures.add(JSON.stringify(layout.sheep.map(entry => entry.pos)));
       props.add(JSON.stringify(layout.props));
+      for (const [tier, groupCount] of [['a', 2], ['b', 4]]) {
+        const smaller = createChallengeLayout(name, level, seed, tier);
+        assert.deepEqual(smaller.sheep, layout.sheep, `${name} seed ${seed}: sheep moved between tiers`);
+        const expected = layout.props.filter(prop => terrainGroups.slice(0, groupCount).includes(prop.group));
+        assert.deepEqual(smaller.props, expected);
+        assert.deepEqual(smaller.props, layout.props.slice(0, expected.length));
+        assert.deepEqual(parseLevel(JSON.stringify(smaller)), smaller);
+        if (tier === 'b') assert.deepEqual(createChallengeLayout(name, level, seed), smaller);
+      }
     }
     assert.deepEqual(level, original);
     // -1 and 0xffffffff intentionally normalize to the same unsigned seed.
@@ -62,24 +72,29 @@ test('only the five formal challenges receive repeatable, varied layouts', () =>
 
 test('groups and actual rock footprints leave sheep, starting dogs, gates and shore clear', () => {
   const meadowCounts = new Set();
-  const meadowRocks = new Set();
   let centralMeadows = 0;
   for (const name of campaignNames) {
     const original = getLevel(name);
     for (let seed = 0; seed < 128; seed++) {
-      const layout = createChallengeLayout(name, original, seed);
+      const layout = createChallengeLayout(name, original, seed, 'c');
       const bounds = getFieldBounds(layout);
       const pens = createLevelPenLayouts(layout, bounds);
       const rocks = layout.props.map(prop => ({ ...prop, radius: rockRadius(prop) }));
       const food = [...(layout.food ?? []), ...(layout.chaosFood ?? [])];
       const groups = groupsOf(layout.sheep);
       const dogs = Array.from({ length: 4 }, (_, i) => [layout.dogStart[0] + i * 2.7, layout.dogStart[1]]);
-      assert.ok(rocks.length === 1 || rocks.length === 2);
+      assert.deepEqual([...new Set(rocks.map(rock => rock.group))], terrainGroups);
+      for (const group of terrainGroups) {
+        const count = rocks.filter(rock => rock.group === group).length;
+        assert.ok(count >= 3 && count <= 4, `${name} seed ${seed}: ${group} has ${count} rocks`);
+      }
+      const heights = group => rocks.filter(rock => rock.group === group).map(rock => getPropCollider(rock).top);
+      assert.ok(heights('shortcut').every(top => top < 1.5), 'dog can jump over the low shortcut rocks');
+      assert.ok(heights('split').some(top => top > 1.5), 'split rocks obstruct a normal dog jump');
       if (name === 'party-meadow') {
         assert.ok(groups.length <= 2 && groups[0].length >= 9);
         assert.ok(layout.sheep.every(({ pos }) => Math.abs(pos[0]) <= 24));
         meadowCounts.add(groups.length);
-        meadowRocks.add(rocks.length);
         const centerX = groups[0].reduce((sum, { pos }) => sum + pos[0], 0) / groups[0].length;
         if (Math.abs(centerX) < 10) centralMeadows++;
       }
@@ -93,7 +108,7 @@ test('groups and actual rock footprints leave sheep, starting dogs, gates and sh
         assert.deepEqual(keepSpawnInsideStoneWall(pos, bounds, reach + 3), pos);
         assert.ok(dogs.every(dog => distance(pos, dog) > sheepYieldDistance(personality)));
         assert.ok(layout.sheep.slice(i + 1).every(other => distance(pos, other.pos) >= reach * 2 + 0.2));
-        assert.ok(rocks.every(rock => distance(pos, rock.pos) > rock.radius + 2.9));
+        assert.ok(rocks.every(rock => distance(pos, rock.pos) >= rock.radius + 1.75));
         assert.ok(food.every(point => distance(pos, point) > 2));
         if (sizeClass === 'lamb') assert.ok(layout.sheep.some(other =>
           other.team === team && other.sizeClass !== 'lamb' && distance(pos, other.pos) <= 4.2));
@@ -106,37 +121,54 @@ test('groups and actual rock footprints leave sheep, starting dogs, gates and sh
         if (layout.river) assert.ok(pos[1] >= layout.river.z + layout.river.width / 2 + reach + 1);
       }
       for (const [i, rock] of rocks.entries()) {
-        assert.ok(['rock-medium', 'rock-large'].includes(rock.type));
-        assert.deepEqual(keepSpawnInsideStoneWall(rock.pos, bounds, rock.radius + 4), rock.pos);
-        assert.ok(rocks.slice(i + 1).every(other => distance(rock.pos, other.pos) >= rock.radius + other.radius + 4));
-        assert.ok(food.every(point => distance(point, rock.pos) >= rock.radius + 3.5));
+        assert.ok(['rock-small', 'rock-medium', 'rock-crag'].includes(rock.type));
+        assert.deepEqual(keepSpawnInsideStoneWall(rock.pos, bounds, rock.radius + 3), rock.pos);
+        assert.ok(rocks.slice(i + 1).every(other => other.group === rock.group ||
+          distance(rock.pos, other.pos) >= rock.radius + other.radius + 3));
+        assert.ok(dogs.every(dog => distance(dog, rock.pos) >= rock.radius + 2));
+        assert.ok(food.every(point => distance(point, rock.pos) >= rock.radius + 2));
         for (const pen of pens) {
           const [x, z] = pen.toLocal(...rock.pos);
-          assert.ok(Math.abs(x) >= pen.width / 2 + 2.7 + rock.radius || z <= -16 - rock.radius || z >= rock.radius);
-          assert.ok(pen.segments.every(segment => segmentDistance(rock.pos, segment) > rock.radius + 3.6));
+          assert.ok(Math.abs(x) >= pen.width / 2 + 2.7 + rock.radius || z <= -7.5 - rock.radius || z >= rock.radius);
+          assert.ok(Math.abs(x) >= pen.halfWidth + rock.radius || z <= -rock.radius || z >= pen.depth + rock.radius);
+          assert.ok(pen.segments.every(segment => segmentDistance(rock.pos, segment) >= rock.radius + 2.5 + segment.thickness / 2));
         }
         if (layout.river) {
-          assert.ok(rock.pos[1] >= layout.river.z + layout.river.width / 2 + rock.radius + 4);
+          assert.ok(rock.pos[1] >= layout.river.z + layout.river.width / 2 + rock.radius + 2.8);
           assert.ok(Math.abs(rock.pos[0] - layout.river.bridgeX) >= layout.river.bridgeWidth / 2 + 3 + rock.radius ||
             rock.pos[1] >= layout.river.z + 15 + rock.radius);
         }
-        // A rock lies along at least one flock's route, rather than in an
-        // unused corner of the field. Its actual outline has physical extent.
-        assert.ok(groups.some(group => {
-          const start = [0, 1].map(axis => group.reduce((sum, entry) => sum + entry.pos[axis], 0) / group.length);
-          const pen = pens.find(pen => pen.team === group[0].team) ?? pens[0];
-          const target = layout.river
-            ? [layout.river.bridgeX, layout.river.z + layout.river.width / 2 + 2]
-            : [pen.position[0], pen.position[2]];
-          const sideClearance = name === 'party-meadow' ? 6 : 0;
-          return segmentDistance(rock.pos, { x1: start[0], z1: start[1], x2: target[0], z2: target[1] }) < rock.radius + sideClearance;
-        }));
       }
     }
   }
   assert.deepEqual(meadowCounts, new Set([1, 2]));
-  assert.deepEqual(meadowRocks, new Set([1, 2]));
   assert.ok(centralMeadows >= 40 && centralMeadows <= 88, 'meadow alternates central and lateral grazing groups');
+});
+
+test('rock footprints interrupt a direct approach or an outside flank in each challenge', () => {
+  // Intersect the actual rotated hull edges, not enclosing circles.
+  const side = ([ax, az], [bx, bz], [x, z]) => (bx - ax) * (z - az) - (bz - az) * (x - ax);
+  function crosses(a, b, hull) {
+    return hull.some((p, i) => {
+      const q = hull[(i + 1) % hull.length];
+      return side(a, b, p) * side(a, b, q) < 0 && side(p, q, a) * side(p, q, b) < 0;
+    });
+  }
+  for (const name of campaignNames) {
+    const level = getLevel(name);
+    let affected = 0;
+    for (let seed = 0; seed < 128; seed++) {
+      const { dogStart, sheep, props } = createChallengeLayout(name, level, seed);
+      const flock = groupsOf(sheep).find(group => group.includes(sheep[0]));
+      const [x, z] = [0, 1].map(i => flock.reduce((sum, s) => sum + s.pos[i], 0) / flock.length);
+      const flank = [x + Math.sign(x) * 6, z + 4];
+      if (props.some(prop => {
+        const hull = getPropPreviewFootprint(prop);
+        return crosses(dogStart, [x, z], hull) || crosses(dogStart, flank, hull);
+      })) affected++;
+    }
+    assert.ok(affected >= 0.9 * 128, `${name}: only ${affected}/128 layouts affect the dog approach`);
+  }
 });
 
 function reachableCells(layout, pen) {
@@ -181,7 +213,7 @@ function reachableCells(layout, pen) {
 test('largest sheep has a physical route from every start into its assigned pen', () => {
   for (const name of campaignNames) {
     for (const seed of [0, 13, 42, 97, 0xffffffff]) {
-      const layout = createChallengeLayout(name, getLevel(name), seed);
+      const layout = createChallengeLayout(name, getLevel(name), seed, 'c');
       const pens = createLevelPenLayouts(layout, getFieldBounds(layout));
       for (const pen of pens) {
         const reachesPen = reachableCells(layout, pen);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createEventBus } from '../src/core/events.js';
 import { createGameFlow } from '../src/game/flow.js';
-import { challengeSeed, getMenuScreen, levelUrl, menuUrl, shouldStartGame } from '../src/game/route.js';
+import { challengeSeed, challengeTerrain, getMenuScreen, levelUrl, menuUrl, shouldStartGame } from '../src/game/route.js';
 
 const ROOT = 'http://localhost:5173/';
 
@@ -32,6 +32,29 @@ test('the title, mode and level picker routes keep the simulation asleep', () =>
     assert.equal(url.searchParams.get('weather'), 'rain');
   }
   assert.equal(menuUrl(ROOT + '?menu=mode', 'title').href, ROOT);
+});
+
+test('formal challenges default to terrain B and terrain changes preserve the session route', () => {
+  for (const query of ['', 'terrain=', 'terrain=unknown', 'terrain=C', 'terrain=b']) {
+    assert.equal(challengeTerrain(new URLSearchParams(query)), 'b');
+  }
+  for (const tier of ['a', 'b', 'c']) {
+    const url = levelUrl(ROOT + '?level=party-meadow&layout=42&coop=1&campaign=1&weather=snow',
+      'party-meadow', 42, tier);
+    assert.equal(challengeTerrain(url.searchParams), tier);
+    assert.equal(challengeSeed('party-meadow', url.searchParams), 42);
+    assert.equal(url.searchParams.get('coop'), '1');
+    assert.equal(url.searchParams.get('campaign'), '1');
+    assert.equal(url.searchParams.get('weather'), 'snow');
+
+    const shuffled = levelUrl(url, 'party-meadow', 101);
+    assert.equal(challengeTerrain(shuffled.searchParams), tier);
+    assert.equal(challengeSeed('party-meadow', shuffled.searchParams), 101);
+    const next = levelUrl(url, 'party-narrow');
+    assert.equal(challengeTerrain(next.searchParams), tier);
+    assert.equal(next.searchParams.has('layout'), false);
+    assert.equal(challengeTerrain(menuUrl(url, 'levels').searchParams), tier);
+  }
 });
 
 test('level selection keeps the exact saved name and the active debug overrides', () => {

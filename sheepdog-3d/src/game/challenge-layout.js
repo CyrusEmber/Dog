@@ -87,23 +87,22 @@ function layoutRules(level) {
   }
 
   return {
-    bodyRadius, pens,
+    bodyRadius,
     sheep(pos, entry) {
       return clearWall(pos, bodyRadius + 3) && clearPen(pos, bodyRadius, 0.6, 8) &&
         clearShore(pos, bodyRadius, 1) && food.every(point => distance(pos, point) >= 2.3) &&
         dogs.every(point => distance(pos, point) >= sheepYieldDistance(entry.personality) + 0.5);
     },
-    rock(pos, radius, sheep, rocks) {
-      return clearWall(pos, radius + 4) && clearPen(pos, radius, 3.6, 16) &&
-        clearShore(pos, radius, 4) && food.every(point => distance(pos, point) >= radius + 3.5) &&
-        dogs.every(point => distance(pos, point) >= radius + 3.6) &&
-        sheep.every(entry => distance(pos, entry.pos) >= radius + 3) &&
-        rocks.every(other => distance(pos, other.pos) >= radius + other.radius + 4);
+    rock({ pos, radius }, rocks) {
+      return clearWall(pos, radius + 3) && clearPen(pos, radius, 2.5, 7.5) &&
+        clearShore(pos, radius, 2.8) && food.every(point => distance(pos, point) >= radius + 2) &&
+        dogs.every(point => distance(pos, point) >= radius + 2) &&
+        rocks.every(other => distance(pos, other.pos) >= radius + other.radius + 3);
     }
   };
 }
 
-function placeSheep(name, groups, rules, rng) {
+function placeSheep(name, groups, rules, rocks, rng) {
   const placed = [];
   for (const { sheep, center } of groups) {
     const flock = [];
@@ -119,6 +118,7 @@ function placeSheep(name, groups, rules, rng) {
         const candidate = [x + Math.cos(angle) * step, z + Math.sin(angle) * step];
         if (distance(candidate, center) > radius || !rules.sheep(candidate, entry) ||
           (name === 'party-meadow' && Math.abs(candidate[0]) > 24)) continue;
+        if (rocks.some(rock => distance(candidate, rock.pos) < rock.radius + 1.75)) continue;
         if (flock.some(other => distance(candidate, other.pos) < 2 * rules.bodyRadius + 0.23)) continue;
         if (placed.some(other => distance(candidate, other.pos) < 6)) continue;
         pos = candidate;
@@ -134,60 +134,100 @@ function placeSheep(name, groups, rules, rng) {
   return placed.sort((a, b) => a.index - b.index).map(({ entry, pos }) => ({ ...entry, pos }));
 }
 
-function rockLayout(name, level, groups, sheep, rules, rng) {
-  const rocks = [];
-  const count = rng.int(1, 2);
-  const routes = groups.map(group => {
-    const pen = rules.pens.find(pen => pen.team === group.sheep[0].entry.team) ?? rules.pens[0];
-    const target = level.river
-      ? [level.river.bridgeX, level.river.z + level.river.width / 2 + 2]
-      : [pen.position[0], pen.position[2]];
-    const start = [0, 1].map(axis => group.sheep.reduce((sum, { index }) =>
-      sum + sheep[index].pos[axis], 0) / group.sheep.length);
-    return { start, target };
-  });
-  for (let i = 0; i < count; i++) {
-    for (let attempt = 0; attempt < 90; attempt++) {
-      const { start, target } = rng.pick(routes);
-      const t = rng.range(0.3, 0.66);
-      const meadowFlank = name === 'party-meadow' && (Math.abs(start[0]) < 11 || rng() < 0.75);
-      // For a central first flock, keep its direct lane clear and offer a
-      // side rock that changes how the dog circles and redirects the group.
-      const pos = meadowFlank
-        ? [Math.sign(start[0]) * rng.range(8, 19), target[1] + rng.range(5, 21)]
-        : start.map((value, axis) => value + (target[axis] - value) * t + rng.range(-0.8, 0.8));
-      const type = rng.pick(['rock-medium', 'rock-large']);
-      const size = type === 'rock-large' ? rng.range(0.62, 0.88) : rng.range(1.15, 1.55);
-      const prop = { type, pos, size, yaw: rng.range(-Math.PI, Math.PI) };
-      const radius = Math.max(...getPropPreviewFootprint(prop).map(point => distance(point, pos)));
-      if (meadowFlank && segmentDistance(pos, { x1: start[0], z1: start[1], x2: target[0], z2: target[1] }) > radius + 6) continue;
-      if (!rules.rock(pos, radius, sheep, rocks)) continue;
-      rocks.push({ ...prop, radius });
-      break;
-    }
+// Local coordinates face the first flock. Each pair adds another decision:
+// intercept or jump, steer between shoulders, then manage the outer flanks.
+// [lateral metres, z, yaw in radians] follows the level's gate / river geometry.
+const ROUTES = {
+  'party-meadow': [
+    [4, 11.9, -0.65], [9.3, -2.8, 0.68],
+    [13.1, 9.2, -1.04], [-7.9, -0.6, -1.1],
+    [18.9, -3.3, -0.55], [-5.6, 9.7, -0.36]
+  ],
+  'party-narrow': [
+    [5.8, 12, -0.9], [8.4, -3.2, 1.36],
+    [14.8, 11.8, -1.1], [-8.2, -2, -1.36],
+    [-10.5, 10, -0.83], [18.7, -5.4, 0.35]
+  ],
+  'party-colors': [
+    [10.5, 13.4, -1.1], [24.6, -3, 0.6],
+    [-11.8, 13, 1.1], [-24.7, -2.9, -0.6],
+    [20.7, 9.2, -0.7], [-20.7, 9.2, 0.7]
+  ],
+  'party-bridge': [
+    [7.6, 18.7, -0.95], [9.6, 10, 1.25],
+    [-10.7, 19.3, 1.08], [-9.6, 9.3, -1.25],
+    [19, 20.4, -0.4], [-20, 20.5, 0.4]
+  ],
+  'party-food': [
+    [8.3, 18.3, -0.92], [12.4, -2.3, 0.55],
+    [16.7, 15.7, -1.25], [-12.4, -2, -0.55],
+    [-15.4, 14.8, -1.05], [22, -3, -0.5]
+  ]
+};
+const GROUPS = ['shortcut', 'split', 'detour', 'channel', 'bend', 'flank'];
+
+function rockCluster(group, [x, z, angle], side, rng) {
+  const low = group === 'shortcut' || group === 'bend';
+  const yaw = angle + rng.range(-0.22, 0.22);
+  const cx = x + rng.range(-1, 1);
+  const cz = z + rng.range(-0.8, 0.8);
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  function rock(type, size, dx, dz) {
+    const pos = [side * (cx + c * dx + s * dz), cz - s * dx + c * dz];
+    const prop = { group, type, pos, size, yaw: side * (yaw + rng.range(-0.38, 0.38)) };
+    const radius = Math.max(...getPropPreviewFootprint(prop).map(point => distance(point, pos)));
+    return { ...prop, radius };
   }
-  return rocks.length ? rocks.map(({ radius, ...prop }) => prop) : null;
+  // Overlap the feet of companions so no sheep-sized pocket opens in a ridge.
+  const size = low ? rng.range(0.9, 1) : rng.range(0.96, 1.08);
+  const rocks = [rock(low ? 'rock-medium' : 'rock-crag', size, 0, 0)];
+  for (const sign of [-1, 1]) {
+    const offset = sign * size * (low ? 1.42 : 2.52);
+    rocks.push(rock('rock-medium', low ? rng.range(0.71, 0.82) : rng.range(0.85, 1.1),
+      offset, rng.range(-0.32, 0.32)));
+  }
+  if (rng() < 0.5) rocks.push(rock('rock-small', rng.range(1.2, 1.6), rng.sign() * size, size * (low ? 0.74 : 1.4)));
+  return rocks;
 }
 
-function tryLayout(name, level, rules, rng) {
+function planRocks(name, side, rules, rng) {
+  const rocks = [];
+  for (const [index, anchor] of ROUTES[name].entries()) {
+    let cluster;
+    for (let attempt = 0; attempt < 16; attempt++) {
+      cluster = rockCluster(GROUPS[index], anchor, side, rng);
+      if (cluster.every(prop => rules.rock(prop, rocks))) break;
+      cluster = null;
+    }
+    if (!cluster) return null;
+    rocks.push(...cluster);
+  }
+  return rocks;
+}
+
+function tryLayout(name, level, rules, rng, tier) {
   const centralMeadow = name === 'party-meadow' && rng() < 0.5;
+  const terrainRng = createRandom(rng.seed).fork();
+  const count = tier === 'a' ? 2 : tier === 'c' ? 6 : 4;
   for (let attempt = 0; attempt < 48; attempt++) {
     const groups = grazingGroups(name, level, rng, centralMeadow);
-    const sheep = placeSheep(name, groups, rules, rng);
+    // Reserve all six clusters before placing any sheep. Lower tiers only
+    // remove rocks, keeping identical grazing groups and individual spawns.
+    const rocks = planRocks(name, Math.sign(groups[0].center[0]), rules, terrainRng);
+    if (!rocks) continue;
+    const sheep = placeSheep(name, groups, rules, rocks, rng);
     if (!sheep) continue;
-    const props = rockLayout(name, level, groups, sheep, rules, rng);
-    if (props) return { ...level, sheep, props };
+    const props = rocks.filter(rock => GROUPS.indexOf(rock.group) < count).map(({ radius, ...prop }) => prop);
+    return { ...level, sheep, props };
   }
   return null;
 }
 
 // The level seed continues to drive terrain and behaviour independently of
 // this session's layout seed. Only formal challenges get new spawn positions.
-export function createChallengeLayout(name, level, layoutSeed) {
+export function createChallengeLayout(name, level, layoutSeed, tier = 'b') {
   if (!Object.hasOwn(CAMPAIGN, name) || !Number.isInteger(layoutSeed)) return level;
   const rules = layoutRules(level);
-  // A known deterministic stream gives the same validated fallback if an
-  // exceptionally unlucky seed exhausts the bounded placement attempts.
-  return tryLayout(name, level, rules, createRandom(layoutSeed)) ??
-    tryLayout(name, level, rules, createRandom(0)) ?? level;
+  return tryLayout(name, level, rules, createRandom(layoutSeed), tier) ??
+    tryLayout(name, level, rules, createRandom(0), tier) ?? level;
 }

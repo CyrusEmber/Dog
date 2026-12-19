@@ -3,7 +3,7 @@ import testCover from '../assets/menu/test.webp';
 import { createLevelPreview } from './level-preview.js';
 import { campaignPath, LESSONS, CAMPAIGN } from '../game/campaign.js';
 import { createChallengeLayout } from '../game/challenge-layout.js';
-import { challengeSeed } from '../game/route.js';
+import { challengeSeed, challengeTerrain } from '../game/route.js';
 import { getCampaignReviewStages, readCampaignProgress } from '../game/campaign-progress.js';
 import './campaign-menu.css';
 
@@ -13,8 +13,9 @@ const PRESET_CARDS = new Map([
 ]);
 
 function createLevelCard(name, label, level, onSelect, trial) {
-  const layoutSeed = challengeSeed(name, new URLSearchParams(location.search));
-  const preview = createChallengeLayout(name, level, layoutSeed);
+  const params = new URLSearchParams(location.search);
+  const layoutSeed = challengeSeed(name, params);
+  const preview = createChallengeLayout(name, level, layoutSeed, challengeTerrain(params));
   const preset = PRESET_CARDS.get(name);
   const cover = preset ? document.createElement('img') : createLevelPreview(preview);
   cover.className = 'menu-level-cover';

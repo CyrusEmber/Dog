@@ -14,7 +14,7 @@ const SUPPORT = '#81ecf4';
 const MAX_ELEVATION = 36;
 const TYPE_LABELS = {
   ...Object.fromEntries(PROP_PRESETS.map(({ id, label }) => [id, label])),
-  rock: '旧版石头', hay: '圆草捆', tree: '树'
+  rock: '旧版石头', 'rock-crag': '高岩', hay: '圆草捆', tree: '树'
 };
 
 export function snapped(value) {

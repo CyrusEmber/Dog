@@ -139,29 +139,55 @@ test('a sheep turns clear of the sloping side of a rock when its first pivot sta
   assert.ok(sheep.position.x > 17, 'sheep did not get around the rock');
 });
 
-test('a playable meadow with a real rock can be completed and retried on the same layout', () => {
-  const level = createChallengeLayout('party-meadow', getLevel('party-meadow'), 8);
-  const game = startMeadow(level);
-  const positions = () => game.sheep.list.map(({ position }) => [position.x, position.z]);
-  const rocks = () => game.props.colliders.map(({ x, z }) => [x, z]);
-  assert.deepEqual(positions(), level.sheep.map(entry => entry.pos));
-  const originalRocks = rocks();
-  assert.ok(originalRocks.length);
-  // Circle to the right, gather the flock and approach the gate at walking speed.
+function driveMeadow(game, route, step = () => tick(game, 1 / 30)) {
   const { input, dog, flow } = game;
-  for (const [x, z, sprint] of [[18, 7, true], [3, 7, false], [1, -3, false]]) {
-    for (let i = 0; i < 150; i++) {
+  for (const [x, z, sprint = false] of route) {
+    for (let i = 0; i < 150 && flow.state === 'playing'; i++) {
       const dx = x - dog.position.x, dz = z - dog.position.z;
       const distance = Math.hypot(dx, dz);
       if (distance < .35) break;
       input.move.x = dx / distance;
       input.move.y = -dz / distance;
       input.sprint = sprint && distance > 1.8;
-      tick(game, 1 / 30);
+      step();
     }
   }
   input.move.x = input.move.y = 0;
-  for (let i = 0; i < 240 && flow.state === 'playing'; i++) tick(game, 1 / 30);
+  input.sprint = false;
+  for (let i = 0; i < 240 && flow.state === 'playing'; i++) step();
+}
+
+test('the old open-field flank is obstructed by the strategy layout with identical dog input', () => {
+  const level = createChallengeLayout('party-meadow', getLevel('party-meadow'), 8);
+  const open = startMeadow({ ...level, props: [] });
+  const rocky = startMeadow(level);
+  let deviation = 0;
+  driveMeadow(open, [[18, 7, true], [3, 7], [1, -3]], () => {
+    Object.assign(rocky.input.move, open.input.move);
+    rocky.input.sprint = open.input.sprint;
+    tick(open, 1 / 30);
+    tick(rocky, 1 / 30);
+    const a = open.dog.position, b = rocky.dog.position;
+    deviation = Math.max(deviation, Math.hypot(a.x - b.x, a.z - b.z));
+  });
+  assert.equal(open.flow.state, 'victory');
+  assert.ok(deviation > 4, 'the dog should have to change its route by several metres');
+  assert.ok(rocky.flow.sheepInPen < 15, 'the old inputs should leave sheep to collect');
+});
+
+test('a playable meadow with rock clusters can be completed and retried on the same layout', () => {
+  const level = createChallengeLayout('party-meadow', getLevel('party-meadow'), 8);
+  const game = startMeadow(level);
+  const { flow } = game;
+  const positions = () => game.sheep.list.map(({ position }) => [position.x, position.z]);
+  const rocks = () => game.props.colliders.map(({ x, z }) => [x, z]);
+  assert.deepEqual(positions(), level.sheep.map(entry => entry.pos));
+  const originalRocks = rocks();
+  assert.ok(originalRocks.length);
+  // Go around the rear of the crag, settle the main flock, then sweep
+  // back from the far side to collect the sheep that took the outside line.
+  driveMeadow(game, [[19, 14, true], [17, 3, true], [10, 5], [5, 4], [1, -3]]);
+  driveMeadow(game, [[6, 4, true], [21, 4, true], [21, -8, true], [16, -8], [10, -7], [5, -5], [0, -3]]);
   assert.equal(flow.state, 'victory');
   assert.equal(flow.sheepInPen, 15);
   resetWorld(game);

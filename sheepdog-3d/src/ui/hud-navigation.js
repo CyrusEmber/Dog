@@ -119,7 +119,10 @@ function paintField(ctx, map, { pen, props, partyTerrain, fieldBounds }, pens) {
     ctx.closePath();
     fill(ctx, color, border, 1);
   }
-  for (const { footprint } of props?.colliders ?? []) polygon(footprint, '#828676', '#596954');
+  for (const { footprint, type } of props?.colliders ?? []) {
+    if (type === 'rock-crag') polygon(footprint, '#404956', '#273839');
+    else polygon(footprint, '#828676', '#596954');
+  }
   for (const { team, halfWidth: w, depth, segments, toWorld } of pens) {
     const color = TEAMS[team] ?? GOLD;
     polygon([toWorld(-w, 0), toWorld(-w, depth), toWorld(w, depth), toWorld(w, 0)], color + '99');

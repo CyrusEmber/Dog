@@ -62,8 +62,19 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
       <button type="button" data-retry>${icon('again')}原局重试</button>
       <button type="button" data-shuffle>${icon('shuffle')}换一局</button>
     </section>` : ''}
+    ${challenge ? `<section class="terrain-options" aria-labelledby="terrain-title">
+      <h3 id="terrain-title">岩石地形</h3>
+      <div class="terrain-tiers" role="group" aria-labelledby="terrain-title">
+        ${[['a', '轻度', '2 组'], ['b', '策略', '4 组'], ['c', '复杂', '6 组']].map(([tier, title, count]) =>
+          `<button type="button" data-terrain="${tier}" aria-pressed="${challenge.terrain === tier}">
+            <strong>${tier.toUpperCase()} ${title}</strong><small>${count}</small>
+          </button>`).join('')}
+      </div>
+      <p>切档会重开本局，羊群起点不变。</p>
+    </section>` : ''}
     <details class="control-guide">
       <summary>操作提示</summary>
+      ${challenge ? '<p>小地图上，深色高岩需要绕行，浅色矮石可以冲刺跳过。</p>' : ''}
       <p>WASD 移动，按住 Shift 冲刺，空格跳跃。用鼠标或方向键调整视角。</p>
       <p>轻点 E 轻叫。等金环回满再轻叫，或直接按住 E 蓄力。蓄满自动大叫，提前松开可以控制距离。</p>
       <p>同屏 2P 用左摇杆移动，RT 冲刺，A 跳跃，B 吠叫。</p>
@@ -146,6 +157,9 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
       onRetry();
     };
     panel.querySelector('[data-shuffle]').onclick = challenge.shuffle;
+    for (const button of panel.querySelectorAll('[data-terrain]')) {
+      button.onclick = () => challenge.changeTerrain(button.dataset.terrain);
+    }
   }
   if (trial) {
     const nav = panel.querySelector('.trial-links');
