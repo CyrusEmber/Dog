@@ -78,14 +78,16 @@
 #lesson-hint:is([data-step="bark"], [data-step="steer"]) i { box-shadow: 1.4em 0 var(--gold), 2.8em 0 #ffffff3b; }
 #lesson-hint[data-step="herd"] i { box-shadow: 1.4em 0 var(--gold), 2.8em 0 var(--gold); }
 @media (max-width: 780px) {
-  #lesson-hint { bottom: calc(var(--hud-bottom) + 5.1em); }
+  #lesson-hint { bottom: calc(var(--hud-bottom) + 7.65em); font-size: 12px; padding: .52em .85em; }
+  .lesson-heading { display: none; }
+  #game-hud.learning #hud-range { top: 50%; left: -.85em; transform: translate(-100%, -50%); }
 }
 @media (max-height: 480px) {
   #lesson-hint { font-size: 12px; padding: .42em .8em; min-width: 0; }
   #lesson-hint svg, .lesson-heading { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  #game-hud.learning[data-cue="move"] #hud-move,
+  #game-hud.learning[data-cue="move"] #hud-walk,
   #game-hud.learning[data-cue="bark"] #hud-bark {
     animation: lesson-glow 1.7s ease-in-out infinite alternate;
   }

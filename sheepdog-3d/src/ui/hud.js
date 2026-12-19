@@ -1,10 +1,11 @@
 import { Vector3 } from 'three';
 import { PARTY_PHASES } from '../game/party.js';
-import { barkProfile, barkStageForHold, BARK_CHARGE_TIME, BARK_INHALE_DELAY, BARK_MAX_STAGE } from '../entities/bark.js';
+import { BARK_COOLDOWN, barkProfile, barkStageForHold, BARK_CHARGE_TIME, BARK_INHALE_DELAY, BARK_MAX_STAGE } from '../entities/bark.js';
 import { createNavigation } from './hud-navigation.js';
 import { createTutorialHUD } from './tutorial-hud.js';
 import { createPastureEffects } from './pasture-effects.js';
 import { ENTRY_WINDOW } from '../game/pasture-feedback.js';
+import { controls, watch, sheepFace, flag } from './hud-art.js';
 
 const LIGHT_BARK_HOLD = 0.19;
 const LIGHT_BARK_FADE = 0.17;
@@ -13,19 +14,39 @@ const FULL_BARK_DURATION = 0.44;
 function createPartyHUD(root, context) {
   const phase = document.createElement('div');
   phase.className = 'hud-phase hud-surface';
+  phase.innerHTML = flag + '<span></span>';
+  const caption = phase.querySelector('span');
   root.appendChild(phase);
   const marker = document.createElement('span');
-  marker.className = 'hud-player hud-player-2';
-  marker.textContent = '最后一只羊';
+  marker.className = 'hud-player hud-last-ewe';
+  marker.setAttribute('role', 'img');
+  marker.setAttribute('aria-label', '最后一只羊');
+  marker.innerHTML = sheepFace;
   marker.hidden = true;
   root.appendChild(marker);
-  let wrongUntil = 0;
-  context.events.on('sheep:wrong-pen', () => { wrongUntil = context.time.t + 1.8; });
+  let remaining = 0, shownPhase = -1, wrong = false;
+  function show(text, seconds, error = false) {
+    remaining = seconds;
+    caption.textContent = text;
+    wrong = error;
+    phase.classList.toggle('wrong', wrong);
+    phase.hidden = false;
+  }
+  context.events.on('game:reset', () => { shownPhase = -1; remaining = 0; wrong = false; });
+  context.events.on('sheep:wrong-pen', () => show('换到同色羊圈', 1.8, true));
   const projected = new context.THREE.Vector3();
-  return function updatePartyHUD(count, total) {
-    const label = context.time.t < wrongUntil ? '颜色不匹配，请赶往另一侧羊圈'
-      : [PARTY_PHASES[context.party.phase], context.objective].filter(Boolean).join(' · ');
-    if (phase.textContent !== label) phase.textContent = label;
+  return function updatePartyHUD(count, total, dt) {
+    remaining -= dt;
+    const stage = context.party.phase;
+    if (remaining <= 0 && !phase.hidden) {
+      phase.hidden = true;
+      wrong = false;
+    }
+    if (!wrong && stage !== shownPhase) {
+      const opening = shownPhase === -1;
+      show(opening && context.objective ? context.objective : PARTY_PHASES[stage], opening ? 3.8 : 1.85);
+      shownPhase = stage;
+    }
     const sheep = total - count === 1 && context.sheep.list.find(sheep => sheep.state !== 'penned');
     marker.hidden = !sheep;
     if (!sheep) return;
@@ -60,7 +81,8 @@ function createCoopHUD(root, context) {
   });
   const help = document.createElement('div');
   help.className = 'hud-coop-help hud-surface';
-  help.textContent = '2P 手柄 · 左摇杆移动 · A 跳跃 · B 点按轻叫／长按蓄力 · RT 冲刺';
+  help.textContent = '2P　左摇杆 移动　A 跳跃　B 吠叫　RT 冲刺';
+  let helpLeft = 4;
   root.appendChild(help);
   const waiting = document.createElement('div');
   waiting.className = 'hud-coop-waiting hud-surface';
@@ -68,7 +90,10 @@ function createCoopHUD(root, context) {
   waiting.textContent = '等待 2P：连接标准手柄并按任意键';
   root.appendChild(waiting);
 
-  return function updateCoopHUD() {
+  return function updateCoopHUD(dt) {
+    helpLeft = gamepad.connected ? Math.max(0, helpLeft - dt) : 4;
+    const hide = !gamepad.connected || helpLeft === 0;
+    if (help.hidden !== hide) help.hidden = hide;
     if (waiting.hidden !== gamepad.connected) waiting.hidden = gamepad.connected;
     camera.updateMatrixWorld();
     for (const [index, marker] of markers.entries()) {
@@ -105,23 +130,10 @@ export function createHUD(context) {
   root.innerHTML = `
     <div class="hud-score-group">
       <div id="hud-score" class="hud-plaque">
-        <svg class="hud-sheep" viewBox="0 0 72 72" aria-hidden="true">
-          <g stroke="#233c33" stroke-width="2.4" stroke-linejoin="round">
-            <circle cx="36" cy="36" r="34" fill="#ffcc60"/>
-            <circle cx="36" cy="36" r="31" stroke="#fff2b2" fill="none"/>
-            <path fill="#e6dfbe" d="M14 38C5 33 9 20 17 20Q18 10 29 12C33 5 46 7 48 14Q58 12 59 22C67 25 67 35 61 39Q64 49 54 51C52 60 42 61 37 58Q28 63 22 55Q10 54 14 38Z"/>
-            <path fill="#fffbed" stroke="none" d="M16 37C8 31 12 21 19 22Q20 12 30 14C34 7 44 9 47 16Q57 14 57 24C65 27 63 35 59 37Q58 47 49 47L21 49Q13 46 16 37Z"/>
-            <path fill="#544842" d="M26 29Q14 24 7 33Q8 44 23 39M46 29Q58 24 65 33Q64 44 49 39"/>
-            <path fill="#4b403c" d="M21 35C21 18 51 18 51 35L49 44C45 57 27 57 23 44Z"/>
-            <path fill="#fffdf0" d="M20 31Q16 24 24 21Q24 14 33 16Q40 10 45 18Q55 18 53 28Q50 35 43 30Q39 35 34 30Q28 35 26 30Q22 34 20 31Z"/>
-          </g>
-          <g fill="#fff9da"><ellipse cx="29" cy="37" rx="1.8" ry="2.6"/><ellipse cx="43" cy="37" rx="1.8" ry="2.6"/></g>
-          <path d="M33 42Q36 39 39 42L36 45Z" fill="#ffb4a1"/>
-          <path d="M36 44V46M32 46Q34 49 36 46Q38 49 40 46" fill="none" stroke="#fff4d7" stroke-linecap="round" stroke-width="1.4"/>
-        </svg>
+        ${sheepFace}
         <div class="hud-progress">
           <div class="hud-tally">
-            <span class="hud-label">已归圈</span>
+            <span class="hud-sr">已归圈</span>
             <span class="hud-count hud-value"><span id="hud-count"></span><span class="hud-total"> / <span id="hud-total"></span></span></span>
           </div>
           <div class="hud-track" aria-hidden="true"><div id="hud-progress-fill"></div></div>
@@ -139,27 +151,11 @@ export function createHUD(context) {
         <span class="hud-north" aria-hidden="true">N</span>
       </div>
       <div id="hud-timer" class="hud-plaque" role="timer" aria-label="剩余时间">
-        <svg viewBox="0 0 28 30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-          <path d="M11 2h6m-3 0v4m8 3 2-2"/>
-          <circle cx="14" cy="17" r="10.5" fill="#fff6d6"/>
-          <path d="M14 10v7l4 2" stroke="#2b483e"/>
-        </svg>
+        ${watch}
         <span id="hud-time" class="hud-value"></span>
       </div>
     </div>
-    <div id="hud-move" class="hud-controls">
-      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span>
-      <span><kbd>Shift</kbd> 冲刺</span>
-      <span><kbd>空格</kbd> 跳跃</span>
-    </div>
-    <div id="hud-bark" class="hud-controls">
-      <kbd>E</kbd>
-      <div class="hud-bark-info">
-        <span id="hud-bark-label">吠叫</span>
-        <span id="hud-bark-hint">点按轻叫 · 长按蓄力</span>
-        <span id="hud-bark-meter" aria-hidden="true"></span>
-      </div>
-    </div>
+    ${controls}
     <div id="hud-bark-cue" class="bark-cue" aria-hidden="true" hidden>
       <svg viewBox="0 0 60 48">
         <g id="hud-bark-burst" class="burst">
@@ -186,12 +182,19 @@ export function createHUD(context) {
   const label = root.querySelector('#hud-bark-label');
   const hint = root.querySelector('#hud-bark-hint');
   const meter = root.querySelector('#hud-bark-meter');
+  const range = root.querySelector('#hud-range');
+  const hand = root.querySelector('#hud-hand');
+  const walk = root.querySelector('#hud-walk');
+  const sprint = root.querySelector('#hud-sprint');
+  const jump = root.querySelector('#hud-jump');
+  const key = root.querySelector('#hud-bark-key');
   const initial = flow.getState();
   let shownCount = initial.sheepInPen;
   let shownTotal = initial.totalSheep;
   let shownSeconds;
   let shownMode = 'idle';
-  let shownPower = 0;
+  let shownPower = 0, recovering = false;
+  let walking = false, running = false, airborne = false;
   let gainLeft = 0;
   let streak = 0;
   let gainOpacity = 1;
@@ -207,7 +210,29 @@ export function createHUD(context) {
   const updateEffects = context.pastureFeedback && createPastureEffects(root, context);
   const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   const plaque = root.querySelector('#hud-score');
-  let pop;
+  let pop, keyPress, landing;
+  events?.on('dog:bark-press', ({ dogId }) => {
+    if (dogId !== dog.id || context.settings?.panel.open || flow.state !== 'playing') return;
+    keyPress?.cancel();
+    keyPress = key.animate?.([
+      { background: '#ffc24d', translate: reduced?.matches ? 'none' : '0 3px' },
+      { background: '#fff8df', translate: 'none' }
+    ], { duration: 145, easing: 'ease-out' });
+  });
+  function updateMovement() {
+    const air = dog.onGround === false && !dog.ridingSheep;
+    const moving = !air && dog.speed > .12;
+    const fast = !!(moving && dog.sprinting);
+    if (walking !== moving) walk.classList.toggle('active', walking = moving);
+    if (running !== fast) sprint.classList.toggle('active', running = fast);
+    if (airborne !== air) {
+      jump.classList.toggle('active', airborne = air);
+      landing?.cancel();
+      if (!air && !reduced?.matches) landing = jump.animate?.([
+        { transform: 'scale(1.12,.78)' }, { transform: 'scale(.94,1.07)' }, { transform: 'none' }
+      ], { duration: 215 });
+    }
+  }
   let debug;
   if (context.network && new URLSearchParams(location.search).has('netdebug')) {
     debug = document.createElement('pre');
@@ -237,6 +262,7 @@ export function createHUD(context) {
       if (stage !== cueStage) {
         bark.classList.toggle('echoing', stage >= 2);
         bark.classList.toggle('loud', stage === BARK_MAX_STAGE);
+        action.classList.toggle('loud', stage === BARK_MAX_STAGE);
         cueStage = stage;
       }
       if (stage === BARK_MAX_STAGE) {
@@ -251,6 +277,10 @@ export function createHUD(context) {
   events?.on('game:reset', () => {
     clearBarkCue();
     gainLeft = 0;
+    pop?.cancel();
+    keyPress?.cancel();
+    landing?.cancel();
+    if (airborne) jump.classList.toggle('active', airborne = false);
   });
 
   return {
@@ -269,8 +299,9 @@ export function createHUD(context) {
       barkTime = Math.max(0, barkTime - dt);
       if (!celebrating) {
         updateNavigation?.();
-        updateCoopHUD?.();
-        updatePartyHUD?.(sheepInPen, totalSheep);
+        updateMovement();
+        updateCoopHUD?.(dt);
+        updatePartyHUD?.(sheepInPen, totalSheep, dt);
       }
       if (debug) {
         debugElapsed += dt;
@@ -325,6 +356,7 @@ export function createHUD(context) {
         if ((seconds <= 10) !== (shownSeconds <= 10)) {
           time.classList.toggle('is-urgent', seconds <= 10);
         }
+        hand.style.transform = `rotate(${-seconds * 6}deg)`;
         shownSeconds = seconds;
       }
       if (celebrating) return;
@@ -335,10 +367,13 @@ export function createHUD(context) {
       const calling = barkTime > 0;
       const fullBark = calling && cueStage === BARK_MAX_STAGE;
       const needsRelease = dog.barkNeedsRelease;
-      const mode = charging ? 'charging' : calling ? 'calling' : needsRelease ? 'awaiting-release' : 'idle';
+      // Let the portrait settle before the next accepted tap, while the
+      // softer world-space stroke finishes fading at the muzzle.
+      const voicing = fullBark || barkTime > .12;
+      const mode = charging ? 'charging' : voicing ? 'calling' : needsRelease ? 'awaiting-release' : 'idle';
       if (mode !== shownMode) {
         action.classList.toggle('charging', mode === 'charging');
-        action.classList.toggle('calling', mode === 'calling' || mode === 'awaiting-release');
+        action.classList.toggle('calling', mode === 'calling');
         shownMode = mode;
       }
       let barkLabel = '吠叫';
@@ -356,7 +391,14 @@ export function createHUD(context) {
       }
       if (label.textContent !== barkLabel) label.textContent = barkLabel;
       if (hint.textContent !== barkHint) hint.textContent = barkHint;
-      const power = charging ? Math.round(charge * 100) : needsRelease || fullBark ? 100 : 0;
+      const cooling = !charging && !needsRelease && dog.barkCooldown > 0;
+      if (cooling !== recovering) action.classList.toggle('cooling', recovering = cooling);
+      const readout = charging ? `${barkProfile(barkStageForHold(held)).range} 米`
+        : fullBark ? barkHint : needsRelease ? '松开 E' : '';
+      if (range.hidden !== !readout) range.hidden = !readout;
+      if (readout && range.textContent !== readout) range.textContent = readout;
+      const power = cooling ? Math.round(100 * (1 - dog.barkCooldown / BARK_COOLDOWN))
+        : charging ? Math.round(charge * 100) : needsRelease || fullBark ? 100 : 0;
       if (power !== shownPower) {
         if ((power > 0) !== (shownPower > 0)) meter.classList.toggle('active', power > 0);
         meter.style.setProperty('--power', `${power}%`);

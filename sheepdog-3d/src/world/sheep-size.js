@@ -13,9 +13,19 @@ export function sheepSize({ sheepScale = 1, sizeVariation = DEFAULT_VARIATION } 
 
 export function sampleSheepScale(rng, level, entry) {
   const { sheepScale, sizeVariation } = sheepSize(level);
+  const v = sizeVariation;
+  // The campaign separates adult silhouettes more clearly. Respect the same
+  // variation slider when the authored level is edited, and still draw once.
+  if (level?.sheepSizeProfile === 'campaign') {
+    switch (entry?.sizeClass) {
+      case 'small': return sheepScale * rng.range(1 - v, 1 - v * .4);
+      case 'medium': return sheepScale * rng.range(1 - v / 3, 1 + v / 3);
+      case 'large': return sheepScale * rng.range(1 + v * .4, 1 + v);
+      case 'lamb': return sheepScale * rng.range(.6 - v / 3, .6 + v * 2 / 3);
+    }
+  }
   // Partition the existing adult variation. All sizes stay inside the gate
   // allowance and use one draw, preserving the behaviour and animation streams.
-  const v = sizeVariation;
   switch (entry?.sizeClass) {
     case 'small': return sheepScale * rng.range(1 - v, 1 - v * .25);
     case 'medium': return sheepScale * rng.range(1 - v * .25, 1 + v * .5);

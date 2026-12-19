@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3 } from 'three';
+import { BARK_COOLDOWN, barkProfile } from '../src/entities/bark.js';
 import { createGame, DT, installDocument, removeDocument, tick } from './game-harness.js';
 
 test.before(installDocument);
@@ -33,13 +34,18 @@ test('a light cue guides a straggler and a full bark still allows steering from 
   }
 });
 
-test('repeated nearby taps build up to one short flight without restarting it', () => {
+test('nearby taps spaced by recovery still build up to one short flight without restarting it', () => {
   const game = solitary();
   const sheep = game.sheep.list[0];
   game.input.move.y = 1;
   let jumps = 0;
   game.events.on('sheep:startled', () => jumps++);
+  const calls = [];
+  game.events.on('dog:bark', ({ stage, pos }) => {
+    calls.push({ distance: sheep.position.distanceTo(pos), range: barkProfile(stage).range });
+  });
   function tap() {
+    if (calls.length) for (let i = 0; i < Math.ceil(BARK_COOLDOWN / DT); i++) tick(game);
     game.input.down = key => key === 'bark';
     for (let i = 0; i < 4; i++) tick(game);
     game.input.down = () => false;
@@ -51,12 +57,17 @@ test('repeated nearby taps build up to one short flight without restarting it', 
   assert.ok(first > 0 && sheep.behavior.barkPush > 0);
   tap();
   assert.ok(sheep.behavior.startle > first && jumps === 0);
+  const second = sheep.behavior.startle;
+  tap();
+  assert.ok(sheep.behavior.startle > second && jumps === 0);
   tap();
   assert.equal(sheep.state, 'flee');
   const remaining = sheep.fleeTimer;
   assert.ok(remaining > .8 && remaining <= .9);
   tap();
   assert.ok(sheep.fleeTimer < remaining);
+  assert.equal(calls.length, 5);
+  assert.ok(calls.every(({ distance, range }) => distance <= range));
   assert.equal(jumps, 1);
 });
 

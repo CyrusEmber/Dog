@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Group, PerspectiveCamera, Scene } from 'three';
+import { Group, PerspectiveCamera, Scene, Vector3 } from 'three';
 import { createEventBus } from '../src/core/events.js';
 import { createTestDog } from '../test-fixtures/dog.js';
 import { createGameFlow } from '../src/game/flow.js';
@@ -76,7 +76,7 @@ test('HUD follows live flow and the player bark, freezes while hidden, and only 
   assert.equal(time.textContent, '01:58');
   assert.equal(gain.hidden, true);
   assert.equal(barkLabel.textContent, '吠叫');
-  assert.equal(elements.has('hud-cooldown'), false);
+  assert.equal(elements.get('hud-bark').classList.contains('cooling'), false);
 
   events.emit('sheep:penned', {});
   barking = true;
@@ -95,6 +95,7 @@ test('HUD follows live flow and the player bark, freezes while hidden, and only 
   assert.equal(time.textContent, '00:11');
   assert.equal(time.classList.contains('is-urgent'), false);
   assert.equal(barkLabel.textContent, '轻叫');
+  assert.equal(elements.get('hud-bark').classList.contains('cooling'), true);
 
   const stableWrites = writes();
   hud.update(0.05);
@@ -148,6 +149,111 @@ test('HUD follows live flow and the player bark, freezes while hidden, and only 
   assert.equal(time.textContent, '03:00');
   assert.equal(time.classList.contains('is-urgent'), false);
   assert.equal(gain.hidden, true);
+});
+
+test('the opening goal retires, leaving temporary phase and wrong-gate hints until restart', t => {
+  const { root } = hudDocument(t);
+  const caption = {};
+  const children = [];
+  root.appendChild = child => children.push(child);
+  let first = true;
+  document.createElement = () => {
+    if (first) { first = false; return root; }
+    return { classList: { toggle() {} }, querySelector: () => caption, setAttribute() {} };
+  };
+  const events = createEventBus();
+  const context = {
+    events, THREE: { Vector3 }, dog: {}, party: { phase: 0 }, objective: '送 15 只羊归圈',
+    sheep: { list: Array.from({ length: 15 }) }
+  };
+  context.flow = createGameFlow(context);
+  const hud = createHUD(context);
+  const [goal, marker] = children;
+  hud.update(.01);
+  assert.equal(caption.textContent, context.objective);
+  assert.equal(marker.hidden, true);
+  hud.update(4);
+  assert.equal(goal.hidden, true);
+  context.party.phase = 1;
+  hud.update(.01);
+  assert.equal(goal.hidden, false);
+  assert.equal(caption.textContent, '合作推进');
+  events.emit('sheep:wrong-pen');
+  hud.update(.05);
+  assert.equal(caption.textContent, '换到同色羊圈');
+  hud.update(2);
+  assert.equal(goal.hidden, true);
+  context.party.phase = 0;
+  events.emit('game:reset');
+  hud.update(.01);
+  assert.equal(goal.hidden, false);
+  assert.equal(caption.textContent, context.objective);
+});
+
+test('movement badges follow actual motion, distinguish a jump from riding, then reset', t => {
+  const { elements } = hudDocument(t);
+  const events = createEventBus();
+  const dog = { speed: 0, onGround: true };
+  const context = { events, dog, sheep: { list: [{}] } };
+  context.flow = createGameFlow(context);
+  const hud = createHUD(context);
+  function active() {
+    hud.update(.02);
+    return ['walk', 'sprint', 'jump'].filter(id => elements.get('hud-' + id).classList.contains('active'));
+  }
+  dog.sprinting = true;
+  assert.deepEqual(active(), []);
+  dog.sprinting = false;
+  dog.speed = 5;
+  assert.deepEqual(active(), ['walk']);
+  dog.sprinting = true;
+  assert.deepEqual(active(), ['walk', 'sprint']);
+  dog.onGround = false;
+  assert.deepEqual(active(), ['jump']);
+  dog.ridingSheep = {};
+  dog.speed = 0;
+  assert.deepEqual(active(), []);
+  dog.ridingSheep = null;
+  assert.deepEqual(active(), ['jump']);
+  dog.onGround = true;
+  assert.deepEqual(active(), []);
+  events.emit('game:reset');
+  assert.deepEqual(active(), []);
+});
+
+test('a blocked press moves the key only, the ring recovers and a held charge takes priority', t => {
+  const { elements } = hudDocument(t);
+  const events = createEventBus();
+  const dog = { id: 0, barkCooldown: .3, barkCharge: 0 };
+  const context = { events, dog, sheep: { list: [{}] } };
+  context.flow = createGameFlow(context);
+  const hud = createHUD(context);
+  const action = elements.get('hud-bark');
+  const label = elements.get('hud-range');
+  const power = () => elements.get('hud-bark-meter').style.getPropertyValue('--power');
+  let presses = 0;
+  elements.get('hud-bark-key').animate = () => { presses++; };
+  for (const dogId of [0, 1, 0]) events.emit('dog:bark-press', { dogId });
+  dog.barkCooldown = .15;
+  hud.update(.15);
+  assert.equal(presses, 2);
+  assert.equal(action.classList.contains('calling'), false);
+  assert.equal(action.classList.contains('cooling'), true);
+  assert.equal(power(), '50%');
+  assert.equal(label.hidden, true);
+  dog.barkCharge = .15;
+  hud.update(.03);
+  assert.equal(action.classList.contains('cooling'), false);
+  assert.equal(action.classList.contains('charging'), true);
+  assert.equal(power(), '15%');
+  assert.equal(label.hidden, false);
+  assert.equal(label.textContent, '8 米');
+  dog.barkCharge = dog.barkCooldown = 0;
+  events.emit('game:reset');
+  hud.update(0);
+  assert.equal(action.classList.contains('charging'), false);
+  assert.equal(label.hidden, true);
+  assert.equal(power(), '0%');
 });
 
 test('HUD can render a degraded flow that exposes its values only in a snapshot', t => {

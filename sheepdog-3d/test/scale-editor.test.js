@@ -210,6 +210,19 @@ test('sheep markers use the seeded sizes and new wall spawns use the gameplay cl
   close(canvas.markers[1].x, (position[0] - bounds.minX) * pixelsPerMeter);
 });
 
+test('switching only the size profile refreshes editor radii, and resetting returns to legacy sizing', t => {
+  const { canvas, editor } = setup(t);
+  const base = { seed: 631, props: [], sizeVariation: .15, sheep: [{ pos: [0, 0], sizeClass: 'large' }] };
+  editor.importFromJson(JSON.stringify(base));
+  const old = canvas.markers[0].radius;
+  editor.importFromJson(JSON.stringify({ ...base, sheepSizeProfile: 'campaign' }));
+  assert.notEqual(canvas.markers[0].radius, old);
+  editor.resetSheepSize();
+  assert.equal(editor.getLevelData().sheepSizeProfile, undefined);
+  editor.setSizeProp('sizeVariation', .15);
+  close(canvas.markers[0].radius, old);
+});
+
 test('editing one sheep updates its marker and preserves its size class through save and preview', t => {
   const { canvas, editor, output } = setup(t);
   editor.importFromJson(JSON.stringify({ seed: 89, sheepScale: 1.75, props: [], sheep: [{ pos: [0, 0] }, { pos: [4, 0] }] }));

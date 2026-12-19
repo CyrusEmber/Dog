@@ -6,7 +6,7 @@ import { registerMaterial } from '../weather/weather.js';
 import { clamp, damp, lerp, saturate } from '../core/math.js';
 import { createFootstep, updateFootstep } from './footstep.js';
 import { DEFAULT_VARIATION } from '../world/sheep-size.js';
-import { BARK_CHARGE_TIME, BARK_INHALE_DELAY, BARK_MAX_STAGE, barkStageForHold } from './bark.js';
+import { BARK_CHARGE_TIME, BARK_COOLDOWN, BARK_INHALE_DELAY, BARK_MAX_STAGE, barkStageForHold } from './bark.js';
 import {
   deflectDogFromSheep, dogObstacleCeiling, dogObstacleSupport, findAimedSheepBack, findSheepBack, isAboveSheepBack, keepRiderClearOfBarrier,
   moveDogNearSheep, overlapsSheepBody,
@@ -67,7 +67,8 @@ function readIntent(context) {
     jump: input.pressed('jump'),
     bark: input.down('bark'),
     barkReleases: input.barkReleases,
-    barkSeconds: input.barkSeconds,
+    barkNow: input.barkNow,
+    barkStart: input.barkStart,
     camYaw: dogCamera ? dogCamera.yaw : 0,
     camPitch: dogCamera ? dogCamera.pitch : 0
   };
@@ -213,6 +214,11 @@ export function createDogFromModel(context, model) {
   let bufferLeft = 0;
   let barkTime = 0;
   let barkNeedsRelease = false;
+  let barkPressed = false;
+  let barkPressedAt = 0;
+  let inhaling = false;
+  let barkClock = 0;
+  let nextBarkAt = -Infinity;
   let inhalePose = 0;
   let barkDrive = 0;
   let barkPulse = 0;
@@ -303,6 +309,7 @@ export function createDogFromModel(context, model) {
     coyoteLeft = 0;
     bufferLeft = 0;
     cancelBark();
+    nextBarkAt = -Infinity;
     inhalePose = 0;
     barkDrive = 0;
     barkPulse = 0;
@@ -335,11 +342,27 @@ export function createDogFromModel(context, model) {
   }
 
   function cancelBark() {
+    if (inhaling) context.events.emit('dog:cancel-inhale', { dogId: dog.id });
     barkTime = 0;
     barkNeedsRelease = false;
+    barkPressed = false;
+    inhaling = false;
   }
 
-  function bark(seconds) {
+  function pressBark(at) {
+    if (barkPressed) return;
+    barkPressed = true;
+    barkPressedAt = at;
+    context.events.emit('dog:bark-press', { dogId: dog.id });
+  }
+
+  function bark(seconds, at) {
+    // A quick press during recovery only depresses the key, even if key-up
+    // crosses the boundary. A deliberate hold may start charging immediately.
+    const checkAt = seconds + 1e-8 < BARK_INHALE_DELAY ? barkPressedAt : at;
+    if (checkAt + 1e-8 < nextBarkAt) return;
+    nextBarkAt = at + BARK_COOLDOWN;
+    inhaling = false;
     const stage = barkStageForHold(seconds);
     dog.barkPose(stage);
     context.events.emit('dog:bark', {
@@ -348,24 +371,29 @@ export function createDogFromModel(context, model) {
   }
 
   function updateBark(dt, intent) {
-    // Keyboard releases carry real press durations. A gamepad is polled once per step.
+    barkClock = intent.barkNow ?? barkClock + dt;
+    // Process the original press and release times in order, even if rendering stalls.
     if (intent.barkReleases) {
-      for (const seconds of intent.barkReleases) {
-        if (!barkNeedsRelease) bark(seconds);
+      for (const { start, end } of intent.barkReleases) {
+        pressBark(start);
+        if (!barkNeedsRelease) bark(Math.max(0, end - start), Math.min(end, start + BARK_CHARGE_TIME));
         cancelBark();
       }
-    } else if (!intent.bark && barkTime > 0) {
-      bark(barkTime);
+    } else if (!intent.bark && barkPressed && !barkNeedsRelease) {
+      bark(barkTime, barkClock);
     }
     if (!intent.bark) return cancelBark();
+    pressBark(intent.barkStart ?? barkClock);
     if (barkNeedsRelease) return;
     const prior = barkTime;
-    barkTime = intent.barkSeconds ?? barkTime + dt;
+    barkTime = intent.barkStart === undefined ? barkTime + dt : Math.max(0, barkClock - intent.barkStart);
     if (barkTime + 1e-8 >= BARK_CHARGE_TIME) {
-      bark(BARK_CHARGE_TIME);
+      const at = barkClock - Math.max(0, barkTime - BARK_CHARGE_TIME);
+      bark(BARK_CHARGE_TIME, at);
       barkTime = 0;
       barkNeedsRelease = true;
     } else if (prior + 1e-8 < BARK_INHALE_DELAY && barkTime + 1e-8 >= BARK_INHALE_DELAY) {
+      inhaling = true;
       context.events.emit('dog:inhale', { dogId: dog.id, elapsed: barkTime });
     }
   }
@@ -789,6 +817,7 @@ export function createDogFromModel(context, model) {
     get yaw() { return yaw; },
     get speed() { return planarSpeed; },
     get barkCharge() { return barkTime / BARK_CHARGE_TIME; },
+    get barkCooldown() { return Math.max(0, nextBarkAt - barkClock); },
     get barkNeedsRelease() { return barkNeedsRelease; },
     get onGround() { return onGround && !ridingSheep; }
   };

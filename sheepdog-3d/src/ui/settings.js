@@ -55,6 +55,12 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
   panel.setAttribute('aria-labelledby', 'settings-title');
   panel.innerHTML = `
     <h2 id="settings-title">设置</h2>
+    <details class="control-guide">
+      <summary>操作提示</summary>
+      <p>WASD 移动，按住 Shift 冲刺，空格跳跃。用鼠标或方向键调整视角。</p>
+      <p>轻点 E 轻叫。等金环回满再轻叫，或直接按住 E 蓄力。蓄满自动大叫，提前松开可以控制距离。</p>
+      <p>同屏 2P 用左摇杆移动，RT 冲刺，A 跳跃，B 吠叫。</p>
+    </details>
     ${trial ? '<nav class="trial-links" aria-label="切换草场，重新开局"></nav>' : ''}
     <label><input type="checkbox" id="set-grain"> 后期特效</label>
     <label><input type="checkbox" id="set-bark-sound"> 吠叫音效</label>
@@ -119,6 +125,7 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
     ` : ''}
     <details class="sound-credits">
       <summary>录音来源</summary>
+      <p>牧羊犬轻叫取自 Vrymaa 的 <a href="https://freesound.org/people/Vrymaa/sounds/770029/" target="_blank" rel="noopener noreferrer">Animal - Dog bark 2</a>（CC0）。</p>
       <p>采食声取自 klankbeeld 的 <a href="https://freesound.org/people/klankbeeld/sounds/625479/" target="_blank" rel="noopener noreferrer">sheep eating close MONO 004.mp3</a>，按 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> 授权。</p>
       <p>羊叫声取自 Sheyvan 的 <a href="https://freesound.org/people/Sheyvan/sounds/471162/" target="_blank" rel="noopener noreferrer">Sheep Bleating</a>（CC0）。录音均经剪辑、滤波与音量调整。</p>
     </details>

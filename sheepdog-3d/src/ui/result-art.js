@@ -1,3 +1,22 @@
+export const collie = `
+<g stroke="#213536" stroke-linejoin="round" stroke-linecap="round" stroke-width="4">
+    <path fill="#354149" d="M-28-31Q-53-56-74-54Q-86-46-77-17Q-73-5-63 4L-47-5M28-31Q53-56 74-54Q86-46 77-17Q73-5 63 4L47-5"/>
+    <path fill="#ec9986" stroke="none" d="M-68-39Q-72-26-62-11L-46-27ZM68-39Q72-26 62-11L46-27Z"/>
+    <path fill="#303c44" d="M-55-2Q-56-43-21-54L-29-63Q-17-66-7-61L-8-70Q8-69 16-56Q50-54 55-2L65 9L56 12L60 21Q42 48 0 49Q-42 48-60 21L-56 12L-65 9Z"/>
+    <path fill="#fffae3" stroke="none" d="M-6-56Q1-60 9-54Q5-32 14-17L23-5Q47 6 53 1L48 11L55 13Q42 42 0 46Q-42 42-55 13L-48 11L-53 1Q-40 5-21-6L-12-17Q-4-36-6-56"/>
+    <path d="M-40-19Q-36-25-30-24M30-24Q36-25 40-19" fill="none" stroke="#e5ab65" stroke-width="6"/>
+    <g class="pup-happy">
+      <path d="M-39-6q8-13 16 0M23-6q8-13 16 0" fill="none" stroke="#fff8dd" stroke-width="4"/>
+      <path fill="#64372f" d="M-21 14Q0 22 21 14Q17 35 0 35Q-17 35-21 14Z"/>
+      <path fill="#fc9589" d="M-11 25Q0 20 11 25L10 36Q0 50-10 36Z" stroke-width="3"/>
+      <path d="M0 25v6" stroke="#ca6256" stroke-width="2"/>
+    </g>
+    <g class="pup-wait" fill="#fff8dd" stroke="none"><circle cx="-30" cy="-8" r="5"/><circle cx="30" cy="-8" r="5"/></g>
+    <path fill="#fffdf0" d="M-26 8Q-13-6 0 4Q13-6 26 8Q25 24 0 15Q-25 24-26 8" stroke-width="3"/>
+    <path fill="#1e3036" d="M-11 1Q-8-6 8-2Q15 1 6 8L0 12L-6 8Z"/>
+    <path d="M-6 2l4-1" stroke="#839398" stroke-width="2.5"/>
+  </g>`;
+
 // A border collie and its flock peeking over the result card.
 export const meadow = `
 <svg class="result-meadow" viewBox="0 0 520 142" aria-hidden="true">
@@ -33,23 +52,7 @@ export const meadow = `
   <path stroke="#ffe3a5" fill="none" stroke-width="2" d="M0 108L94 124M426 124L520 108"/>
   <use href="#little-ewe" transform="translate(146 115) rotate(-10) scale(.85)"/>
   <use href="#little-ewe" transform="translate(375 115) rotate(10) scale(.85)"/>
-  <g transform="translate(260 93)" stroke="#213536" stroke-linejoin="round" stroke-linecap="round" stroke-width="4">
-    <path fill="#354149" d="M-28-31Q-53-56-74-54Q-86-46-77-17Q-73-5-63 4L-47-5M28-31Q53-56 74-54Q86-46 77-17Q73-5 63 4L47-5"/>
-    <path fill="#ec9986" stroke="none" d="M-68-39Q-72-26-62-11L-46-27ZM68-39Q72-26 62-11L46-27Z"/>
-    <path fill="#303c44" d="M-55-2Q-56-43-21-54L-29-63Q-17-66-7-61L-8-70Q8-69 16-56Q50-54 55-2L65 9L56 12L60 21Q42 48 0 49Q-42 48-60 21L-56 12L-65 9Z"/>
-    <path fill="#fffae3" stroke="none" d="M-6-56Q1-60 9-54Q5-32 14-17L23-5Q47 6 53 1L48 11L55 13Q42 42 0 46Q-42 42-55 13L-48 11L-53 1Q-40 5-21-6L-12-17Q-4-36-6-56"/>
-    <path d="M-40-19Q-36-25-30-24M30-24Q36-25 40-19" fill="none" stroke="#e5ab65" stroke-width="6"/>
-    <g class="pup-happy">
-      <path d="M-39-6q8-13 16 0M23-6q8-13 16 0" fill="none" stroke="#fff8dd" stroke-width="4"/>
-      <path fill="#64372f" d="M-21 14Q0 22 21 14Q17 35 0 35Q-17 35-21 14Z"/>
-      <path fill="#fc9589" d="M-11 25Q0 20 11 25L10 36Q0 50-10 36Z" stroke-width="3"/>
-      <path d="M0 25v6" stroke="#ca6256" stroke-width="2"/>
-    </g>
-    <g class="pup-wait" fill="#fff8dd" stroke="none"><circle cx="-30" cy="-8" r="5"/><circle cx="30" cy="-8" r="5"/></g>
-    <path fill="#fffdf0" d="M-26 8Q-13-6 0 4Q13-6 26 8Q25 24 0 15Q-25 24-26 8" stroke-width="3"/>
-    <path fill="#1e3036" d="M-11 1Q-8-6 8-2Q15 1 6 8L0 12L-6 8Z"/>
-    <path d="M-6 2l4-1" stroke="#839398" stroke-width="2.5"/>
-  </g>
+  <g transform="translate(260 93)">${collie}</g>
   <g class="result-glints">
     <use href="#glint" transform="translate(137 51) scale(1.24)"/>
     <use href="#glint" transform="translate(165 25) scale(.69)"/>

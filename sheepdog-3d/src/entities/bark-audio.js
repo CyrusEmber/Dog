@@ -1,21 +1,10 @@
-import { BARK_CHARGE_TIME, barkProfile } from './bark.js';
+import { BARK_CHARGE_TIME, BARK_MAX_STAGE, barkProfile } from './bark.js';
 
-const MIN_ATTACK_GAP = .065;
-const MAX_AUDIO_LEAD = .21;
-const TAP_VARIANTS = [
-  { level: 1,   pitchOffset: 0,     durationOffset: 0 },
-  { level: .9,  pitchOffset: -.038, durationOffset: .013 },
-  { level: 1.06, pitchOffset: .026, durationOffset: -.009 },
-  { level: .94, pitchOffset: -.019, durationOffset: .006 },
-  { level: .98, pitchOffset: .012,  durationOffset: -.005 }
-];
-
-export async function createBarkAudio(context, barkUrl, inhaleUrl) {
+export async function createBarkAudio(context, barkUrl, inhaleUrl, tapUrls) {
   const { dog, events } = context;
-  // Decode once so even a very short tap starts on the attack of the sample.
   const audio = new AudioContext();
   const load = async url => audio.decodeAudioData(await (await fetch(url)).arrayBuffer());
-  const [bark, inhale] = await Promise.all([load(barkUrl), load(inhaleUrl)]);
+  const [bark, inhale, ...taps] = await Promise.all([barkUrl, inhaleUrl, ...tapUrls].map(load));
   const playing = new Set();
   const breaths = new Map();
   const lastBark = new Map();
@@ -32,36 +21,17 @@ export async function createBarkAudio(context, barkUrl, inhaleUrl) {
     return audio.state === 'running' && context.params.barkSound !== false && !context.settings?.panel.open;
   }
 
-  function play(buffer, volume, pitch, start, duration, tap = false) {
+  function play(buffer, volume, pitch) {
     const source = audio.createBufferSource();
     const gain = audio.createGain();
-    const end = start + (duration ?? buffer.duration / pitch);
     source.buffer = buffer;
     source.playbackRate.value = pitch;
     source.connect(gain).connect(audio.destination);
     gain.gain.value = volume;
-    if (tap) {
-      gain.gain.setTargetAtTime(0, end - .048, .011);
-    } else if (duration) {
-      // Trim the vowel of a light bark, fading its edge to avoid a click.
-      gain.gain.setValueAtTime(volume, end - .025);
-      gain.gain.linearRampToValueAtTime(0, end);
-    }
     source.onended = () => playing.delete(source);
     playing.add(source);
-    source.start(start);
-    if (duration) source.stop(end);
-    return { source, gain: gain.gain, start, end };
-  }
-
-  function fadeTap(tap, nextStart, now) {
-    if (!tap || tap.end <= nextStart) return;
-    const gap = nextStart - tap.start;
-    const fadeStart = Math.max(now, nextStart - Math.min(.024, gap * .42));
-    const end = Math.min(tap.end, nextStart + Math.min(.006, gap * .15));
-    tap.gain.cancelScheduledValues(fadeStart);
-    tap.gain.setTargetAtTime(0, fadeStart, Math.max(.001, end - fadeStart) / 5);
-    tap.source.stop(end);
+    source.start(audio.currentTime);
+    return { source, gain: gain.gain };
   }
 
   function stop() {
@@ -72,43 +42,40 @@ export async function createBarkAudio(context, barkUrl, inhaleUrl) {
   }
   events.on('game:reset', stop);
   events.on('game:end', stop);
+  function endBreath(dogId) {
+    const breath = breaths.get(dogId);
+    if (!breath) return;
+    breath.gain.setTargetAtTime(0, audio.currentTime, .004);
+    breath.source.stop(audio.currentTime + .02);
+    breaths.delete(dogId);
+  }
+  events.on('dog:cancel-inhale', ({ dogId }) => endBreath(dogId));
   events.on('dog:inhale', ({ dogId, elapsed }) => {
     if (!audible()) return;
     const remaining = BARK_CHARGE_TIME - elapsed;
     if (remaining < .08) return;
-    breaths.set(dogId, play(inhale, .265, inhale.duration / remaining, audio.currentTime));
+    breaths.set(dogId, play(inhale, .265, inhale.duration / remaining));
   });
   events.on('dog:bark', ({ dogId, stage, pos }) => {
-    const now = audio.currentTime;
-    const breath = breaths.get(dogId);
-    if (breath) {
-      breath.gain.setTargetAtTime(0, now, .004);
-      breath.source.stop(now + .02);
-      breaths.delete(dogId);
-    }
+    endBreath(dogId);
     if (!audible()) return;
-    const { volume, pitch, range, duration } = barkProfile(stage);
+    const { volume, pitch, range } = barkProfile(stage);
     const distance = dogId === dog.id ? 0 : dog.position.distanceTo(pos);
     const level = volume * Math.max(0, 1 - distance / (2 * range));
     if (!level) return;
-    const isTap = stage === 0;
+
+    // A stalled frame or a network packet can deliver multiple valid releases
+    // together. Never queue a late tap or stack recordings on the same attack.
+    const now = audio.currentTime;
     const previous = lastBark.get(dogId);
-    // A stalled frame can deliver many releases at once. Keep the gameplay
-    // events, but fold excess taps into the burst instead of making clicks.
-    const next = previous ? Math.max(now, previous.start + MIN_ATTACK_GAP) : now;
-    if (isTap && next > now + MAX_AUDIO_LEAD) return;
-    const start = Math.min(next, now + MAX_AUDIO_LEAD);
-    fadeTap(previous?.tap, start, now);
-    const variantIndex = isTap && previous && now - previous.start < .35 ? previous.nextVariant : 0;
-    const variant = TAP_VARIANTS[variantIndex];
-    const voice = isTap
-      ? play(bark, level * variant.level, pitch + variant.pitchOffset, start, duration + variant.durationOffset, true)
-      : play(bark, level, pitch, start, duration);
-    lastBark.set(dogId, {
-      start,
-      tap: isTap ? voice : null,
-      nextVariant: isTap ? (variantIndex + 1) % TAP_VARIANTS.length : 0
-    });
+    const full = stage === BARK_MAX_STAGE;
+    if (previous && now - previous.at < .06) {
+      if (!full || previous.full) return;
+      previous.source.stop(now);
+    }
+    const index = previous?.next ?? 0;
+    const { source } = play(full ? bark : taps[index], level, pitch);
+    lastBark.set(dogId, { source, full, at: now, next: full ? index : (index + 1) % taps.length });
   });
   return { audio, load, stop };
 }

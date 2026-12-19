@@ -16,6 +16,9 @@ import graze1 from './assets/pasture/sheep-graze-1.mp3?inline';
 import graze2 from './assets/pasture/sheep-graze-2.mp3?inline';
 import graze3 from './assets/pasture/sheep-graze-3.mp3?inline';
 import barkUrl from './assets/bark.mp3?inline';
+import tap1 from './assets/woof/tap-1.mp3?inline';
+import tap2 from './assets/woof/tap-2.mp3?inline';
+import tap3 from './assets/woof/tap-3.mp3?inline';
 import inhaleUrl from './assets/inhale.mp3?inline';
 import { clearObstacleSpawns } from './entities/animal-contact.js';
 import { loadSheepModel } from './entities/sheep-model.js';
@@ -230,7 +233,7 @@ return (async () => {
   await initializeSystem('pastureFeedback', () => createPastureFeedback(context));
   try { createGameOverUI(context); } catch (err) { console.error('[boot] gameOverUI:', err); }
   await initializeSystem('hud',         () => createHUD(context));
-  await initializeSystem('barkAudio',   () => createBarkAudio(context, barkUrl, inhaleUrl));
+  await initializeSystem('barkAudio',   () => createBarkAudio(context, barkUrl, inhaleUrl, [tap1, tap2, tap3]));
   if (context.barkAudio) {
     await initializeSystem('pastureAudio', () => createPastureAudio(context, { bleat, alarm, bites: [graze1, graze2, graze3] }));
   }

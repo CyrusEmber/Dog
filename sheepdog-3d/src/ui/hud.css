@@ -50,16 +50,16 @@
   align-items: center;
   gap: .65em;
 }
-#hud-score { margin: .24em 0 .24em .3em; height: 3.62em; padding: 0 1.05em 0 3.98em; }
-#game-hud .hud-sheep {
+#hud-score { position: relative; margin: .24em 0 .24em .3em; height: 3.62em; padding: 0 1.05em 0 3.98em; }
+#hud-score .hud-sheep {
   position: absolute;
-  left: -.1em;
+  left: -.5em;
   width: 4.24em;
   filter: drop-shadow(0 2px 0 #1b362bbb);
 }
-#game-hud .hud-progress { min-width: 7.2em; padding-bottom: .32em; }
-#game-hud .hud-tally { display: flex; align-items: center; justify-content: space-between; gap: .65em; }
-#game-hud .hud-label { font-size: .88em; color: #fff4d3; }
+#game-hud .hud-progress { min-width: 4.55em; padding-bottom: .32em; }
+#game-hud .hud-tally { display: flex; align-items: center; justify-content: center; }
+
 #game-hud .hud-count { font-size: 1.72em; line-height: 1.2; letter-spacing: -.03em; }
 #game-hud .hud-total { color: #f3edce; font-size: .66em; font-weight: 700; letter-spacing: 0; }
 #game-hud .hud-track {
@@ -149,60 +149,156 @@
   font-size: .79em;
 }
 #hud-timer { gap: .52em; height: 2.48em; padding: 0 .94em 0 .68em; }
-#hud-timer svg { color: var(--gold); width: 1.3em; }
+#hud-timer svg { color: var(--gold); width: 1.4em; }
 #hud-time { font-size: 1.44em; letter-spacing: .038em; }
 #game-hud #hud-timer:has(.is-urgent) { background: #7b352b; }
 #game-hud #hud-timer .is-urgent { color: #fff4ca; }
 
-#game-hud .hud-controls {
+/* Three embossed motion badges and one larger voice badge. The keycaps
+   stay still so players can find a key while its illustration reacts. */
+#game-hud .hud-sr {
   position: absolute;
-  bottom: var(--hud-bottom);
-  display: flex;
-  align-items: center;
-  gap: .8em;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
   white-space: nowrap;
-  padding: .62em .85em;
-  background: linear-gradient(115deg, #17362ef0, #17362ed9);
-  border: 1px solid #f5f3c974;
-  border-radius: 1em;
-  box-shadow: 0 2px 0 #17322999, 0 4px 10px #13231f33;
-  text-shadow: 0 1px #102d21;
 }
-#hud-move { left: var(--hud-left); }
-#hud-move > span { display: flex; align-items: center; gap: .24em; font-size: .9em; }
-#hud-move > span + span { border-left: 1px solid #fdf5ce47; padding-left: .85em; }
+#hud-move, #hud-bark {
+  position: absolute;
+  bottom: calc(var(--hud-bottom) + .8em);
+}
+#hud-move {
+  left: var(--hud-left);
+  display: flex;
+  gap: .84em;
+}
+#game-hud .hud-medal, #hud-bark {
+  border-radius: 50%;
+  border: 2px solid #fff2c9;
+  box-shadow: var(--rim), inset 0 -3px #122f2859, inset 0 2px #ffffff26;
+}
+#game-hud .hud-medal {
+  --accent: #ffd565;
+  position: relative;
+  width: 3.75em;
+  aspect-ratio: 1;
+  color: #fff9e4;
+  background: radial-gradient(circle at 45% 22%, #43745e, #204838 65%, #18382e);
+  transform-origin: 50% 95%;
+}
+#game-hud .hud-medal svg {
+  width: 86%;
+  position: absolute;
+  left: 7%;
+  top: 9%;
+  filter: drop-shadow(0 1.4px 0 #172e2799);
+}
 #game-hud kbd {
-  min-width: 1.65em;
-  height: 1.65em;
+  position: absolute;
   display: grid;
   place-items: center;
-  padding: 0 .33em;
-  margin-bottom: 2px;
+  left: 50%;
+  bottom: -.82em;
+  transform: translateX(-50%);
+  min-width: 2.9em;
+  padding: .22em .52em .25em;
+  font-size: .82em;
+  white-space: nowrap;
+  background: linear-gradient(#fffdec, #ffe8ba);
   color: var(--ink);
-  background: linear-gradient(#fffef0, #f8e8c4);
-  border-radius: .43em;
-  box-shadow: 0 2px #b9ab87, 0 3px #172e28;
-  text-shadow: none;
-  font-size: 1em;
+  border-radius: .58em;
+  box-shadow: 0 0 0 1.7px #142f28, 0 2.5px 0 1px #b49360, 0 4px 0 1px #142f28;
 }
-#hud-move kbd:last-child { margin-right: .26em; }
-#hud-bark { right: var(--hud-right); }
-#game-hud #hud-bark kbd { font-size: 1.3em; border-radius: .48em; }
-#game-hud .hud-bark-info { display: grid; gap: .28em; min-width: 7.5em; }
-#hud-bark-hint { color: #e5e6c9; font-size: .77em; white-space: nowrap; }
+#game-hud .hud-medal.active {
+  --accent: #ae4d1d;
+  color: #1e4338;
+  border-color: #fff5bd;
+  background: linear-gradient(#ffed9e,#ffb62e);
+  box-shadow: var(--rim), 0 0 1.2em #ffd55e94;
+}
+#game-hud .hud-medal.active svg { filter: drop-shadow(0 1px 0 #fff5b1); }
+#game-hud .hud-medal.active kbd { background: #ffd462; translate: 0 1.8px; }
+#hud-bark {
+  right: calc(var(--hud-right) + .28em);
+  width: 5.28em;
+  aspect-ratio: 1;
+  background: #183e34;
+}
 #hud-bark-meter {
-  visibility: hidden;
-  height: .38em;
-  border-radius: 1em;
-  background: linear-gradient(to right, var(--meter-fill, #a6ead8) var(--power, 0%), #132e27 var(--power, 0%));
-  box-shadow: inset 0 1px 2px #10271d55, 0 1px #ffffff38;
+  --ring: #ffe58c;
+  position: absolute;
+  inset: .12em;
+  border-radius: 50%;
+  background: var(--ring);
 }
-#hud-bark-meter.active { visibility: visible; }
-#game-hud #hud-bark.charging kbd { background: #b1f2df; box-shadow: 0 2px #689783; }
-#hud-bark.charging #hud-bark-hint { color: #b1f2df; }
-#hud-bark.calling { --meter-fill: var(--gold); }
-#game-hud #hud-bark.calling kbd { background: var(--gold); box-shadow: 0 2px #ae7f2f; }
-#hud-bark.calling #hud-bark-hint { color: var(--gold); }
+#hud-bark-meter::before {
+  content: "";
+  position: absolute;
+  inset: .31em;
+  border: 2px solid #234239;
+  border-radius: 50%;
+  background: linear-gradient(#ffefac, #ffba39 85%);
+}
+#hud-bark .hud-portrait { position: absolute; width: 83%; inset: 9% 8.5%; overflow: visible; }
+#game-hud #hud-bark kbd { bottom: -.5em; min-width: 1.93em; font-size: 1em; }
+#hud-bark .pup-happy, #hud-bark.calling .pup-wait, #hud-bark .voice-rays { display: none; }
+#hud-bark.calling .pup-happy { display: inline; }
+#hud-bark.calling .voice-rays {
+  display: inline;
+  stroke: #ffde65;
+  stroke-width: 9;
+  filter: drop-shadow(1px 2px 1px #133d31);
+}
+#hud-bark:not(.loud) .voice-outer { display: none; }
+#hud-bark.charging #hud-bark-meter,
+#hud-bark.cooling #hud-bark-meter { background: conic-gradient(var(--ring) var(--power, 0%), #16342e 0); }
+#hud-bark.cooling #hud-bark-meter::before { filter: saturate(.45); }
+#hud-bark.charging #hud-bark-meter { --ring: #69ffdf; }
+#hud-bark.charging #hud-bark-meter::before { background: linear-gradient(#ddffe3, #66d4a5); }
+#game-hud #hud-bark.charging kbd { background: #afffdc; }
+#game-hud #hud-bark.calling kbd { background: #ffdc62; }
+#hud-bark.charging .portrait-face { transform: translateY(5px) scale(1.06,.96); }
+#hud-range {
+  position: absolute;
+  top: -.35em;
+  left: 50%;
+  transform: translate(-50%, -100%);
+  padding: .42em .8em;
+  white-space: nowrap;
+  color: #fff8d6;
+  border: 1px solid #ffe5a4;
+  background: #193d33f2;
+  box-shadow: 0 2px 0 #132b22;
+  font-size: .91em;
+  border-radius: 2em;
+}
+#hud-hand { transform-origin: 18px 23px; }
+#game-hud .ewe-smile, #game-hud .hud-score-group:has(#hud-gain:not([hidden])) .ewe-eyes { display: none; }
+#game-hud .hud-score-group:has(#hud-gain:not([hidden])) .ewe-smile { display: inline; }
+@media (prefers-reduced-motion: no-preference) {
+  #hud-bark:not(.calling,.charging) .pup-wait { animation: collie-blink 5.6s infinite; transform-origin: 0 -8px; }
+  @keyframes collie-blink { 0%, 68%, 72%, 100% { transform: scaleY(1); } 70% { transform: scaleY(.06); } }
+  #hud-bark.charging .portrait-face { animation: breathe-in 1s ease-in-out both; }
+  @keyframes breathe-in { from { transform: none; } to { transform: translateY(5px) scale(1.12,.96); } }
+  #hud-bark.calling .portrait-face { animation: woof .26s ease-out; }
+  @keyframes woof { 30% { transform: scale(1.16) translateY(-6px); } 70% { transform: scale(.98); } }
+  #hud-bark.calling .voice-rays { animation: woof-rays .24s both; }
+  @keyframes woof-rays { from { transform: scale(.76); opacity: 0; } 32% { opacity: 1; } to { transform: scale(1.12); opacity: 0; } }
+  #hud-walk.active .paw-left, #hud-walk.active .paw-right { animation: pad-step .62s ease-in-out infinite; }
+  #hud-walk.active .paw-right { animation-delay: -.31s; }
+  @keyframes pad-step { 50% { transform: translateY(-4px); opacity: .55; } }
+  #hud-sprint.active .hud-run-dog { animation: dash-stride .34s ease-in-out infinite; transform-origin: center; }
+  @keyframes dash-stride { 50% { transform: translate(2px, -3px) rotate(-6deg); } }
+  #hud-sprint.active .hud-run-lines { animation: dash-lines .34s ease-out infinite; }
+  @keyframes dash-lines { to { transform: translateX(-6px); opacity: 0; } }
+  #hud-jump .hud-jump-dog { transition: transform .15s ease-out; }
+  #hud-jump.active .hud-jump-dog { transform: translate(2px,-4px); }
+  #hud-timer:has(.is-urgent) svg { animation: watch-tick 1s ease-in-out infinite; }
+  @keyframes watch-tick { 8% { transform: rotate(12deg); } 16% { transform: rotate(-9deg); } 24% { transform: none; } }
+  #hud-score:has(+ #hud-gain:not([hidden])) .hud-sheep { animation: glad-ewe .44s; }
+  @keyframes glad-ewe { 40% { transform: translateY(-10%) rotate(-10deg); } 75% { transform: translateY(1%); } }
+}
 
 #game-hud .hud-coop-help,
 #game-hud .hud-coop-waiting {
@@ -215,7 +311,7 @@
   text-align: center;
   line-height: 1.35;
 }
-#game-hud .hud-coop-help { bottom: calc(var(--hud-bottom) + 64px); font-size: 13px; }
+#game-hud .hud-coop-help { bottom: calc(var(--hud-bottom) + 6.7em); font-size: 13px; }
 #game-hud .hud-phase {
   position: absolute;
   left: 50%;
@@ -223,11 +319,19 @@
   transform: translateX(-50%);
   width: max-content;
   max-width: calc(100% - 2 * var(--map) - 4 * var(--pad));
-  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  gap: .56em;
+  padding: .42em 1.2em .42em .82em;
+  border: 1.5px solid #ffebaf;
+  border-radius: 2em;
   text-align: center;
   line-height: 1.35;
   font-size: clamp(13px, 1.05vw, 16px);
 }
+#game-hud .hud-phase[hidden], #game-hud .hud-player[hidden] { display: none; }
+.hud-phase svg { width: 1.58em; flex: none; }
+#game-hud .hud-phase.wrong { background: #903824; }
 #game-hud .hud-net-debug {
   position: absolute;
   top: calc(var(--hud-top) + var(--map) * .667 + 60px);
@@ -256,6 +360,28 @@
   transform: rotate(var(--bearing));
 }
 
+#game-hud .hud-last-ewe {
+  width: 2.4em;
+  padding: 0;
+  background: none;
+  border: none;
+  filter: drop-shadow(0 2px 1px #14392e);
+  transform: translate(-50%,-120%);
+}
+.hud-last-ewe svg { display: block; width: 100%; }
+#game-hud .hud-last-ewe::after {
+  content: "";
+  position: absolute;
+  left: 28%;
+  border-top: .62em solid #ffcf53;
+  border-inline: .55em solid transparent;
+}
+#game-hud .hud-last-ewe.offscreen { transform: translate(-50%,-50%); }
+#game-hud .hud-last-ewe.offscreen::after {
+  content: "";
+  top: 50%; left: 50%; margin: 0;
+  transform: translate(-50%, -50%) rotate(var(--bearing)) translateY(-1.55em) rotate(180deg);
+}
 @media (max-width: 890px), (max-height: 530px) {
   #game-hud { --pad: 12px; font-size: 13px; --map: clamp(120px, 20vw, 170px); }
   #game-hud .hud-score-group { flex-direction: column; align-items: start; }
@@ -264,21 +390,20 @@
 }
 @media (max-width: 660px), (max-height: 410px) {
   #game-hud { --pad: 10px; font-size: 12px; --map: clamp(105px, 22vw, 128px); }
-  #game-hud .hud-label, #hud-move > span + span { display: none; }
   #game-hud .hud-progress { min-width: 3.6em; }
   #hud-score { height: 3.3em; padding: 0 .85em 0 3.55em; margin-top: .18em; }
-  #game-hud .hud-sheep { width: 3.8em; }
+  #hud-score .hud-sheep { width: 3.8em; }
   #game-hud .hud-count { font-size: 1.55em; }
-  #game-hud .hud-controls { padding: .5em .64em; gap: .55em; }
-  #game-hud .hud-coop-help { font-size: 11px; bottom: calc(var(--hud-bottom) + 50px); }
+  #hud-move { gap: .62em; }
+  #game-hud .hud-coop-help { font-size: 11px; bottom: calc(var(--hud-bottom) + 6.6em); }
   #game-hud .hud-phase { font-size: 11px; }
   #hud-timer { height: 2.18em; padding: 0 .62em; gap: .35em; }
   #hud-compass { width: min(var(--compass), 100vw - 2 * var(--map) - 3 * var(--pad)); }
 }
 @media (max-width: 500px) {
-  #game-hud .hud-phase { top: calc(var(--hud-top) + 116px); max-width: calc(100% - 24px); }
+  #game-hud .hud-phase { top: calc(var(--hud-top) + 60px); max-width: calc(100vw - 2 * var(--map) - 3 * var(--pad)); }
 }
 @media (max-width: 360px) {
   #hud-compass { top: calc(var(--hud-top) + 115px); width: min(var(--compass), 96vw); }
-  #game-hud .hud-phase { top: calc(var(--hud-top) + 160px); }
+  #game-hud .hud-phase { top: calc(var(--hud-top) + 160px); max-width: 85vw; }
 }

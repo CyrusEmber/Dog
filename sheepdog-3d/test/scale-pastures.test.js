@@ -160,7 +160,8 @@ test('invalid sizes are rejected and uniform sheep keep the same online world on
   for (const sizeClass of [null, 'constructor', '__proto__', 'tiny', ['lamb']]) {
     assert.throws(() => parseLevel(JSON.stringify({ sheep: [{ pos: [0, 0], sizeClass }] })), /体型类别/);
   }
-  const level = { ...getLevel('party-colors'), sheepScale: 1.15, sizeVariation: 0 };
+  const preset = getLevel('party-colors');
+  const level = { ...preset, sheep: preset.sheep.map(({ sizeClass, ...entry }) => entry), sheepScale: 1.15, sizeVariation: 0 };
   const host = start(level);
   const guest = start(parseLevel(JSON.stringify(level)));
   assert.equal(worldHash(host), worldHash(guest));

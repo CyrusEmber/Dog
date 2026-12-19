@@ -61,7 +61,9 @@
   accent-color: #f0ba59;
 }
 .game-settings .sound-credits { margin-top: 1em; color: #d8e0c3; font-size: .8rem; line-height: 1.5; }
-.sound-credits summary { cursor: pointer; }
+.game-settings .control-guide { margin: -.35em 0 .9em; color: #ffda84; font-size: .9rem; }
+.control-guide p { color: #f6efd5; line-height: 1.6; }
+.game-settings summary { cursor: pointer; }
 .sound-credits a { color: #ffda84; }
 
 .game-settings select {

@@ -110,7 +110,8 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
 
   function sheepRadii() {
     const { sheepScale, sizeVariation } = sheepSize(level);
-    const key = JSON.stringify([level.seed, sheepScale, sizeVariation, level.sheep.map(sheep => sheep.sizeClass)]);
+    const key = JSON.stringify([level.seed, sheepScale, sizeVariation, level.sheepSizeProfile,
+      level.sheep.map(sheep => sheep.sizeClass)]);
     if (key !== cachedSizeKey) {
       const { sheep } = createLevelRandom(level.seed, level.sheep.length);
       cachedSheepRadii = sheep.map((rng, index) => 0.75 * sampleSheepScale(rng, level, level.sheep[index]));
@@ -440,10 +441,11 @@ export function createEditor(canvas, outputEl, onChange = () => {}) {
       }
     },
     resetSheepSize() {
-      if (level.sheepScale === undefined && level.sizeVariation === undefined) return;
+      if (level.sheepScale === undefined && level.sizeVariation === undefined && level.sheepSizeProfile === undefined) return;
       freezeProps();
       delete level.sheepScale;
       delete level.sizeVariation;
+      delete level.sheepSizeProfile;
       redraw();
     },
     adaptGateWidths() {

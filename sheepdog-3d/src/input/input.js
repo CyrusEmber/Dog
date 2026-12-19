@@ -37,7 +37,8 @@ export function createInput(context) {
     down(action) { return down.has(action); },
     pressed(action) { return pressedSet.has(action); },
     barkReleases,
-    get barkSeconds() { return down.has('bark') ? Math.max(0, performance.now() - barkStart) / 1000 : 0; },
+    get barkNow() { return performance.now() / 1000; },
+    get barkStart() { return barkStart / 1000; },
     cancelBark,
 
     update(dt) {
@@ -82,6 +83,7 @@ export function createInput(context) {
     },
 
     destroy() {
+      offReset();
       removeEventListener('keydown', onKeyDown);
       removeEventListener('keyup', onKeyUp);
       removeEventListener('blur', releaseAll);
@@ -108,7 +110,9 @@ export function createInput(context) {
   function onKeyUp(e) {
     const action = KEY_BINDINGS[e.code];
     // Rendering can stall between physical key-up and delivery of the event.
-    if (action === 'bark' && down.has(action)) barkReleases.push((e.timeStamp - barkStart) / 1000);
+    if (action === 'bark' && down.has(action)) {
+      barkReleases.push({ start: barkStart / 1000, end: e.timeStamp / 1000 });
+    }
     if (action) down.delete(action);
   }
 
@@ -156,6 +160,7 @@ export function createInput(context) {
   addEventListener('mousemove', onMouseMove);
   canvas.addEventListener('click', api.requestLock);
   document.addEventListener('pointerlockchange', onLockChange);
+  const offReset = context.events.on('game:reset', cancelBark);
 
   return api;
 }
