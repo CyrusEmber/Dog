@@ -106,3 +106,25 @@
   outline: 2px solid #ffce78;
   outline-offset: 3px;
 }
+
+.game-settings header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.1rem; }
+.game-settings header :is(h2, form) { margin: 0; }
+.game-settings header button { padding: .32rem .65rem; background: #354934; border-color: #809676; color: #fff3d1; font-size: .86rem; }
+.layout-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: .55rem;
+  margin: 0 0 1.35rem;
+}
+.layout-options small { grid-column: 1 / -1; color: #d8e0c3; font-variant-numeric: tabular-nums; }
+.layout-options button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4em;
+  padding: .65rem .25rem;
+  font-size: .9rem;
+}
+.layout-options [data-retry] { background: #354934; color: #fff3d1; border-color: #809676; }
+.layout-options button:hover { filter: brightness(1.12); }
+.layout-options svg { width: 1.1em; height: 1.1em; }

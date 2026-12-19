@@ -1,5 +1,6 @@
 import { DAYLIGHT } from '../core/config.js';
 import { levelUrl } from '../game/route.js';
+import { icon } from './result-art.js';
 import './settings.css';
 
 const STORAGE_KEY = 'sheepdog.settings';
@@ -48,13 +49,19 @@ function saveSetting(name, value) {
   }
 }
 
-export function createSettings(getSettings, { grass, onChange, onVisibilityChange, trial, pastureTrials } = {}) {
+export function createSettings(getSettings, { grass, onChange, onVisibilityChange, trial, pastureTrials, challenge, onRetry } = {}) {
   const appearance = grass?.appearance;
   const panel = document.createElement('dialog');
   panel.className = 'game-settings';
   panel.setAttribute('aria-labelledby', 'settings-title');
+  const close = `<form method="dialog"><button id="btn-settings-close" autofocus>${challenge ? '继续游戏' : '关闭'}</button></form>`;
   panel.innerHTML = `
-    <h2 id="settings-title">设置</h2>
+    <header><h2 id="settings-title">设置</h2>${challenge ? close : ''}</header>
+    ${challenge ? `<section class="layout-options">
+      <small>本局布局 #${challenge.seed}</small>
+      <button type="button" data-retry>${icon('again')}原局重试</button>
+      <button type="button" data-shuffle>${icon('shuffle')}换一局</button>
+    </section>` : ''}
     <details class="control-guide">
       <summary>操作提示</summary>
       <p>WASD 移动，按住 Shift 冲刺，空格跳跃。用鼠标或方向键调整视角。</p>
@@ -129,10 +136,17 @@ export function createSettings(getSettings, { grass, onChange, onVisibilityChang
       <p>采食声取自 klankbeeld 的 <a href="https://freesound.org/people/klankbeeld/sounds/625479/" target="_blank" rel="noopener noreferrer">sheep eating close MONO 004.mp3</a>，按 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> 授权。</p>
       <p>羊叫声取自 Sheyvan 的 <a href="https://freesound.org/people/Sheyvan/sounds/471162/" target="_blank" rel="noopener noreferrer">Sheep Bleating</a>（CC0）。录音均经剪辑、滤波与音量调整。</p>
     </details>
-    <form method="dialog"><button id="btn-settings-close" autofocus>关闭</button></form>
+    ${challenge ? '' : close}
   `;
 
   document.body.appendChild(panel);
+  if (challenge) {
+    panel.querySelector('[data-retry]').onclick = () => {
+      panel.close();
+      onRetry();
+    };
+    panel.querySelector('[data-shuffle]').onclick = challenge.shuffle;
+  }
   if (trial) {
     const nav = panel.querySelector('.trial-links');
     nav.textContent = '切换草场会重新开局';

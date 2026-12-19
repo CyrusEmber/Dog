@@ -31,6 +31,8 @@ import { createPastureFeedback } from './game/pasture-feedback.js';
 import { createMirrorFlow } from './net/session.js';
 import { createPartyRound } from './game/party.js';
 import { CAMPAIGN, LESSONS, nextCampaignLevel } from './game/campaign.js';
+import { createChallengeLayout } from './game/challenge-layout.js';
+import { challengeSeed, levelUrl } from './game/route.js';
 import { createTutorial } from './game/tutorial.js';
 import { createPartyTerrain } from './world/party-terrain.js';
 import { captureWorldSpawn, resetWorld } from './game/reset.js';
@@ -83,7 +85,8 @@ Object.assign(params, settings, { time: timePreset || 'noon' });
 if (options.weather) params.weather = options.weather;
 const urlParams = new URLSearchParams(location.search);
 const preview = urlParams.has('preview') ? loadPreviewLevel() : null;
-const levelData = options.level ?? preview ?? loadLevel(params.level);
+const layoutSeed = network || preview || options.level ? undefined : challengeSeed(params.level, urlParams);
+const levelData = options.level ?? preview ?? createChallengeLayout(params.level, loadLevel(params.level), layoutSeed);
 const isLesson = !network && !preview && !options.level && Object.hasOwn(LESSONS, params.level);
 const localCoop = !network && !isLesson && urlParams.get('coop') === '1';
 if (network) params.dt = undefined;
@@ -102,6 +105,16 @@ const time   = { t: 0, dt: 0, frame: 0, real: 0 };
 
 const fieldBounds = getFieldBounds(levelData);
 const context = { THREE, scene, camera, params, rng, events, time, fieldBounds, network, quality: chooseQuality(params.q) };
+if (layoutSeed !== undefined) {
+  history.replaceState(history.state, '', levelUrl(location.href, params.level, layoutSeed));
+  context.challenge = {
+    seed: layoutSeed,
+    shuffle() {
+      const next = challengeSeed(params.level, new URLSearchParams());
+      location.replace(levelUrl(location.href, params.level, next));
+    }
+  };
+}
 context.backdropPreset = getBackdropPreset(levelData.backdrop);
 context.objective = levelData.objective;
 context.levelTitle = levelData.title || (!network && !preview && !options.level ? getLevelTitle(params.level) : '');
@@ -245,6 +258,7 @@ return (async () => {
     time: context.timeOfDay.preset ?? ''
   }), {
     trial: !network && !preview && pastureTrials.find(t => t.name === params.level),
+    challenge: context.challenge, onRetry: context.resetWorld,
     pastureTrials,
     grass: context.grass,
     onChange(name, value) {

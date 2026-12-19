@@ -57,6 +57,7 @@ export function createGameOverUI(context) {
       </details>
       <div class="result-actions">
         <button type="button" id="btn-restart">${icon('again')}<span></span></button>
+        ${context.challenge ? `<button type="button" id="btn-shuffle">${icon('shuffle')}换一局</button>` : ''}
         <button type="button" id="btn-next"><span></span>${icon('next')}</button>
       </div>
       <button type="button" id="btn-return-levels">返回选关</button>
@@ -78,6 +79,7 @@ export function createGameOverUI(context) {
   const back = overlay.querySelector('#btn-return-levels');
   if (context.campaignStage || network) back.textContent = '返回模式';
   restart.onclick = () => network ? network.restart() : context.resetWorld();
+  if (context.challenge) overlay.querySelector('#btn-shuffle').onclick = context.challenge.shuffle;
   next.onclick = () => {
     const url = levelUrl(location.href, context.nextLevel);
     if (tutorial) url.searchParams.delete('coop');
@@ -142,7 +144,8 @@ export function createGameOverUI(context) {
     }));
     renderStats(stats, scores);
     restart.disabled = !!network && !network.host;
-    restart.querySelector('span').textContent = restart.disabled ? '等待房主' : lesson ? '再练一次' : won ? '再玩一次' : '重试';
+    restart.querySelector('span').textContent = restart.disabled ? '等待房主' : lesson ? '再练一次'
+      : context.challenge ? '原局重试' : won ? '再玩一次' : '重试';
     next.hidden = !won || !context.nextLevel;
     next.querySelector('span').textContent = lesson?.next ?? '下一关';
     if (!won) return reveal();

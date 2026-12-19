@@ -28,8 +28,8 @@ async function start() {
   createStartMenu({
     screen: getMenuScreen(params) ?? 'title',
     localCoop: params.get('coop') === '1',
-    onSelect(name, campaign = false) {
-      const url = levelUrl(location.href, name);
+    onSelect(name, campaign = false, layoutSeed) {
+      const url = levelUrl(location.href, name, layoutSeed);
       if (campaign) url.searchParams.set('campaign', '1');
       else url.searchParams.delete('campaign');
       location.assign(url);

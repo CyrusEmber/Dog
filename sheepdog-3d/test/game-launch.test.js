@@ -2,9 +2,23 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createEventBus } from '../src/core/events.js';
 import { createGameFlow } from '../src/game/flow.js';
-import { getMenuScreen, levelUrl, menuUrl, shouldStartGame } from '../src/game/route.js';
+import { challengeSeed, getMenuScreen, levelUrl, menuUrl, shouldStartGame } from '../src/game/route.js';
 
 const ROOT = 'http://localhost:5173/';
+
+test('a challenge link replays one layout without carrying it to the menu or next stage', () => {
+  const url = levelUrl(ROOT + '?campaign=1&seed=42&weather=snow', 'party-meadow', 0);
+  assert.equal(challengeSeed('party-meadow', url.searchParams), 0);
+  assert.equal(challengeSeed('tutorial-01', url.searchParams), undefined);
+  assert.equal(challengeSeed('local:party-meadow', url.searchParams), undefined);
+  assert.equal(menuUrl(url, 'mode').searchParams.has('layout'), false);
+  const next = levelUrl(url, 'party-narrow');
+  assert.equal(next.searchParams.has('layout'), false);
+  assert.equal(challengeSeed('party-narrow', next.searchParams), 42);
+  assert.equal(next.searchParams.get('weather'), 'snow');
+  assert.equal(next.searchParams.get('campaign'), '1');
+  assert.ok(Number.isInteger(challengeSeed('party-meadow', new URLSearchParams())));
+});
 
 test('the title, mode and level picker routes keep the simulation asleep', () => {
   assert.equal(shouldStartGame(new URLSearchParams(), false), false);

@@ -46,6 +46,7 @@ export function createSheepBehavior(rng, personality) {
     follow: null,
     drivenHeading: null,
     drivenTime: 0,
+    obstruction: null,
     bend: 0,
     standOff: 0,
     lookBack: 0,
@@ -399,6 +400,66 @@ function steerAroundProps(sheep, context, velocity, isolated) {
   }
 }
 
+// Track actual displacement after contact resolution. A running animation,
+// contact jitter or a blocked pivot should not restart the timer.
+function tryUnstick(sheep, context, desired, dt) {
+  const { behavior, position, model } = sheep;
+  const speed = desired.length();
+  if (speed < .45 || behavior.bark?.fromBack) {
+    behavior.obstruction = null;
+    return false;
+  }
+  const mark = behavior.obstruction ??= {
+    x: position.x, z: position.z, time: 0, retry: .4, heading: null
+  };
+  const moved = Math.hypot(position.x - mark.x, position.z - mark.z);
+  if (moved > (mark.heading === null ? .15 : .85)) {
+    mark.x = position.x;
+    mark.z = position.z;
+    mark.time = 0;
+    mark.retry = .4;
+    mark.heading = null;
+  }
+  mark.time += dt;
+  if (mark.time >= mark.retry) {
+    const barriers = worldBarriers(context);
+    const { contactBody, footprint } = model.userData;
+    const vertical = groundBarrierFilter(context.terrain, footprint.height);
+    // Check space with the current torso orientation. A sheep pressed
+    // against a post may be able to step sideways before it can turn.
+    const heading = Math.atan2(desired.x, desired.z);
+    const freeAhead = barrierPathAllows(barriers, position.x, position.z,
+      Math.sin(heading) * .25, Math.cos(heading) * .25, contactBody, model.rotation.y, vertical);
+    // Give pivots and flock contact time to settle. A clear straight
+    // step can still fail when the shoulder cannot rotate past a rock.
+    if (mark.heading === null && freeAhead && mark.time < .9) {
+      mark.retry = .9;
+      return false;
+    }
+    const side = (sheep.id % 2 ? -1 : 1) * (mark.time >= 1.5 ? -1 : 1);
+    const angles = mark.time < .9 ? [.8, 1.25, Math.PI / 2] :
+      mark.time < 1.5 ? [2.15, 2.65, Math.PI] : [1.25, Math.PI / 2, 2.15, .65, Math.PI];
+    mark.heading = null;
+    mark.retry = mark.time < .9 ? .9 : mark.time < 1.5 ? 1.5 : mark.time + .55;
+    for (const offset of angles) {
+      for (const sign of [side, -side]) {
+        const yaw = heading + sign * offset;
+        const x = Math.sin(yaw), z = Math.cos(yaw);
+        if (!barrierPathAllows(barriers, position.x, position.z, x * .85, z * .85,
+          contactBody, model.rotation.y, vertical)) continue;
+        if (clearanceAhead(sheep, x, z, context.sheep.list) < .5) continue;
+        mark.heading = yaw;
+        break;
+      }
+      if (mark.heading !== null) break;
+    }
+  }
+  if (mark.heading === null) return false;
+  sheep.gateHeading = null;
+  desired.set(Math.sin(mark.heading), 0, Math.cos(mark.heading)).multiplyScalar(Math.min(speed, 2.6));
+  return true;
+}
+
 function steerDriven(sheep, desired, dt, queueTurn, closeYield) {
   const { velocity, behavior } = sheep;
   const currentSpeed = Math.hypot(velocity.x, velocity.z);
@@ -531,6 +592,7 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
   if (sheep.state !== 'graze') behavior.follow = null;
   if (sheep.state !== 'yield' && sheep.state !== 'flee') {
     behavior.drivenHeading = null;
+    behavior.obstruction = null;
     behavior.drivenTime = behavior.bend = 0;
   }
   const watching = context.tutorial?.watching &&
@@ -577,6 +639,7 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
     const hasTurnRoom = (neighbors[0]?.distanceSq ?? Infinity) > YIELD_TURN_CLEARANCE_SQ;
     const closeYield = !reactingToBark && !gateTraffic && !atGate && distToDog <= CLOSE_DOG_DISTANCE && hasTurnRoom;
     if (waitAtGate) {
+      behavior.obstruction = null;
       const [x, z] = pen.forward;
       const [sideOffset] = pen.layout.toLocal(position.x, position.z);
       const side = Math.sign(sideOffset) * 0.35;
@@ -590,7 +653,8 @@ export function updateSheepAI(sheep, context, dt, neighbors, gatePressure, waitA
       sheep.gateHeading = pen?.guideDriven?.(position, desired, sheep.model.userData.contactBody);
       steerAroundProps(sheep, context, desired, isolated && !gateTraffic && !atGate && dog?.onGround !== false);
     }
-    steerDriven(sheep, desired, dt, waitAtGate || (gateTraffic && atGate), closeYield);
+    const escaping = !waitAtGate && dog?.onGround !== false && tryUnstick(sheep, context, desired, dt);
+    steerDriven(sheep, desired, dt, escaping || waitAtGate || (gateTraffic && atGate), closeYield && !escaping);
   } else if (sheep.state === 'recover') {
     recoverFromDog(sheep, context, dt);
   } else if (watching || sheep.state === 'alert' ||

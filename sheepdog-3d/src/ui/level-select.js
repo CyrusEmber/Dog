@@ -2,6 +2,8 @@ import defaultCover from '../assets/menu/default.webp';
 import testCover from '../assets/menu/test.webp';
 import { createLevelPreview } from './level-preview.js';
 import { campaignPath, LESSONS, CAMPAIGN } from '../game/campaign.js';
+import { createChallengeLayout } from '../game/challenge-layout.js';
+import { challengeSeed } from '../game/route.js';
 import { getCampaignReviewStages, readCampaignProgress } from '../game/campaign-progress.js';
 import './campaign-menu.css';
 
@@ -11,8 +13,10 @@ const PRESET_CARDS = new Map([
 ]);
 
 function createLevelCard(name, label, level, onSelect, trial) {
+  const layoutSeed = challengeSeed(name, new URLSearchParams(location.search));
+  const preview = createChallengeLayout(name, level, layoutSeed);
   const preset = PRESET_CARDS.get(name);
-  const cover = preset ? document.createElement('img') : createLevelPreview(level);
+  const cover = preset ? document.createElement('img') : createLevelPreview(preview);
   cover.className = 'menu-level-cover';
   if (preset) {
     cover.src = preset.cover;
@@ -22,7 +26,7 @@ function createLevelCard(name, label, level, onSelect, trial) {
   const title = document.createElement('b');
   title.textContent = preset?.title ?? label;
   const count = document.createElement('small');
-  count.textContent = `${level.sheep.length} 只羊`;
+  count.textContent = `${level.sheep.length} 只羊` + (layoutSeed === undefined ? '' : ' · 随机布局');
   const caption = document.createElement('span');
   caption.className = 'menu-level-caption';
   caption.append(title, count);
@@ -39,7 +43,7 @@ function createLevelCard(name, label, level, onSelect, trial) {
   card.title = title.textContent;
   card.dataset.levelName = name;
   card.append(cover, caption);
-  card.addEventListener('click', () => onSelect(name));
+  card.addEventListener('click', () => onSelect(name, false, layoutSeed));
   return card;
 }
 

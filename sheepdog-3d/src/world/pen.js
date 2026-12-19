@@ -160,8 +160,11 @@ function buildPen(context, layout, team) {
         velocity.set(tx - position.x, 0, tz - position.z).setLength(speed);
         return;
       }
+      // Keep the whole turning arc clear of the end post, even for broad
+      // shoulders. Turning into the lane starts only after clearing the tip.
+      const turnRoom = Math.max(.9, body.front + RAIL_THICKNESS / 2 + .3);
       const [tx, tz] = outsideWing
-        ? layout.toWorld(Math.sign(x) * (gap + WING_FLARE + 0.9), -5.2)
+        ? layout.toWorld(Math.sign(x) * (gap + WING_FLARE + turnRoom), -5.2)
         : alignOutside ? layout.toWorld(0, -5.3) : layout.toWorld(0, 1.7);
       const dx = tx - position.x;
       const dz = tz - position.z;

@@ -2,6 +2,8 @@ import { connectSession } from '../net/session.js';
 import { getLevel, getLevelNames, getLevelTitle, importLevelFile } from '../game/level-loader.js';
 import { parseParams } from '../core/config.js';
 import { resolveLevelSeed } from '../world/level-random.js';
+import { createChallengeLayout } from '../game/challenge-layout.js';
+import { challengeSeed } from '../game/route.js';
 import { readSettings } from './settings.js';
 
 export async function showLobby() {
@@ -120,7 +122,9 @@ export async function showLobby() {
     const level = getLevel(select.value);
     if (!level) return;
     try {
-      session.load(level, resolveLevelSeed(level), readSettings(parseParams()));
+      // Send the finished layout once. Reconnecting clients must not roll again.
+      const match = createChallengeLayout(select.value, level, challengeSeed(select.value, params));
+      session.load(match, resolveLevelSeed(level), readSettings(parseParams()));
     } catch (error) {
       importStatus.textContent = error.message;
     }
